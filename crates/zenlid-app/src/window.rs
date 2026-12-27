@@ -7,7 +7,7 @@ use windows::Win32::{
         CloseHandle, E_FAIL, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WAIT_FAILED,
         WAIT_OBJECT_0, WPARAM,
     },
-    Graphics::{Direct2D::Common::D2D_SIZE_U, Gdi::*},
+    Graphics::Gdi::*,
     System::{
         LibraryLoader::GetModuleHandleW,
         Threading::{
@@ -27,15 +27,18 @@ use windows::Win32::{
 };
 use windows::core::{BOOL, Error, PCWSTR, Result, w};
 use zenlid_core::{
-    CARD_TRANSITION_MS, DemoEvent, DemoSession, DemoSessions, NotchMode, NotchMotion,
-    notch_dimensions,
+    CARD_TRANSITION_MS, ClaudeSnapshot, DemoEvent, DemoSession, DemoSessions, NotchMode,
+    NotchMotion, notch_dimensions,
 };
-use zenlid_hook::pipe::Listener;
+use zenlid_hook::pipe::{Listener, Update};
 
 use crate::{
     clock::Clock,
     instance::{Primary, WINDOW_CLASS},
-    render::{Page, Renderer, View, demo_action_at},
+    render::{
+        DemoAction, Page, Renderer, View, canvas_size, claude_page_at, demo_action_at,
+        over_demo_rows,
+    },
     visibility::{REFRESH_VISIBILITY, Watcher, display_off},
 };
 
@@ -49,6 +52,32 @@ struct Rotation {
     since: Instant,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Preview {
+    Demo,
+    Smoke,
+    Idle,
+    Claude,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Target {
+    Open(Page),
+    Notice,
+    Tab(Page),
+    ClaudePage(u8),
+    Demo(DemoSession, DemoAction),
+    TestNotice,
+    Exit,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WheelTarget {
+    Sessions,
+    ClaudePages,
+    Tabs,
+}
+
 struct Notch {
     primary: Option<Primary>,
     watcher: RefCell<Option<Watcher>>,
@@ -57,11 +86,17 @@ struct Notch {
     mode: Cell<NotchMode>,
     page: Cell<Page>,
     sessions: Cell<DemoSessions>,
-    demo_active: bool,
+    preview: Preview,
+    claude: Cell<Option<ClaudeSnapshot>>,
+    claude_page: Cell<u8>,
     card_deadline: Cell<Option<Instant>>,
     rotation: Cell<Option<Rotation>>,
     dpi: Cell<u32>,
     tracking_mouse: Cell<bool>,
+    pressed: Cell<Option<(Target, Option<DemoSession>)>>,
+    readable: Cell<Option<DemoSession>>,
+    list_only: Cell<bool>,
+    wheel: Cell<Option<(WheelTarget, i32)>>,
     timer: Cell<Option<usize>>,
     next_timer: Cell<usize>,
     renderer: RefCell<Option<Renderer>>,
@@ -91,8 +126,13 @@ impl Notch {
         self.cancel_timer(hwnd);
         self.stop_cards(hwnd);
         self.tracking_mouse.set(false);
+        self.pressed.set(None);
+        self.wheel.set(None);
         self.motion.set(NotchMotion::new(self.mode.get()));
         if hidden {
+            if let Some(renderer) = self.renderer.borrow_mut().as_mut() {
+                renderer.hide_ring()?;
+            }
             // SAFETY: Hide only our window and cancel its own clock timer.
             unsafe {
                 let _ = KillTimer(Some(hwnd), CLOCK_TIMER);
@@ -120,6 +160,9 @@ impl Notch {
             return Ok(());
         }
         self.sessions.set(sessions);
+        self.list_only.set(false);
+        self.pressed.set(None);
+        self.wheel.set(None);
         if self.mode.get() == NotchMode::Expanded {
             if !self.hidden.get() {
                 // SAFETY: This live HWND belongs to the current thread.
@@ -152,11 +195,12 @@ impl Notch {
     }
 
     fn arm_cards(&self, hwnd: HWND) {
-        if self.demo_active
+        if matches!(self.preview, Preview::Demo | Preview::Smoke)
             && self.animate.get()
             && !self.hidden.get()
             && self.mode.get() == NotchMode::Compact
-            && self.sessions.get().priority().is_none()
+            && !self.tracking_mouse.get()
+            && self.sessions.get().can_rotate()
         {
             let deadline = Instant::now() + Duration::from_millis(u64::from(CARD_DWELL_MS));
             // SAFETY: The timer posts to this live HWND without a callback.
@@ -187,8 +231,30 @@ impl Notch {
         }
     }
 
+    fn claude_deadline(&self) -> Option<Instant> {
+        let snapshot = self.claude.get()?;
+        if self.hidden.get() {
+            return None;
+        }
+        if self.claude_page.get() != snapshot.page {
+            // Page changes use the same projection path as a timer or pipe wake.
+            return Some(Instant::now());
+        }
+        let tick = match self.mode.get() {
+            NotchMode::Compact => snapshot.compact_tick,
+            NotchMode::Expanded if self.page.get() == Page::Agents => snapshot.next_tick,
+            _ => None,
+        };
+        snapshot.next_change.into_iter().chain(tick).min()
+    }
+
     fn resting_mode(&self) -> NotchMode {
-        if self.sessions.get().priority().is_some() {
+        if self.sessions.get().priority().is_some()
+            || self
+                .claude
+                .get()
+                .is_some_and(|snapshot| snapshot.waiting > 0)
+        {
             NotchMode::Notice
         } else {
             NotchMode::Compact
@@ -197,6 +263,12 @@ impl Notch {
 
     fn change_mode(&self, hwnd: HWND, mode: NotchMode) -> Result<()> {
         self.cancel_timer(hwnd);
+        self.pressed.set(None);
+        self.wheel.set(None);
+        if mode != NotchMode::Expanded {
+            self.list_only.set(false);
+            self.claude_page.set(0);
+        }
         if self.hidden.get() {
             self.mode.set(mode);
             self.motion.set(NotchMotion::new(mode));
@@ -214,6 +286,8 @@ impl Notch {
                 self.motion.set(NotchMotion::new(mode));
             }
             self.resize(hwnd)?;
+            // Stay above other topmost windows whenever the shape changes.
+            self.place(hwnd)?;
             self.arm_cards(hwnd);
         }
         // SAFETY: hwnd is the live window on this thread; no rectangle is borrowed.
@@ -223,22 +297,51 @@ impl Notch {
         Ok(())
     }
 
+    /// Content is laid out for the target shape and never follows the moving edges.
+    fn content_left(&self) -> i32 {
+        let (width, ..) = notch_dimensions(self.mode.get(), self.dpi.get());
+        (canvas_size(self.dpi.get()).0 - width) / 2
+    }
+
+    fn content_point(&self, x: i32, y: i32) -> (f32, f32) {
+        let dip = 96.0 / self.dpi.get() as f32;
+        ((x - self.content_left()) as f32 * dip, y as f32 * dip)
+    }
+
+    fn shape_rect(&self) -> RECT {
+        let (width, height, _) = self.motion.get().dimensions(self.dpi.get());
+        let left = (canvas_size(self.dpi.get()).0 - width) / 2;
+        RECT {
+            left,
+            top: 0,
+            right: left + width,
+            bottom: height,
+        }
+    }
+
+    /// Only the region follows the motion. Moving the HWND as well would not be
+    /// synchronized with the presented frame, which makes the content shake.
     fn resize(&self, hwnd: HWND) -> Result<()> {
         let shape = self.motion.get().dimensions(self.dpi.get());
         if self.applied_shape.get() == Some(shape) {
             return Ok(());
         }
-        let (width, height, radius) = shape;
-        let bounds = self.monitor_bounds.get();
-        let x = bounds.left + (bounds.right - bounds.left - width) / 2;
+        let radius = shape.2;
+        let RECT {
+            left,
+            right,
+            bottom,
+            ..
+        } = self.shape_rect();
         // SAFETY: The HWND is live on this thread and each region is either
         // deleted locally or transferred to Win32 on success.
         unsafe {
-            let region = CreateRoundRectRgn(0, 0, width, height, 2 * radius, 2 * radius);
+            // GDI leaves out the last row and column of a rounded region.
+            let region = CreateRoundRectRgn(left, 0, right + 1, bottom + 1, 2 * radius, 2 * radius);
             if region.is_invalid() {
                 return Err(Error::from_thread());
             }
-            let top = CreateRectRgn(0, 0, width, radius);
+            let top = CreateRectRgn(left, 0, right, radius);
             let combined = if top.is_invalid() {
                 false
             } else {
@@ -251,15 +354,6 @@ impl Notch {
                 let _ = DeleteObject(region.into());
                 return Err(Error::new(E_FAIL, "Could not set the notch region"));
             }
-            SetWindowPos(
-                hwnd,
-                Some(HWND_TOPMOST),
-                x,
-                bounds.top,
-                width,
-                height,
-                SWP_NOACTIVATE | SWP_NOOWNERZORDER,
-            )?;
             self.applied_shape.set(Some(shape));
             let _ = InvalidateRect(Some(hwnd), None, false);
         }
@@ -298,7 +392,26 @@ impl Notch {
             .set(Duration::from_secs_f64(1.0 / f64::from(hz)));
         self.monitor_bounds.set(monitor.monitorInfo.rcMonitor);
         self.applied_shape.set(None);
-        self.resize(hwnd)
+        self.resize(hwnd)?;
+        self.place(hwnd)
+    }
+
+    fn place(&self, hwnd: HWND) -> Result<()> {
+        let bounds = self.monitor_bounds.get();
+        let (width, height) = canvas_size(self.dpi.get());
+        // SAFETY: The HWND is live on this thread. The region already limits
+        // painting and hit testing to the current shape.
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                bounds.left + (bounds.right - bounds.left - width) / 2,
+                bounds.top,
+                width,
+                height,
+                SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            )
+        }
     }
 
     fn tick(&self, hwnd: HWND) -> Result<()> {
@@ -328,42 +441,41 @@ impl Notch {
     }
 
     fn draw(&self, hwnd: HWND) -> Result<()> {
-        let mut rect = RECT::default();
-        // SAFETY: hwnd belongs to the current thread and rect is valid output storage.
-        unsafe {
-            GetClientRect(hwnd, &mut rect)?;
-        }
-        let size = D2D_SIZE_U {
-            width: rect.right as u32,
-            height: rect.bottom as u32,
-        };
         let mut renderer = self.renderer.borrow_mut();
         if renderer.is_none() {
-            *renderer = Some(Renderer::new(hwnd, size, self.dpi.get())?);
+            *renderer = Some(Renderer::new(hwnd, self.dpi.get())?);
         }
         let clock = self.clock.borrow();
+        let rotation = self.rotation.get().map(|r| {
+            (
+                r.from,
+                r.since
+                    .elapsed()
+                    .as_millis()
+                    .min(u128::from(CARD_TRANSITION_MS)) as u64,
+            )
+        });
         let outcome = renderer.as_mut().expect("renderer initialized").draw(View {
-            size,
+            shape: self.shape_rect(),
+            content_left: self.content_left(),
             dpi: self.dpi.get(),
             radius: self.motion.get().dimensions(self.dpi.get()).2,
             mode: self.mode.get(),
             page: self.page.get(),
             sessions: self.sessions.get(),
-            demo_active: self.demo_active,
-            rotation: self.rotation.get().map(|r| {
-                (
-                    r.from,
-                    r.since
-                        .elapsed()
-                        .as_millis()
-                        .min(u128::from(CARD_TRANSITION_MS)) as u64,
-                )
-            }),
+            list_only: self.list_only.get(),
+            demo_active: matches!(self.preview, Preview::Demo | Preview::Smoke),
+            animate: self.animate.get(),
+            claude: self.claude.get(),
+            rotation,
             clock: &clock,
             demo_pipe_online: self.demo_pipe_online.get(),
         });
         if outcome.is_err() {
             *renderer = None;
+        } else if self.preview == Preview::Demo && self.mode.get() == NotchMode::Compact {
+            self.readable
+                .set(self.sessions.get().readable_front(rotation));
         }
         outcome
     }
@@ -406,41 +518,194 @@ impl Notch {
         }
     }
 
-    fn click(&self, hwnd: HWND, position: LPARAM) -> Result<()> {
+    fn target(&self, position: LPARAM) -> Option<Target> {
         let raw = position.0;
-        let dip = |value: isize| f32::from(value as i16) * 96.0 / self.dpi.get() as f32;
-        let (x, y) = (dip(raw), dip(raw >> 16));
+        let (x, y) = self.content_point(raw as i16 as i32, (raw >> 16) as i16 as i32);
         match self.mode.get() {
-            NotchMode::Compact => {
-                self.page
-                    .set(if x < 246.0 { Page::Music } else { Page::Agents });
-                self.change_mode(hwnd, NotchMode::Expanded)
-            }
-            NotchMode::Notice => {
-                self.page.set(Page::Agents);
-                self.change_mode(hwnd, NotchMode::Expanded)
+            NotchMode::Compact => Some(Target::Open(
+                if x < 246.0 && self.preview != Preview::Claude {
+                    Page::Music
+                } else {
+                    Page::Agents
+                },
+            )),
+            NotchMode::Notice => Some(Target::Notice),
+            NotchMode::Expanded
+                if (18.0..522.0).contains(&x)
+                    && (52.0..88.0).contains(&y)
+                    && self.claude.get().is_some_and(|s| s.waiting > 0) =>
+            {
+                Some(Target::Notice)
             }
             NotchMode::Expanded if (257.0..289.0).contains(&y) => {
                 if (18.0..89.0).contains(&x) {
-                    self.page.set(Page::Agents);
+                    Some(Target::Tab(Page::Agents))
                 } else if (91.0..155.0).contains(&x) {
-                    self.page.set(Page::Music);
-                } else if (292.0..429.0).contains(&x) {
-                    return self.toggle_demo_notice(hwnd);
+                    Some(Target::Tab(Page::Music))
+                } else if self.preview != Preview::Claude && (292.0..429.0).contains(&x) {
+                    Some(Target::TestNotice)
                 } else if (430.0..522.0).contains(&x) {
-                    // SAFETY: This is the owner thread and no renderer is borrowed.
-                    return unsafe { DestroyWindow(hwnd) };
+                    Some(Target::Exit)
+                } else if self.page.get() == Page::Agents {
+                    claude_page_at(&self.claude.get()?, x).map(Target::ClaudePage)
+                } else {
+                    None
                 }
+            }
+            NotchMode::Expanded
+                if self.page.get() == Page::Agents && self.preview == Preview::Demo =>
+            {
+                demo_action_at(x, y).map(|(session, action)| Target::Demo(session, action))
+            }
+            NotchMode::Expanded => None,
+        }
+    }
+
+    fn release(&self, hwnd: HWND, position: LPARAM) -> Result<()> {
+        let Some((target, readable)) = self.pressed.take() else {
+            return Ok(());
+        };
+        if self.target(position) != Some(target) {
+            return Ok(());
+        }
+        match target {
+            Target::Open(page) | Target::Tab(page) => {
+                if target == Target::Open(Page::Agents) && self.preview == Preview::Demo {
+                    self.list_only.set(readable.is_none());
+                    if let Some(session) = readable {
+                        let mut sessions = self.sessions.get();
+                        sessions.select(session);
+                        self.sessions.set(sessions);
+                    }
+                }
+                self.page.set(page);
                 self.change_mode(hwnd, NotchMode::Expanded)
             }
-            NotchMode::Expanded if self.page.get() == Page::Agents && self.demo_active => {
-                if let Some(session) = demo_action_at(x, y) {
-                    self.set_notice(hwnd, session, !self.sessions.get().is_waiting(session))
-                } else {
-                    Ok(())
+            Target::ClaudePage(page) => {
+                self.claude_page.set(page);
+                Ok(())
+            }
+            Target::Notice => {
+                self.claude_page.set(0);
+                self.page.set(Page::Agents);
+                self.change_mode(hwnd, NotchMode::Expanded)
+            }
+            Target::TestNotice => self.toggle_demo_notice(hwnd),
+            Target::Exit => {
+                // SAFETY: This is the owner thread and no renderer is borrowed.
+                unsafe { DestroyWindow(hwnd) }
+            }
+            Target::Demo(session, action) => {
+                let mut sessions = self.sessions.get();
+                match action {
+                    DemoAction::Select => sessions.select(session),
+                    DemoAction::TogglePin => sessions.toggle_pin(session),
+                    DemoAction::ToggleRequest => {
+                        return self.set_notice(hwnd, session, !sessions.is_waiting(session));
+                    }
+                }
+                self.show_selection(hwnd, sessions);
+                Ok(())
+            }
+        }
+    }
+
+    fn show_selection(&self, hwnd: HWND, sessions: DemoSessions) {
+        self.sessions.set(sessions);
+        self.list_only.set(false);
+        // SAFETY: This live HWND belongs to the current thread.
+        unsafe {
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
+    }
+
+    fn scroll(&self, hwnd: HWND, w: WPARAM, l: LPARAM) {
+        if self.pressed.get().is_some() || self.hidden.get() {
+            return;
+        }
+        let mut point = POINT {
+            x: l.0 as i16 as i32,
+            y: (l.0 >> 16) as i16 as i32,
+        };
+        // SAFETY: Wheel messages supply screen coordinates. Check the actual window
+        // region before converting this local POINT to client pixels.
+        unsafe {
+            if WindowFromPoint(point) != hwnd || !ScreenToClient(hwnd, &mut point).as_bool() {
+                return;
+            }
+        }
+        let (x, y) = self.content_point(point.x, point.y);
+        let target = match self.mode.get() {
+            NotchMode::Compact if self.preview == Preview::Demo && x >= 246.0 => {
+                WheelTarget::Sessions
+            }
+            NotchMode::Expanded
+                if self.preview == Preview::Demo
+                    && self.page.get() == Page::Agents
+                    && over_demo_rows(x, y) =>
+            {
+                WheelTarget::Sessions
+            }
+            NotchMode::Expanded
+                if self.page.get() == Page::Agents
+                    && self.claude.get().is_some_and(|s| s.last_page() > 0)
+                    && over_demo_rows(x, y) =>
+            {
+                WheelTarget::ClaudePages
+            }
+            NotchMode::Expanded => WheelTarget::Tabs,
+            _ => return,
+        };
+        let remainder = self
+            .wheel
+            .get()
+            .filter(|(last, _)| *last == target)
+            .map_or(0, |(_, d)| d);
+        let delta = remainder - (w.0 >> 16) as i16 as i32;
+        let unit = WHEEL_DELTA as i32;
+        self.wheel.set(Some((target, delta % unit)));
+        let steps = delta / unit;
+        if steps == 0 {
+            return;
+        }
+        match target {
+            WheelTarget::Sessions => {
+                let mut sessions = self.sessions.get();
+                if !sessions.can_rotate() {
+                    self.wheel.set(None);
+                    return;
+                }
+                if let Some(session) = self
+                    .readable
+                    .get()
+                    .filter(|_| self.rotation.get().is_some())
+                {
+                    sessions.select(session);
+                }
+                if sessions.step(steps) {
+                    self.stop_cards(hwnd);
+                    self.show_selection(hwnd, sessions);
+                    self.arm_cards(hwnd);
                 }
             }
-            NotchMode::Expanded => Ok(()),
+            WheelTarget::ClaudePages => {
+                if let Some(snapshot) = self.claude.get() {
+                    let page = i32::from(self.claude_page.get()) + steps;
+                    self.claude_page
+                        .set(page.clamp(0, i32::from(snapshot.last_page())) as u8);
+                }
+            }
+            WheelTarget::Tabs if steps % 2 != 0 => {
+                self.page.set(match self.page.get() {
+                    Page::Agents => Page::Music,
+                    Page::Music => Page::Agents,
+                });
+                // SAFETY: The live panel is owned by the message thread.
+                unsafe {
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                }
+            }
+            WheelTarget::Tabs => {}
         }
     }
 }
@@ -495,10 +760,11 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             }
         }
         message
-            if state
-                .primary
-                .as_ref()
-                .is_some_and(|primary| primary.open_message == message) =>
+            if state.preview != Preview::Idle
+                && state
+                    .primary
+                    .as_ref()
+                    .is_some_and(|primary| primary.open_message == message) =>
         {
             state.change_mode(hwnd, NotchMode::Expanded)
         }
@@ -520,6 +786,27 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             }
             Ok(())
         }
+        WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEWHEEL
+            if state.preview == Preview::Idle =>
+        {
+            Ok(())
+        }
+        WM_MOUSEWHEEL => {
+            state.scroll(hwnd, w, l);
+            Ok(())
+        }
+        WM_LBUTTONDOWN => {
+            state.cancel_timer(hwnd);
+            state.wheel.set(None);
+            state
+                .pressed
+                .set(state.target(l).map(|target| (target, state.readable.get())));
+            Ok(())
+        }
+        WM_CANCELMODE | WM_CAPTURECHANGED => {
+            state.pressed.set(None);
+            Ok(())
+        }
         WM_MOUSEMOVE => {
             if !state.hidden.get() && !state.tracking_mouse.get() {
                 state.cancel_timer(hwnd);
@@ -534,16 +821,25 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                     .tracking_mouse
                     .set(unsafe { TrackMouseEvent(&mut event) }.is_ok());
                 if state.mode.get() == NotchMode::Compact {
-                    state.start_timer(hwnd, 200);
+                    if state.tracking_mouse.get() && state.card_deadline.get().is_some() {
+                        state.stop_cards(hwnd);
+                    }
+                    if state.pressed.get().is_none() {
+                        state.start_timer(hwnd, 200);
+                    }
                 }
             }
             Ok(())
         }
         WM_MOUSELEAVE => {
             state.tracking_mouse.set(false);
+            state.pressed.set(None);
+            state.wheel.set(None);
             state.cancel_timer(hwnd);
             if !state.hidden.get() && state.mode.get() == NotchMode::Expanded {
                 state.start_timer(hwnd, 400);
+            } else if state.rotation.get().is_none() {
+                state.arm_cards(hwnd);
             }
             Ok(())
         }
@@ -563,7 +859,8 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 _ => Ok(()),
             }
         }
-        WM_LBUTTONUP => state.click(hwnd, l),
+        WM_LBUTTONUP => state.release(hwnd, l),
+        WM_RBUTTONUP if state.preview == Preview::Claude => Ok(()),
         WM_RBUTTONUP => state.toggle_demo_notice(hwnd),
         WM_TIMECHANGE => {
             state.refresh_clock(hwnd);
@@ -585,6 +882,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             } else {
                 if enabled && !was_enabled {
                     state.arm_cards(hwnd);
+                    // SAFETY: Rebuild the activity visual on this live window's next paint.
+                    unsafe {
+                        let _ = InvalidateRect(Some(hwnd), None, false);
+                    }
                 }
                 Ok(())
             }
@@ -644,7 +945,8 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
     LRESULT(if message == WM_POWERBROADCAST { 1 } else { 0 })
 }
 
-pub fn run(smoke: bool, idle: bool) -> Result<()> {
+pub fn run(preview: Preview) -> Result<()> {
+    let smoke = preview == Preview::Smoke;
     let primary = if smoke {
         None
     } else {
@@ -661,11 +963,17 @@ pub fn run(smoke: bool, idle: bool) -> Result<()> {
         mode: Cell::new(NotchMode::Compact),
         page: Cell::new(Page::Agents),
         sessions: Cell::new(DemoSessions::default()),
-        demo_active: !idle,
+        preview,
+        claude: Cell::new((preview == Preview::Claude).then(ClaudeSnapshot::default)),
+        claude_page: Cell::new(0),
         card_deadline: Cell::new(None),
         rotation: Cell::new(None),
         dpi: Cell::new(96),
         tracking_mouse: Cell::new(false),
+        pressed: Cell::new(None),
+        readable: Cell::new(None),
+        list_only: Cell::new(false),
+        wheel: Cell::new(None),
         timer: Cell::new(None),
         next_timer: Cell::new(1),
         renderer: RefCell::new(None),
@@ -722,7 +1030,11 @@ pub fn run(smoke: bool, idle: bool) -> Result<()> {
             if smoke {
                 return test_shapes(hwnd, &state);
             }
-            let listener = Listener::start().ok();
+            let listener = if preview == Preview::Claude {
+                Some(Listener::start_claude()?)
+            } else {
+                Listener::start().ok()
+            };
             state.demo_pipe_online.set(listener.is_some());
             state.watcher.replace(Some(Watcher::new(hwnd)));
             state.update_visibility(hwnd)?;
@@ -773,10 +1085,17 @@ impl Drop for FrameTimer {
     }
 }
 
+/// Step from the planned time so late wakes do not add up to missed refreshes.
+/// After a stall longer than one interval, resume now instead of catching up.
+fn next_frame(planned: Instant, interval: Duration, now: Instant) -> Instant {
+    let next = planned + interval;
+    if now > next + interval { now } else { next }
+}
+
 fn message_loop(hwnd: HWND, state: &Notch, listener: Option<&Listener>) -> Result<()> {
     let timer = FrameTimer::new()?;
     let mut armed = false;
-    let mut last_tick = None;
+    let mut last_frame = None;
     let mut message = MSG::default();
     // SAFETY: This is the HWND's owner thread. The wait handle is alive for
     // the entire loop and the stack MSG is valid through Peek and Dispatch.
@@ -785,8 +1104,15 @@ fn message_loop(hwnd: HWND, state: &Notch, listener: Option<&Listener>) -> Resul
             if state.motion.get().moving() || state.rotation.get().is_some() {
                 if !armed {
                     let now = Instant::now();
-                    let deadline = last_tick.unwrap_or(now) + state.frame_interval.get();
-                    timer.arm(deadline.saturating_duration_since(now))?;
+                    // A shape change draws its first frame when the motion starts.
+                    let planned = last_frame.unwrap_or(if state.motion.get().moving() {
+                        state.motion_time.get()
+                    } else {
+                        now
+                    });
+                    let due = next_frame(planned, state.frame_interval.get(), now);
+                    timer.arm(due.saturating_duration_since(now))?;
+                    last_frame = Some(due);
                     armed = true;
                 }
             } else {
@@ -794,7 +1120,7 @@ fn message_loop(hwnd: HWND, state: &Notch, listener: Option<&Listener>) -> Resul
                     CancelWaitableTimer(timer.0)?;
                     armed = false;
                 }
-                last_tick = None;
+                last_frame = None;
             }
             let mut handles = [HANDLE::default(); 2];
             let listener_index = usize::from(armed);
@@ -805,9 +1131,16 @@ fn message_loop(hwnd: HWND, state: &Notch, listener: Option<&Listener>) -> Resul
                 handles[listener_index] = listener.ready_handle();
             }
             let count = listener_index + usize::from(listener.is_some());
+            let deadline = state.claude_deadline();
+            let timeout = deadline.map_or(INFINITE, |at| {
+                // Round up so a fractional millisecond never spins the message loop.
+                at.saturating_duration_since(Instant::now())
+                    .as_nanos()
+                    .div_ceil(1_000_000) as u32
+            });
             let wake = MsgWaitForMultipleObjectsEx(
                 Some(&handles[..count]),
-                INFINITE,
+                timeout,
                 QS_ALLINPUT,
                 MWMO_INPUTAVAILABLE,
             );
@@ -816,18 +1149,32 @@ fn message_loop(hwnd: HWND, state: &Notch, listener: Option<&Listener>) -> Resul
             }
             if armed && wake == WAIT_OBJECT_0 {
                 armed = false;
-                last_tick = Some(Instant::now());
                 state.tick(hwnd)?;
             }
             if let Some(event) = listener
-                .filter(|_| wake.0 == WAIT_OBJECT_0.0 + listener_index as u32)
-                .and_then(Listener::take_event)
+                .filter(|_| {
+                    wake.0 == WAIT_OBJECT_0.0 + listener_index as u32
+                        || deadline.is_some_and(|at| Instant::now() >= at)
+                })
+                .and_then(|listener| listener.take_event(state.claude_page.get()))
             {
-                state.set_notice(
-                    hwnd,
-                    DemoSession::Claude,
-                    event == DemoEvent::PermissionRequest,
-                )?;
+                match event {
+                    Update::Demo(event) => state.set_notice(
+                        hwnd,
+                        DemoSession::Claude,
+                        event == DemoEvent::PermissionRequest,
+                    )?,
+                    Update::Claude(snapshot) => {
+                        state.claude_page.set(snapshot.page);
+                        state.claude.set(Some(snapshot));
+                        let target = state.resting_mode();
+                        if state.mode.get() != NotchMode::Expanded && state.mode.get() != target {
+                            state.change_mode(hwnd, target)?;
+                        } else if !state.hidden.get() {
+                            let _ = InvalidateRect(Some(hwnd), None, false);
+                        }
+                    }
+                }
             }
             // Bound each batch so sustained pointer input cannot starve the frame clock.
             for _ in 0..32 {
@@ -860,14 +1207,17 @@ fn test_shapes(hwnd: HWND, state: &Notch) -> Result<()> {
             if region.is_invalid() {
                 return Err(Error::from_thread());
             }
-            let mut rect = RECT::default();
+            let left = state.content_left();
+            let hit = |x, y| PtInRegion(region, left + x, y).as_bool();
             let shape_ok = GetWindowRgn(hwnd, region) != RGN_ERROR
-                && GetClientRect(hwnd, &mut rect).is_ok()
-                && (rect.right, rect.bottom) == (width, height)
-                && PtInRegion(region, 0, 0).as_bool()
-                && PtInRegion(region, width / 2, height - 2).as_bool()
-                && !PtInRegion(region, 0, height - 1).as_bool()
-                && !PtInRegion(region, width - 1, height - 1).as_bool();
+                && hit(0, 0)
+                && hit(width - 1, 0)
+                && hit(width / 2, height - 1)
+                && !hit(-1, 0)
+                && !hit(width, 0)
+                && !hit(width / 2, height)
+                && !hit(0, height - 1)
+                && !hit(width - 1, height - 1);
             let _ = DeleteObject(region.into());
             if !shape_ok {
                 return Err(Error::new(E_FAIL, "Unexpected window size or region"));
@@ -885,14 +1235,12 @@ fn test_shapes(hwnd: HWND, state: &Notch) -> Result<()> {
         ));
     }
     state.apply_visibility(hwnd, false)?;
-    let (width, height, _) = notch_dimensions(NotchMode::Notice, state.dpi.get());
-    let mut rect = RECT::default();
-    // SAFETY: The fixture checks its own live HWND and supplies writable rectangle storage.
+    // SAFETY: The fixture checks its own live HWND.
     let restored = unsafe {
         IsWindowVisible(hwnd).as_bool()
             && GetForegroundWindow() != hwnd
-            && GetClientRect(hwnd, &mut rect).is_ok()
-            && (rect.right, rect.bottom) == (width, height)
+            && state.applied_shape.get()
+                == Some(notch_dimensions(NotchMode::Notice, state.dpi.get()))
     };
     state.apply_visibility(hwnd, true)?;
     if !restored {
@@ -902,4 +1250,24 @@ fn test_shapes(hwnd: HWND, state: &Notch) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn late_wakes_keep_the_refresh_grid_and_stalls_do_not_burst() {
+        let start = Instant::now();
+        let interval = Duration::from_micros(6_060);
+        let mut due = start;
+        for _ in 0..165 {
+            let late = due + Duration::from_micros(400);
+            due = next_frame(due, interval, late);
+        }
+        assert_eq!(due, start + interval * 165);
+        let stalled = due + Duration::from_millis(200);
+        assert_eq!(next_frame(due, interval, stalled), stalled);
+        assert_eq!(next_frame(stalled, interval, stalled), stalled + interval);
+    }
 }

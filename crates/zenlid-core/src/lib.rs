@@ -2,10 +2,14 @@
 
 #![forbid(unsafe_code)]
 
+mod claude;
 mod demo_event;
 mod demo_sessions;
 mod motion;
 
+pub use claude::{
+    ClaudeRow, ClaudeSessions, ClaudeSnapshot, ClaudeStatus, ClaudeTool, encode_claude_hook,
+};
 pub use demo_event::{DemoEvent, MAX_EVENT_BYTES};
 pub use demo_sessions::{CARD_TRANSITION_MS, DEMO_SESSIONS, DemoSession, DemoSessions, card_frame};
 pub use motion::NotchMotion;

@@ -1,18 +1,16 @@
 use std::{
     mem::size_of,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
-    sync::{
-        Arc,
-        atomic::{AtomicU8, Ordering},
-    },
+    sync::{Arc, Mutex},
     thread::{self, JoinHandle},
+    time::{Duration, Instant},
 };
 
 use windows::{
     Win32::{
         Foundation::{
-            E_FAIL, ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_PIPE_CONNECTED, HANDLE, HLOCAL,
-            LocalFree, WAIT_OBJECT_0,
+            E_FAIL, ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED,
+            ERROR_TIMEOUT, HANDLE, HLOCAL, LocalFree, WAIT_OBJECT_0,
         },
         Security::{
             Authorization::{
@@ -29,7 +27,7 @@ use windows::{
             IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED},
             Pipes::{
                 ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_MESSAGE,
-                PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_MESSAGE, PIPE_WAIT,
+                PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_MESSAGE, PIPE_WAIT, WaitNamedPipeW,
             },
             RemoteDesktop::ProcessIdToSessionId,
             Threading::{
@@ -40,45 +38,81 @@ use windows::{
     },
     core::{Error, HSTRING, PCWSTR, Result},
 };
-use zenlid_core::{DemoEvent, MAX_EVENT_BYTES};
+use zenlid_core::{ClaudeSessions, ClaudeSnapshot, DemoEvent, MAX_EVENT_BYTES, encode_claude_hook};
 
 use crate::user::user_sid;
 
 const READ_TIMEOUT_MS: u32 = 200;
 const WRITE_TIMEOUT_MS: u32 = 50;
+// Leave headroom for process startup and teardown within the 50 ms hook target.
+const HOOK_BUDGET: Duration = Duration::from_millis(25);
+const SLOT_WAIT_MS: u32 = 4;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Update {
+    Demo(DemoEvent),
+    Claude(ClaudeSnapshot),
+}
+
+enum Inbox {
+    Demo(Option<DemoEvent>),
+    Claude(ClaudeSessions),
+}
+
+impl Inbox {
+    fn receive(&mut self, bytes: &[u8]) -> bool {
+        match self {
+            Self::Demo(latest) => {
+                let Some(event) = DemoEvent::decode(bytes) else {
+                    return false;
+                };
+                *latest = Some(event);
+                true
+            }
+            Self::Claude(sessions) => sessions.receive(bytes, Instant::now()),
+        }
+    }
+}
 
 pub struct Listener {
     ready: Arc<OwnedHandle>,
     stop: Arc<OwnedHandle>,
-    latest: Arc<AtomicU8>,
+    inbox: Arc<Mutex<Inbox>>,
     worker: Option<JoinHandle<()>>,
 }
 
 impl Listener {
     pub fn start() -> Result<Self> {
         let sid = user_sid()?;
-        Self::start_named(&demo_pipe_name(&sid)?, &sid)
+        Self::start_named(&pipe_name(&sid, "demo")?, &sid, Inbox::Demo(None))
     }
 
-    fn start_named(name: &HSTRING, sid: &str) -> Result<Self> {
+    pub fn start_claude() -> Result<Self> {
+        let sid = user_sid()?;
+        Self::start_named(
+            &claude_pipe_name(&sid)?,
+            &sid,
+            Inbox::Claude(ClaudeSessions::default()),
+        )
+    }
+
+    fn start_named(name: &HSTRING, sid: &str, initial: Inbox) -> Result<Self> {
         let pipe = create_pipe(name, sid)?;
         let io = event(true)?;
         let ready = Arc::new(event(false)?);
         let stop = Arc::new(event(true)?);
-        let latest = Arc::new(AtomicU8::new(0));
-        let pending = latest.clone();
+        let inbox = Arc::new(Mutex::new(initial));
+        let pending = inbox.clone();
         let wake = ready.clone();
         let cancel = stop.clone();
         let worker = thread::Builder::new()
-            .name("zenlid-demo-pipe".into())
+            .name("zenlid-pipe".into())
             .spawn(move || {
-                receive(&pipe, &io, &cancel, |event| {
-                    // The demo has one session, so its newest state supersedes older states.
-                    let value = match event {
-                        DemoEvent::PermissionRequest => 1,
-                        DemoEvent::SessionEnd => 2,
-                    };
-                    pending.store(value, Ordering::Release);
+                receive(&pipe, &io, &cancel, |bytes| {
+                    // Only the bounded in-memory reducer runs under the lock, never pipe I/O.
+                    if !pending.lock().unwrap().receive(bytes) {
+                        return;
+                    }
                     // SAFETY: The worker holds a reference to the live event.
                     unsafe {
                         let _ = SetEvent(handle(&wake));
@@ -89,7 +123,7 @@ impl Listener {
         Ok(Self {
             ready,
             stop,
-            latest,
+            inbox,
             worker: Some(worker),
         })
     }
@@ -98,11 +132,13 @@ impl Listener {
         handle(&self.ready)
     }
 
-    pub fn take_event(&self) -> Option<DemoEvent> {
-        match self.latest.swap(0, Ordering::AcqRel) {
-            1 => Some(DemoEvent::PermissionRequest),
-            2 => Some(DemoEvent::SessionEnd),
-            _ => None,
+    /// Consume a demo event or project the current Claude state on a wake or deadline.
+    pub fn take_event(&self, page: u8) -> Option<Update> {
+        match &mut *self.inbox.lock().unwrap() {
+            Inbox::Demo(latest) => latest.take().map(Update::Demo),
+            Inbox::Claude(sessions) => {
+                Some(Update::Claude(sessions.snapshot(Instant::now(), page)))
+            }
         }
     }
 }
@@ -121,11 +157,110 @@ impl Drop for Listener {
 }
 
 pub fn send(event: DemoEvent, unix_ms: u64) -> Result<()> {
-    let name = demo_pipe_name(&user_sid()?)?;
+    let name = pipe_name(&user_sid()?, "demo")?;
     let bytes = event
         .encode(unix_ms)
         .map_err(|_| Error::new(E_FAIL, "Could not encode demo event"))?;
     send_message(&name, &bytes)
+}
+
+/// Only accept the isolated profile layout from the Phase 0 test procedure.
+fn claude_pipe_name(sid: &str) -> Result<HSTRING> {
+    use std::{env, path::PathBuf};
+
+    let invalid = || Error::new(E_FAIL, "An isolated Claude test profile is required");
+    let config = PathBuf::from(env::var_os("CLAUDE_CONFIG_DIR").ok_or_else(invalid)?);
+    let root = PathBuf::from(env::var_os("LOCALAPPDATA").ok_or_else(invalid)?)
+        .join("Zenlid")
+        .join("test");
+    let profile = config.parent().ok_or_else(invalid)?;
+    let id = profile
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(invalid)?;
+    if !root.is_absolute()
+        || profile.parent() != Some(root.as_path())
+        || config.file_name() != Some(std::ffi::OsStr::new("claude"))
+        || id.len() != 32
+        || !id.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err(invalid());
+    }
+    pipe_name(sid, &format!("claude-{id}"))
+}
+
+pub fn send_claude(unix_ms: u64) -> Result<()> {
+    use std::io::{self, IsTerminal, Read};
+
+    let deadline = Instant::now() + HOOK_BUDGET;
+    let name = claude_pipe_name(&user_sid()?)?;
+    let stdin = io::stdin();
+    if stdin.is_terminal() {
+        return Ok(());
+    }
+    deliver_claude(&name, deadline, move || {
+        const MAX_INPUT: usize = 256 * 1024;
+        let mut input = Vec::new();
+        stdin
+            .lock()
+            .take(MAX_INPUT as u64 + 1)
+            .read_to_end(&mut input)
+            .ok()?;
+        if input.len() > MAX_INPUT {
+            return None;
+        }
+        encode_claude_hook(&input, unix_ms)
+    })
+}
+
+fn remaining_ms(deadline: Instant) -> Result<u32> {
+    // Zero means the server's default timeout to WaitNamedPipeW, not a poll.
+    let ms = deadline
+        .saturating_duration_since(Instant::now())
+        .as_millis();
+    if ms == 0 {
+        return Err(Error::from_hresult(ERROR_TIMEOUT.to_hresult()));
+    }
+    Ok(ms as u32)
+}
+
+fn wait_for_slot(name: &HSTRING, deadline: Instant) -> Result<()> {
+    let timeout = remaining_ms(deadline)?.min(SLOT_WAIT_MS);
+    // SAFETY: The local pipe name is NUL-terminated and live for this bounded wait.
+    unsafe { WaitNamedPipeW(name, timeout).ok() }
+}
+
+fn deliver_claude(
+    name: &HSTRING,
+    deadline: Instant,
+    read_input: impl FnOnce() -> Option<Vec<u8>> + Send + 'static,
+) -> Result<()> {
+    // A missing server returns immediately. Do not reserve the single pipe
+    // instance while another process still controls the end of stdin.
+    wait_for_slot(name, deadline)?;
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    thread::Builder::new()
+        .spawn(move || {
+            if let Some(bytes) = read_input() {
+                let _ = tx.send(bytes);
+            }
+        })
+        .map_err(|_| Error::new(E_FAIL, "Could not read the hook input"))?;
+    let Ok(bytes) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) else {
+        return Ok(());
+    };
+    remaining_ms(deadline)?;
+    let pipe = match open_client(name) {
+        // Another helper may have acquired the slot after the availability check.
+        // Retry acquisition only, never a write whose delivery is uncertain.
+        Err(error) if error.code() == ERROR_PIPE_BUSY.to_hresult() => {
+            wait_for_slot(name, deadline)?;
+            remaining_ms(deadline)?;
+            open_client(name)?
+        }
+        result => result?,
+    };
+    write_message(&pipe, &bytes, remaining_ms(deadline)?)
 }
 
 fn open_client(name: &HSTRING) -> Result<OwnedHandle> {
@@ -146,22 +281,19 @@ fn open_client(name: &HSTRING) -> Result<OwnedHandle> {
 }
 
 fn send_message(name: &HSTRING, bytes: &[u8]) -> Result<()> {
+    write_message(&open_client(name)?, bytes, WRITE_TIMEOUT_MS)
+}
+
+fn write_message(pipe: &OwnedHandle, bytes: &[u8], timeout_ms: u32) -> Result<()> {
     let io = event(true)?;
-    let pipe = open_client(name)?;
-    let transferred = perform_io(
-        handle(&pipe),
-        handle(&io),
-        None,
-        WRITE_TIMEOUT_MS,
-        |operation| {
-            // SAFETY: The encoded message remains alive until perform_io returns.
-            unsafe { WriteFile(handle(&pipe), Some(bytes), None, Some(operation)) }
-        },
-    );
+    let transferred = perform_io(handle(pipe), handle(&io), None, timeout_ms, |operation| {
+        // SAFETY: The encoded message remains alive until perform_io returns.
+        unsafe { WriteFile(handle(pipe), Some(bytes), None, Some(operation)) }
+    });
     if transferred == Some(bytes.len() as u32) {
         Ok(())
     } else {
-        Err(Error::new(E_FAIL, "The demo event could not be delivered"))
+        Err(Error::new(E_FAIL, "The event could not be delivered"))
     }
 }
 
@@ -169,7 +301,7 @@ fn receive(
     pipe: &OwnedHandle,
     io: &OwnedHandle,
     stop: &OwnedHandle,
-    mut accept: impl FnMut(DemoEvent),
+    mut accept: impl FnMut(&[u8]),
 ) {
     let (pipe, io, stop) = (handle(pipe), handle(io), handle(stop));
     let mut bytes = [0; MAX_EVENT_BYTES];
@@ -186,11 +318,8 @@ fn receive(
             // SAFETY: The fixed buffer cannot move or be accessed until perform_io returns.
             unsafe { ReadFile(pipe, Some(&mut bytes), None, Some(operation)) }
         });
-        if let Some(event) = count
-            .and_then(|n| bytes.get(..n as usize))
-            .and_then(DemoEvent::decode)
-        {
-            accept(event);
+        if let Some(message) = count.and_then(|n| bytes.get(..n as usize)) {
+            accept(message);
         }
         // SAFETY: All I/O for this connection has completed before disconnecting.
         unsafe {
@@ -240,14 +369,14 @@ fn perform_io(
     Some(bytes)
 }
 
-fn demo_pipe_name(sid: &str) -> Result<HSTRING> {
+fn pipe_name(sid: &str, channel: &str) -> Result<HSTRING> {
     let mut session = 0;
     // SAFETY: The current PID is live and session is a valid output location.
     unsafe {
         ProcessIdToSessionId(GetCurrentProcessId(), &mut session)?;
     }
     Ok(HSTRING::from(format!(
-        r"\\.\pipe\zenlid-{sid}-{session}-demo"
+        r"\\.\pipe\zenlid-{sid}-{session}-{channel}"
     )))
 }
 
@@ -303,18 +432,16 @@ fn handle(handle: &OwnedHandle) -> HANDLE {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
-    use windows::Win32::System::Pipes::WaitNamedPipeW;
 
     const TEST_TIMEOUT_MS: u32 = 2000;
 
-    fn test_listener(scenario: &str) -> (Listener, HSTRING) {
+    fn test_listener(scenario: &str, inbox: Inbox) -> (Listener, HSTRING) {
         let sid = user_sid().unwrap();
         let name = HSTRING::from(format!(
             r"\\.\pipe\zenlid-ipc-test-{}-{scenario}",
             std::process::id(),
         ));
-        (Listener::start_named(&name, &sid).unwrap(), name)
+        (Listener::start_named(&name, &sid, inbox).unwrap(), name)
     }
 
     fn wait_for_client_slot(name: &HSTRING) {
@@ -324,11 +451,11 @@ mod tests {
 
     #[test]
     fn rejects_malformed_input_and_recovers_from_a_stalled_client() {
-        let (listener, name) = test_listener("delivery");
+        let (listener, name) = test_listener("delivery", Inbox::Demo(None));
         wait_for_client_slot(&name);
         send_message(&name, b"{invalid json}\n").unwrap();
         wait_for_client_slot(&name);
-        assert_eq!(listener.take_event(), None);
+        assert_eq!(listener.take_event(0), None);
 
         let stalled = open_client(&name).unwrap();
         wait_for_client_slot(&name);
@@ -336,13 +463,16 @@ mod tests {
         // SAFETY: The listener owns the ready event throughout this bounded wait.
         let wake = unsafe { WaitForSingleObject(listener.ready_handle(), TEST_TIMEOUT_MS) };
         assert_eq!(wake, WAIT_OBJECT_0);
-        assert_eq!(listener.take_event(), Some(DemoEvent::PermissionRequest));
+        assert_eq!(
+            listener.take_event(0),
+            Some(Update::Demo(DemoEvent::PermissionRequest))
+        );
         drop(stalled);
     }
 
     #[test]
     fn newest_demo_state_survives_a_burst() {
-        let (listener, name) = test_listener("latest");
+        let (listener, name) = test_listener("latest", Inbox::Demo(None));
         for event in [
             DemoEvent::PermissionRequest,
             DemoEvent::PermissionRequest,
@@ -352,13 +482,58 @@ mod tests {
             send_message(&name, &event.encode(0).unwrap()).unwrap();
         }
         wait_for_client_slot(&name);
-        assert_eq!(listener.take_event(), Some(DemoEvent::SessionEnd));
-        assert_eq!(listener.take_event(), None);
+        assert_eq!(
+            listener.take_event(0),
+            Some(Update::Demo(DemoEvent::SessionEnd))
+        );
+        assert_eq!(listener.take_event(0), None);
+    }
+
+    #[test]
+    fn stalled_input_does_not_block_another_sessions_permission_request() {
+        let (listener, name) =
+            test_listener("parallel-hooks", Inbox::Claude(ClaudeSessions::default()));
+        wait_for_client_slot(&name);
+        let timeout = Duration::from_millis(u64::from(TEST_TIMEOUT_MS));
+        let (reading, started) = std::sync::mpsc::sync_channel(1);
+        let (release, blocked) = std::sync::mpsc::sync_channel(1);
+        let first = name.clone();
+        let slow = thread::spawn(move || {
+            deliver_claude(&first, Instant::now() + timeout, move || {
+                reading.send(()).unwrap();
+                blocked.recv_timeout(timeout).ok()?;
+                encode_claude_hook(
+                    br#"{"hook_event_name":"UserPromptSubmit","session_id":"slow"}"#,
+                    1,
+                )
+            })
+        });
+        started.recv_timeout(timeout).unwrap();
+        deliver_claude(&name, Instant::now() + timeout, || {
+            encode_claude_hook(
+                br#"{"hook_event_name":"PermissionRequest","session_id":"fast"}"#,
+                2,
+            )
+        })
+        .unwrap();
+        wait_for_client_slot(&name);
+        let Some(Update::Claude(before)) = listener.take_event(0) else {
+            unreachable!()
+        };
+        assert_eq!((before.total, before.waiting), (1, 1));
+        release.send(()).unwrap();
+        slow.join().unwrap().unwrap();
+        wait_for_client_slot(&name);
+        let Some(Update::Claude(after)) = listener.take_event(0) else {
+            unreachable!()
+        };
+        assert_eq!((after.total, after.waiting), (2, 1));
+        assert_eq!(after.compact, before.compact);
     }
 
     #[test]
     fn shutdown_cancels_a_pending_connection() {
-        let (listener, name) = test_listener("shutdown");
+        let (listener, name) = test_listener("shutdown", Inbox::Demo(None));
         wait_for_client_slot(&name);
         let (finished, wait) = std::sync::mpsc::channel();
         thread::spawn(move || {

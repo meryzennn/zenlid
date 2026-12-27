@@ -2,7 +2,7 @@
 
 [PRD](../PRD-Zenlid.md) · [Pengujian](PENGUJIAN.md) · [Lembar hasil CSV](benchmark.csv) · [Temuan](temuan.md)
 
-**Belum ada pengukuran native.** Angka 15 MB berasal dari pengamatan pemilik terhadap Nusa. [Panduan Nusa](https://nusalabs.app/help/) memberi konteks mengenai rendering saat ada gerakan. Belum ada bukti yang memastikan versi, kolom memori, fitur aktif, lama pemakaian dan cakupan proses pada pengamatan itu. Jangan menyatakan bahwa Nusa selalu memakai 15 MB atau Zenlid pasti mencapainya.
+**Hasil pengukuran native** dicatat di [temuan](temuan.md). Angka 15 MB berasal dari pengamatan pemilik terhadap Nusa. [Panduan Nusa](https://nusalabs.app/help/) memberi konteks mengenai rendering saat ada gerakan. Belum ada bukti yang memastikan versi, kolom memori, fitur aktif, lama pemakaian dan cakupan proses pada pengamatan itu. Jangan menyatakan bahwa Nusa selalu memakai 15 MB atau Zenlid pasti mencapainya.
 
 ## 1. Dua keputusan yang berbeda
 

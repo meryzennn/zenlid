@@ -25,6 +25,7 @@ impl DemoSession {
 #[derive(Clone, Copy)]
 pub struct DemoSessions {
     front: DemoSession,
+    pinned: bool,
     waiting: [Option<DemoSession>; DEMO_SESSIONS.len()],
 }
 
@@ -32,6 +33,7 @@ impl Default for DemoSessions {
     fn default() -> Self {
         Self {
             front: DemoSession::Codex,
+            pinned: false,
             waiting: [None; DEMO_SESSIONS.len()],
         }
     }
@@ -40,6 +42,26 @@ impl Default for DemoSessions {
 impl DemoSessions {
     pub fn front(self) -> DemoSession {
         self.priority().unwrap_or(self.front)
+    }
+
+    pub fn pinned(self) -> Option<DemoSession> {
+        self.pinned.then_some(self.front)
+    }
+
+    pub fn can_rotate(self) -> bool {
+        !self.pinned && self.priority().is_none()
+    }
+
+    pub fn select(&mut self, session: DemoSession) {
+        if self.priority().is_none() && self.front != session {
+            self.front = session;
+            self.pinned = false;
+        }
+    }
+
+    pub fn toggle_pin(&mut self, session: DemoSession) {
+        self.pinned = self.pinned() != Some(session);
+        self.front = session;
     }
 
     pub fn priority(self) -> Option<DemoSession> {
@@ -68,7 +90,7 @@ impl DemoSessions {
             (Some(index), false) => {
                 self.waiting.copy_within(index + 1.., index);
                 self.waiting[DEMO_SESSIONS.len() - 1] = None;
-                if index == 0 {
+                if index == 0 && !self.pinned {
                     self.front = session;
                 }
             }
@@ -77,13 +99,30 @@ impl DemoSessions {
         true
     }
 
-    pub fn rotate(&mut self) -> Option<DemoSession> {
-        if self.priority().is_some() {
-            return None;
+    /// A positive wheel step moves forward. Manual movement also works with motion disabled.
+    pub fn step(&mut self, steps: i32) -> bool {
+        if !self.can_rotate() {
+            return false;
         }
+        let index = self.front.position() as i32 - 1;
+        let count = DEMO_SESSIONS.len() as i32;
+        let next = (index + steps % count).rem_euclid(count);
+        self.front = DEMO_SESSIONS[next as usize];
+        next != index
+    }
+
+    /// Use the last presented frame, not elapsed time when input is dispatched.
+    pub fn readable_front(self, rotation: Option<(DemoSession, u64)>) -> Option<DemoSession> {
+        let Some((from, ms)) = rotation else {
+            return Some(self.front());
+        };
+        let frame = card_frame(ms);
+        (frame.text_alpha > 0.0).then_some(if frame.incoming { self.front() } else { from })
+    }
+
+    pub fn rotate(&mut self) -> Option<DemoSession> {
         let previous = self.front;
-        self.front = DEMO_SESSIONS[previous.position() % DEMO_SESSIONS.len()];
-        Some(previous)
+        self.step(1).then_some(previous)
     }
 }
 
@@ -178,6 +217,83 @@ mod tests {
         assert!(sessions.set_waiting(DemoSession::Codex, false));
         assert_eq!(sessions.rotate(), Some(DemoSession::Codex));
         assert_eq!(sessions.front(), DemoSession::Claude);
+    }
+
+    #[test]
+    fn attention_temporarily_overrides_pin_until_both_requests_clear() {
+        use DemoSession::*;
+        let mut sessions = DemoSessions::default();
+        sessions.toggle_pin(Antigravity);
+        assert_eq!(sessions.rotate(), None);
+        sessions.set_waiting(Claude, true);
+        sessions.set_waiting(Codex, true);
+        sessions.select(Codex);
+        assert_eq!(sessions.front(), Claude);
+        sessions.set_waiting(Claude, false);
+        assert_eq!(sessions.front(), Codex);
+        sessions.set_waiting(Codex, false);
+        assert_eq!(sessions.front(), Antigravity);
+        assert_eq!(sessions.rotate(), None);
+        sessions.toggle_pin(Antigravity);
+        assert_eq!(sessions.rotate(), Some(Antigravity));
+        assert_eq!(sessions.front(), Codex);
+    }
+
+    #[test]
+    fn pin_can_move_while_waiting_and_manual_selection_can_resume_rotation() {
+        use DemoSession::*;
+        let mut sessions = DemoSessions::default();
+        sessions.toggle_pin(Codex);
+        sessions.set_waiting(Claude, true);
+        sessions.toggle_pin(Antigravity);
+        assert_eq!(sessions.front(), Claude);
+        sessions.set_waiting(Claude, false);
+        assert_eq!(sessions.front(), Antigravity);
+        sessions.select(Antigravity);
+        assert_eq!(sessions.pinned(), Some(Antigravity));
+        sessions.select(Claude);
+        assert_eq!(sessions.pinned(), None);
+        assert_eq!(sessions.rotate(), Some(Claude));
+        assert_eq!(sessions.front(), Antigravity);
+    }
+
+    #[test]
+    fn clicks_follow_the_presented_text_or_open_the_list_during_the_gap() {
+        let mut sessions = DemoSessions::default();
+        let from = sessions.rotate().unwrap();
+        for ms in [0, 70, 79] {
+            assert_eq!(
+                sessions.readable_front(Some((from, ms))),
+                Some(DemoSession::Codex)
+            );
+        }
+        for ms in [80, 140, 144, 160] {
+            assert_eq!(sessions.readable_front(Some((from, ms))), None);
+        }
+        for ms in [161, 220, 310, 320] {
+            assert_eq!(
+                sessions.readable_front(Some((from, ms))),
+                Some(DemoSession::Claude)
+            );
+        }
+    }
+
+    #[test]
+    fn wheel_wraps_in_both_directions_without_overriding_pin_or_attention() {
+        use DemoSession::*;
+        let mut sessions = DemoSessions::default();
+        assert!(sessions.step(-1));
+        assert_eq!(sessions.front(), Antigravity);
+        assert!(sessions.step(2));
+        assert_eq!(sessions.front(), Claude);
+        assert!(!sessions.step(-3));
+        sessions.toggle_pin(Codex);
+        assert!(!sessions.step(1));
+        assert_eq!(sessions.front(), Codex);
+        sessions.toggle_pin(Codex);
+        sessions.set_waiting(Antigravity, true);
+        assert!(!sessions.step(-1));
+        assert_eq!(sessions.front(), Antigravity);
     }
 
     #[test]

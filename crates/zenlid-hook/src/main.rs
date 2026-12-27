@@ -11,15 +11,20 @@ fn main() {
         let (Some(arg), None) = (args.next(), args.next()) else {
             return;
         };
-        let event = if arg == "--demo-notice" {
+        let Ok(elapsed) = SystemTime::now().duration_since(UNIX_EPOCH) else {
+            return;
+        };
+        let unix_ms = elapsed.as_millis() as u64;
+        let event = if arg == "event" {
+            let _ = zenlid_hook::pipe::send_claude(unix_ms);
+            return;
+        } else if arg == "--demo-notice" {
             DemoEvent::PermissionRequest
         } else if arg == "--demo-clear" {
             DemoEvent::SessionEnd
         } else {
             return;
         };
-        if let Ok(elapsed) = SystemTime::now().duration_since(UNIX_EPOCH) {
-            let _ = zenlid_hook::pipe::send(event, elapsed.as_millis() as u64);
-        }
+        let _ = zenlid_hook::pipe::send(event, unix_ms);
     }
 }

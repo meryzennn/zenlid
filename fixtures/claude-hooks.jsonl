@@ -1,0 +1,9 @@
+{"hook_event_name":"UserPromptSubmit","session_id":"demo-a","prompt":"synthetic input"}
+{"hook_event_name":"PermissionRequest","session_id":"demo-a","tool_name":"Bash","tool_input":{"command":"synthetic argument"},"cwd":"C:\\demo"}
+{"hook_event_name":"PreToolUse","session_id":"demo-b","tool_name":"AskUserQuestion"}
+{"hook_event_name":"Notification","session_id":"demo-a","notification_type":"permission_prompt","message":"synthetic notification"}
+{"hook_event_name":"Stop","session_id":"demo-a","agent_id":"child-01"}
+{"hook_event_name":"PostToolUse","session_id":"demo-a","tool_response":"synthetic output"}
+{"hook_event_name":"StopFailure","session_id":"demo-b","error":"synthetic failure"}
+{"hook_event_name":"SessionEnd","session_id":"demo-a"}
+{"hook_event_name":"SessionEnd","session_id":"demo-b"}

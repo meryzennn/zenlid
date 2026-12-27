@@ -1,5 +1,5 @@
 scenario,scope,run_id,windows_build,commit,dpi_percent,refresh_hz,logical_cpus,workload,private_ws_bytes_at_60min,median_bytes_last_5min,p95_bytes_last_5min,peak_bytes_run,delta_cpu_seconds_last_5min,cpu_machine_percent,p95_present_ms,notes,result
-B01,main,B01-01,,,,,,,,,,,,,,,untested
+B01,main,B01-01,22631.4169,,100,,12,idle-preview-no-audio-listener-unverified,6451200,6213632,6692864,14495744,0.640625,0.0177949,,"uncommitted build SHA256 b76aee7e4310d266e9b61c162f56c37d72a15e5973186fb42c670639bfb4112e; max sample gap 2.212s",pass-run-1-of-3
 B01,main,B01-02,,,,,,,,,,,,,,,untested
 B01,main,B01-03,,,,,,,,,,,,,,,untested
 B01,total,B01-01,,,,,,,,,,,,,,,untested

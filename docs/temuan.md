@@ -10,10 +10,10 @@
 | --- | --- | --- | --- |
 | P0-01 | Workspace, format, Clippy, tes, release dan CI Windows | Lulus | [Hasil P0-01](#p0-01--workspace-dan-ci-windows) |
 | P0-02 | Meter, kecocokan host, biaya, waktu dan memori CLI | Meter CLI terbukti; pembandingan host tertunda | [Hasil P0-02](#p0-02--pemeriksaan-awal-sumber-limit) |
-| P0-03 | Hook CLI dan Desktop, sumber sesi, privasi serta sampel JSONL | Transport sintetis terbukti; host nyata belum diuji | [Hasil P0-03](#p0-03--transport-event-sintetis) |
+| P0-03 | Hook CLI dan Desktop, sumber sesi, privasi serta sampel JSONL | Hook CLI nyata terbukti dalam mode `-p` dan dialog izin interaktif; struktur JSONL terbukti dalam mode `-p`; subagent dan Desktop belum diuji | [Hasil CLI nyata](#p0-03--hook-cli-nyata) |
 | P0-04 | Tiga keadaan, klik tembus, fokus dan DPI | Prototipe berjalan; uji desktop lanjutan tertunda | [Hasil P0-04](#p0-04--prototipe-notch-native) |
-| P0-05 | Spring, perubahan target, 165 Hz dan status diam | Animasi berjalan di 165 Hz; pengukuran present tertunda | [Hasil P0-05](#p0-05--animasi-bentuk-notch) |
-| P0-06 | Private working set, CPU dan ukuran binary | Run dengan listener demo tidak memenuhi kondisi baseline | [Pengukuran P0-06](#p0-06--baseline-diam-prototipe) |
+| P0-05 | Spring, perubahan target, 165 Hz dan status diam | Interval present di 165 Hz terukur dan diperbaiki; sebagian refresh masih terlewat, 60/100 Hz dan penilaian pemilik tertunda | [Hasil P0-05](#p0-05--animasi-bentuk-notch) |
+| P0-06 | Private working set, CPU dan ukuran binary | B01 lulus pada 1 dari 3 run yang dibutuhkan; baseline belum lengkap | [Pengukuran P0-06](#p0-06--baseline-diam-prototipe) |
 
 ## P0-01 · Workspace dan CI Windows
 
@@ -72,7 +72,93 @@ Angka kuota, waktu reset, dan payload mentah tidak dicatat. Hasil ini membuktika
 | Satu pengamatan waktu | 46 ms dari peluncuran helper sampai perubahan geometri pertama teramati. Ini mencakup startup helper dan sampling jendela. Helper keluar tanpa output dalam 66 ms saat pipe tidak ada dan 29 ms saat sibuk |
 | Ukuran file | `zenlid.exe` 239.104 byte. `zenlid-hook.exe` 123.904 byte |
 
-**Konteks untuk melanjutkan.** Jalur ini hanya menerima sesi demo dan dua jenis event tersebut. Belum ada konfigurasi hook, integrasi CLI/Desktop, keputusan izin, korelasi beberapa sesi, atau pembacaan transkrip. Uji host nyata dan latensi dari dialog host masih tertunda. Kontrol demo tersedia di [README](../README.md#send-a-synthetic-event).
+**Jalur demo.** Dua perintah di atas tetap khusus satu sesi demo. [Kontrol demo](../README.md#send-a-synthetic-event) tidak mengaktifkan penerima Claude.
+
+### P0-03 · Pratinjau pasif dua sesi
+
+**27 Desember 2026, Windows x64.** `zenlid.exe --claude-preview` dan `zenlid-hook.exe event` memakai pipe terpisah per pengguna, sesi Windows dan ID profil uji. [Cara mencoba](../README.md#try-the-passive-claude-preview) memakai [fixture sintetis](../fixtures/claude-hooks.jsonl). Pemeriksaan pola `CLAUDE_CONFIG_DIR` memisahkan kanal; ini bukan bukti bahwa host Desktop memakai profil tersebut. Tidak ada pemasangan hook atau akses akun.
+
+- Format, Clippy dengan `-D warnings`, `cargo test --locked --workspace` (20 tes) dan build rilis MSVC x64 lulus lewat RTK. Ukuran `zenlid.exe` 299.008 byte dan `zenlid-hook.exe` 248.320 byte.
+- Pada uji antarexecutable, dua sesi menunggu tampil sebagai `Claude #1` dan `Claude #2`. Panel menampilkan `1 of 2 · Review in Claude` tanpa kontrol keputusan. Setelah `PostToolUse` sesi pertama, bentuk kabar tetap terlihat sampai `StopFailure` sesi kedua. Preview kembali ke bentuk tertutup dan keluar dengan kode 0 saat ditutup.
+- Helper keluar 0 tanpa stdout/stderr ketika penerima tidak ada, profil berbeda, probe aktif, JSON rusak, masukan melebihi 256 KiB atau stdin tidak ditutup pengirim. Tidak ada kabar dari event anak. Tes core memeriksa pemilihan field, urutan perhatian dan notifikasi ganda.
+- Hasil terbatas pada event sintetis dalam urutan penerimaan. Asal tetap `unknown`. Korelasi event terlambat, beberapa permintaan dalam satu sesi, latensi H03/H04, kompatibilitas CLI/Desktop dan format transkrip nyata belum terbukti.
+
+**Durasi sesi, 28 Desember 2026.** Pada build rilis Windows x64 di 96 DPI, sesi sintetis pertama menunjukkan `Working · 0m 01s` setelah `PostToolUse`. Setelah `Stop`, label `Done · 0m 01s` tidak berubah pada dua cuplikan berselang 1,06 detik. Panel Agents menampilkan sesi kedua yang sedang bekerja dan durasi akhir sesi pertama. Pratinjau ditutup dengan kode 0.
+
+Jam monoton simulasi memeriksa batas 30 menit sejak aktivitas alat terakhir, hilangnya hasil dari notch tertutup setelah 10 menit tanpa menghapus baris panel, waktu tunggu izin, prompt baru dan jadwal dua sesi. Ini bukan pengukuran selama 30 menit atau uji host nyata. Melalui RTK: format dan Clippy lulus, 7 tes Claude di core, 3 tes pustaka hook, 5 tes aplikasi dan build rilis MSVC lulus.
+
+**P0-03 / H02 · Antrean lintas sesi, 28 Desember 2026.** Build rilis Windows x64 di 96 DPI menerima 10 sesi sintetis melalui profil uji terisolasi. `Notification.permission_prompt` sesi pertama, pertanyaan sesi kedua, lalu `PermissionRequest` dan notifikasi ulang sesi pertama menghasilkan satu baris untuk setiap sesi. Label pertama menjadi `Bash permission` tanpa berpindah urutan. Nama alat di luar daftar yang dikenali tidak diteruskan. Perintah dan argumen tetap dibuang.
+
+Klik **Next**, **Prev** dan pesan roda mouse sintetis mencapai halaman terakhir tanpa mengubah permintaan teratas. Setelah `SessionEnd` pertama, halaman menyesuaikan ke baris 7–9 dan pertanyaan kedua menjadi prioritas. `StopFailure` berikutnya tidak memindahkan tab Music. Klik pemberitahuan membuka kembali halaman pertama Agents. Proses uji keluar 0.
+
+RTK: format, Clippy, 9 tes Claude, 3 tes pustaka hook, 1 tes startup, 5 tes aplikasi dan build rilis MSVC lulus. Cakupan H02 terbatas pada pemberitahuan yang tumpang tindih saat sesi masih menunggu. Belum membedakan beberapa permintaan bersamaan dalam satu sesi atau memastikan asal notifikasi setelah sesi selesai. Bukan uji host nyata.
+
+**P0-03 / H02 · Event terlambat setelah penutupan, 28 Desember 2026.** Pada pratinjau rilis Windows x64 di 96 DPI dengan profil sintetis, `Stop` tetap menampilkan hasil akhir setelah notifikasi dan aktivitas alat susulan. Sesudah `SessionEnd`, pengiriman ulang notifikasi, permintaan izin dan aktivitas alat tidak memunculkan baris lama. Pertanyaan sesi lain tetap di depan. Prompt baru dengan ID yang sama membuka sesi dengan alias baru dan durasi nol. Proses uji keluar 0. Sampel awal 100 ms belum menunjukkan perubahan; pemeriksaan dengan jeda awal 360 ms lulus. Ini bukan pengukuran latensi hook.
+
+Tes core juga mencakup `SessionEnd` sebelum sesi terlihat, pesan lama yang menyusul prompt baru, notifikasi ganda saat hasil alat dalam perjalanan dan kapasitas riwayat terpisah dari sesi aktif. RTK: format, Clippy, 12 tes Claude, 3 tes pustaka hook, 1 tes startup, 5 tes aplikasi dan build rilis MSVC lulus. Batas bukti: riwayat 64 ID yang berakhir hanya di memori proses. Waktu mulai helper bukan bukti identitas giliran host; perubahan jam sistem dan event lama yang baru dikirim host belum dapat dibedakan secara andal.
+
+**P0-03 / H03 · Helper macet dan pipe sibuk, 28 Desember 2026.** Helper kini membaca stdin sebelum membuka pipe, sehingga proses yang masih menunggu masukan tidak lagi menahan satu-satunya koneksi. Batas 25 ms berlaku dari awal pengiriman sampai penulisan selesai. Pada build rilis Windows x64 di 96 DPI dengan profil sintetis, 8 dari 8 `PermissionRequest` tampil saat dua helper lain macet.
+
+Waktu proses diukur dari luar, 20 sampel per kondisi. Semua keluar 0 tanpa stdout/stderr.
+
+| Kondisi | Median (ms) | Maksimum (ms) | Di atas 50 ms |
+| --- | --- | --- | --- |
+| Pipe tidak ada | 12,9 | 78,6 | 1 |
+| Terkirim | 11,8 | 14,2 | 0 |
+| Probe aktif | 11,9 | 14,0 | 0 |
+| stdin tidak ditutup | 46,1 | 48,0 | 0 |
+| Pipe ditahan klien lain | 21,1 | 36,0 | 0 |
+
+Satu-satunya sampel di atas target adalah peluncuran pertama setelah build; penyebabnya belum dipastikan. Target < 50 ms karena itu belum terbukti untuk peluncuran dingin. Dari peluncuran helper sampai lebar notch pertama kali berubah tercatat 27–32 ms. Ini bukan frame kabar yang sudah terbaca dan bukan H04 pada host nyata. `zenlid-hook.exe` berukuran 250.880 byte. Bila pipe tetap sibuk sampai batas waktu, event dibuang tanpa pengiriman ulang.
+
+RTK: format, Clippy workspace, 5 tes hook, 5 tes aplikasi dan build rilis MSVC lulus.
+
+### P0-03 · Hook CLI nyata
+
+**28 Desember 2026, Windows x64, Claude Code 2.1.358.** Dengan persetujuan pemilik, 10 event hook dipasang hanya di `settings.json` profil uji P0-02. Entri yang sudah ada dipertahankan dan salinan awal disimpan di profil yang sama. Konfigurasi Claude utama dan kredensial tidak dibuka. Empat prompt pendek dijalankan dengan model Haiku dari folder demo melalui `claude -p`. Pencatatan terbatas pada nama event, waktu relatif, kode keluar dan ada tidaknya output.
+
+| Run | Event yang dilaporkan host | Tampilan notch |
+| --- | --- | --- |
+| Write diizinkan untuk run itu | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop` | `Working` dengan durasi |
+| Write tanpa izin | `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`, `Stop` | `Needs you`, `Write permission · Review in Claude` |
+| Dua sesi bersamaan, satu diizinkan dan satu tidak | Gabungan kedua baris di atas | Dua baris terpisah. Sesi pertama berubah dari `Working` ke `Done` sementara sesi kedua tetap menunggu |
+
+- Semua 16 hook yang dilaporkan keluar 0 tanpa output. Pada dua run pertama, selisih `hook_started` ke `hook_response` di stream CLI adalah 25–45 ms untuk delapan hook.
+- `SessionEnd` tidak muncul di stream CLI. Kedua baris hilang dari panel setelah proses CLI selesai, sesuai penanganan event tersebut.
+- Host menolak Write tanpa izin. Berkas yang diminta tidak dibuat, jadi hook tidak mengubah keputusan izin.
+- Setelah penolakan otomatis tidak ada event penyelesaian. Kabar bertahan sampai `Stop`, sekitar 2–3 detik pada dua run.
+
+Belum diuji: penolakan di dialog izin, `Notification`, `Interrupt`, `StopFailure`, subagent, Claude Desktop dan batas waktu H04.
+
+**Sesi interaktif, mode izin `auto`.** Pemilik menjalankan dua giliran di terminal. Perekam status notch mencatat `Working` lalu `Done` pada kedua giliran, dan bentuk diam setelah `/exit`. Write disetujui otomatis oleh mode izin sesi (`source: config`, `reasonType: mode`), sehingga host tidak meminta izin dan kabar memang tidak muncul. Dialog izin memerlukan sesi dengan `--permission-mode manual`.
+
+**Sesi interaktif, mode izin `manual`.** Mode diatur lewat flag untuk sesi itu saja. Pemilik meminta satu Write dan menyetujuinya di terminal. Transkrip mencatat persetujuan satu kali oleh pengguna (`user_temporary`, `once`).
+
+| Waktu sejak jendela terbuka | Status notch yang terekam |
+| --- | --- |
+| 86,9 detik | `Working` |
+| 88,8 detik | Kabar izin |
+| 91,9 detik | `Working` |
+| 93,0 detik | `Done` |
+| 104,4 detik | Diam setelah `/exit` |
+
+Berkas yang diminta terdeteksi pada 91,4 detik, setelah persetujuan. Kabar tampil sekali dan hilang tanpa tindakan di Zenlid. Perekam mengambil sampel sekitar setiap 0,2 detik dan menunggu dua sampel yang sama, sehingga angka ini bukan pengukuran latensi H04. Dialog dijawab dalam sekitar tiga detik, jadi `Notification.permission_prompt` yang menyusul belum teramati.
+
+### P0-03 · Struktur JSONL sesi
+
+**28 Desember 2026, Claude Code 2.1.358.** Empat transkrip dari run `-p` di atas diperiksa di memori. Yang dicatat hanya nama field, tipe dan jumlah. Isi percakapan tidak ditampilkan atau disalin. [Fixture transkrip](../fixtures/claude-transcript.jsonl) ditulis ulang dengan nilai sintetis.
+
+| Aturan PRD 5.3 | Hasil pada empat berkas |
+| --- | --- |
+| Lokasi `projects/<proyek>/<sesi>.jsonl` | Sesuai. Nama berkas sama dengan `sessionId` |
+| `message.id`, `message.model`, `message.usage`, `timestamp` pada baris `assistant` | Ada di 12 dari 12 baris |
+| Satu pesan muncul di beberapa baris | Terjadi sekali di setiap berkas. 12 baris mewakili 8 pesan. Nilai `usage` pada baris ulangan sama |
+| Rincian `cache_creation` | Berisi `ephemeral_5m_input_tokens` dan `ephemeral_1h_input_tokens`. Jumlahnya sama dengan `cache_creation_input_tokens` di 12 dari 12 baris |
+
+- Menjumlahkan setiap baris akan menghitung ganda. Menjumlahkan `cache_creation_input_tokens` bersama rinciannya juga menghitung ganda.
+- Hanya 12 dari 186 baris berjenis `assistant`. Ada 15 jenis baris, termasuk jenis internal seperti `api-request-blob`. Parser perlu melewati jenis yang tidak dikenal tanpa menyimpan isinya.
+- Transkrip mencatat `entrypoint` sebagai `sdk-cli` untuk mode `-p`. Nilai ini di luar daftar `cli`, `desktop` dan `unknown` pada kontrak data. Sesi terminal interaktif tercatat sebagai `cli`. Nilai untuk Desktop dan variabel lingkungan yang terlihat oleh hook belum diketahui.
+- Belum teramati: `usage` yang berubah pada pesan yang sama, model `<synthetic>`, folder `subagents`, baris terpotong dan berkas yang mengecil.
 
 ## P0-04 · Prototipe notch native
 
@@ -116,6 +202,51 @@ Pada rilis Windows x64, piksel prototipe terlihat melalui DirectComposition dan 
 
 Tes core memakai skenario `interrupt-motion` dari fixture dan memeriksa deduplikasi, urutan antrean serta batas pergantian teks. Pada executable rilis, warna kartu tampil sesuai urutan dan piksel zona media tetap identik selama dua perpindahan. Uji desktop memicu Antigravity dari panel, menambahkan Claude melalui helper, menghapus Antigravity dan memastikan Claude maju sampai antrean kosong. Format, Clippy, 15 tes dan build rilis lulus. `zenlid.exe` berukuran 245.760 byte. Tangkapan aktual panel demo tersimpan lokal di `target/zenlid-demo-sessions.png`.
 
+**P0-05 / X03 · Pilihan dan pin kartu demo.** Pada build rilis Windows x64, klik sintetis memilih Claude lalu menyematkan Antigravity. Dua permintaan berurutan menempatkan Codex di depan Claude. Setelah keduanya dihapus, indikator pilihan kembali ke Antigravity. Sesudah panel ditutup selama satu interval rotasi dan dibuka lagi, Antigravity tetap tersemat. Tombol **Unpin** melepas pin. Pemeriksaan piksel hanya mencakup jendela uji. Proses keluar dengan kode 0.
+
+Format, Clippy, 18 tes `zenlid-core` dan `zenlid-app` serta build rilis MSVC lulus lewat RTK. Tes core mencakup pemindahan pin saat ada permintaan dan urutan rotasi setelah pin dilepas. Klik fisik saat transisi dan pengaturan pengurangan gerak Windows belum diuji pada run ini. Pin hanya berlaku selama preview sintetis berjalan.
+
+**P0-05 / X03 · Roda mouse dan klik selama rotasi, 28 Desember 2026.** Pesan mouse sintetis ke jendela rilis Windows x64 memindahkan kartu maju dan mundur, termasuk dua input setengah langkah dan perpindahan dari kartu pertama ke terakhir. Pin dan permintaan tertunda menahan perpindahan. Roda di luar daftar memindahkan tab. Menekan **Pin** lalu melepas di **Request** tidak memicu keduanya.
+
+Menahan klik dari Codex sampai pergantian otomatis selesai tetap membuka Codex. Saat kedua label tidak terlihat, panel menampilkan **Choose a session** tanpa pilihan sampai baris diklik. Kedua proses uji keluar dengan kode 0. Format, Clippy, 20 tes `zenlid-core` dan `zenlid-app` serta build rilis MSVC lulus melalui RTK. Pengiriman roda fisik ke jendela pasif bergantung pada pengaturan Windows dan belum diuji.
+
+**P0-05 · Cincin aktivitas, 28 Desember 2026.** Cincin memakai visual DirectComposition terpisah dengan 48 posisi sudut per putaran 1,6 detik. Jadwal 30 langkah per detik tidak memerlukan timer gambar tambahan di thread UI. Lihat [pengulangan animasi DirectComposition](https://learn.microsoft.com/en-us/windows/win32/api/dcompanimation/nf-dcompanimation-idcompositionanimation-addrepeat).
+
+Pada rilis Windows x64 di 96 DPI, perbandingan dua cuplikan bagian dalam notch tertutup menunjukkan 174 piksel berubah, semuanya di area cincin. Delapan sampel area cincin di header menunjukkan delapan gambar berbeda saat aktif, satu gambar saat menunggu izin, lalu delapan setelah izin demo dihapus. Pratinjau Claude sintetis menunjukkan area statis sebelum `UserPromptSubmit`, bergerak saat bekerja dan statis sesudah `Stop`. Dua area sampel pada `--idle-preview` juga statis. Ketiga proses keluar dengan kode 0.
+
+Format, Clippy, lima tes `zenlid-app` dan build rilis MSVC lulus lewat RTK. Sampel visual singkat ini tidak mengukur laju present aktual atau beban B02. Perubahan efek animasi Windows dan DPI fisik lain belum diuji untuk cincin.
+
+**P0-05 · Interval present di 165 Hz, 28 Desember 2026.** Pengukuran memakai salinan sementara dari sumber yang sama, ditambah pencatat waktu `Present` dan `GetFrameStatistics`. Salinan itu tidak masuk repo. Pesan mouse sintetis membuka dan menutup panel pada Windows 11 x64, 96 DPI, dengan data demo. Satu refresh pada 165 Hz adalah 6,06 ms.
+
+Jadwal lama menghitung frame berikutnya dari waktu bangun terakhir, sehingga keterlambatan timer menumpuk. Jadwal baru melangkah dari waktu yang direncanakan dan mulai dari awal gerakan. Setelah jeda lebih dari satu interval, jadwal lanjut dari saat itu tanpa mengejar frame.
+
+| 230 ms pertama gerakan | p50 (ms) | p95 (ms) | p99 (ms) | Maksimum (ms) | Refresh terlewat |
+| --- | --- | --- | --- | --- | --- |
+| Buka, lama, 30 kali | 6,43 | 8,73 | 12,14 | 12,38 | 118 dari 742 (15,9%) |
+| Buka, baru, 20 kali | 6,10 | 8,07 | 12,09 | 12,46 | 39 dari 561 (7,0%) |
+| Tutup, lama, 30 kali | 6,49 | 7,15 | 8,26 | 9,45 | 58 dari 869 (6,7%) |
+| Tutup, baru, 20 kali | 6,07 | 6,97 | 7,58 | 11,89 | 10 dari 601 (1,7%) |
+
+- Dua putaran bergantian dengan 10 siklus per versi memberi arah yang sama untuk jadwal tanpa hanyut. Mengunci jadwal ke waktu refresh DWM tidak memberi hasil yang lebih baik secara konsisten, sehingga tidak dipakai.
+- Frame setelah 230 ms dikecualikan. Pada ekor pegas, ukuran piksel sering tidak berubah dan Zenlid sengaja tidak menggambar.
+- Sisa saat membuka sekitar dua refresh per gerakan. Interval pertama masih bermedian 8,0 ms. Penyebabnya belum dipastikan.
+- `--idle-preview` menghasilkan nol present selama 8 detik. Pratinjau Claude yang sedang bekerja menghasilkan enam present dalam 6 detik, sesuai pembaruan durasi per detik. Putaran cincin tidak menambah present dari Zenlid.
+
+RTK: format, Clippy workspace, 6 tes aplikasi dan build rilis MSVC lulus. Belum diukur: 60 dan 100 Hz, dua monitor, DPI lain, beban sistem tinggi dan penilaian kelancaran oleh pemilik.
+
+**P0-05 · Gerak isi saat panel membuka, 28 Desember 2026.** Pemilik menilai animasi 165 Hz mulus, tetapi isi panel terlihat bergerak miring saat hover. Rekaman layar pada 96 DPI membenarkannya: judul bergeser 51 px ke kiri selama panel turun, karena isi menempel ke tepi kiri jendela yang melebar.
+
+Jendela sekarang berukuran tetap. Region dan gambar mengikuti pegas, sedangkan isi memakai posisi bentuk tujuan. Percobaan yang tetap memindahkan jendela setiap frame menyisakan getaran 1–4 px, karena perpindahan jendela dan present tidak serempak.
+
+| Pemeriksaan pada build rilis | Hasil |
+| --- | --- |
+| Judul saat membuka, 4 kali | Posisi tetap pada 161 dari 165 sampel. Empat sampel lain diambil ketika huruf awal masih tertutup tepi bentuk |
+| Teks saat menutup, 4 kali | Posisi tetap pada 197 dari 197 sampel |
+| Klik tembus | Titik di kiri, kanan, bawah dan sudut bawah tidak mengenai notch pada bentuk tertutup dan panel |
+| Input sintetis | Pilih baris, Pin, roda, tab, klik saat bergerak, kabar dan Exit preview berfungsi |
+
+Region sebelumnya satu piksel lebih pendek dari gambar di tepi bawah dan sudah disamakan. `Measure-NotchIdle.ps1` kini membaca ukuran region karena ukuran jendela tidak lagi mewakili bentuk; pemeriksaan alat 5 detik lulus. RTK: format, Clippy workspace, 6 tes aplikasi dan build rilis MSVC lulus. Interval present belum diukur ulang pada build ini. Penilaian ulang oleh pemilik, 125% dan 150% serta dua monitor masih tertunda.
+
 **Konteks ukur.** `Measure-NotchIdle.ps1` membuka `--idle-preview` sehingga beban B01 memakai jam dan tampilan tanpa sesi serta tanpa audio sintetis. Pemeriksaan 6,051 detik pada build ini mencatat tujuh sampel tertutup dan memverifikasi pemilik pipe. Ini pemeriksaan alat, belum baseline. Rotasi aktif memerlukan skenario pengukuran terpisah.
 
 **Visibilitas fullscreen dan layar mati.** `zenlid-app::visibility` memakai event foreground dan perubahan geometri thread foreground. Cabang fullscreen memeriksa jendela tanpa caption yang menutupi monitor notch. Jendela biasa dengan caption dikecualikan. Notifikasi `GUID_SESSION_DISPLAY_STATUS` menahan notch saat layar mati. Selama tertahan, timer jam, hover dan rotasi berhenti, serta event demo tetap diterima. Setelah muncul kembali, notch mempertahankan tab dan kabar yang tertunda.
@@ -140,6 +271,12 @@ Kedua seri disimpan lokal dalam `%TEMP%/zenlid-p006-b01-static-01/samples.csv` d
 **Konteks untuk melanjutkan.** Jalankan `tools/Measure-NotchIdle.ps1 -OutputDirectory <direktori baru>` saat notch dapat dibiarkan tertutup selama satu jam. Skrip memulai preview baru, menghentikan run saat bentuk tertutup hilang atau proses keluar, dan menulis ringkasan parsial bila sudah ada sampel.
 
 **Hasil B01-static-03.** Seri tidak memenuhi kondisi pengukuran. Jumlah sampel 270, sampel di luar bentuk tertutup 1, dan jeda maksimum 1.05 detik. Data tidak dimasukkan sebagai baseline B01.
+**Hasil B01-static-04.** Pengukuran berhenti otomatis pada 459 detik karena satu sampel keluar dari bentuk tertutup. Dari 460 sampel, 459 sampel sebelumnya tertutup dan sampel terakhir tidak tertutup. Seri tidak memenuhi syarat baseline B01. Tercatat jeda maksimum 1,087 detik, private working set akhir 13.930.496 byte, median 13.459.456 byte dan p95 13.737.984 byte pada jendela terakhir. CPU jendela tersebut 0,01085% dari mesin (12 prosesor logis). DPI 96. Build SHA-256 `0e29fbb5145e53eebb9aa4152e1851509dfd3b4e32721dafeb3962b77117b06f`. Data parsial tidak dimasukkan sebagai baseline. Alat ukur lama meninggalkan proses preview yang dibukanya tetap berjalan setelah pengukuran berhenti; panel yang terlihat berasal dari preview itu. `tools/Measure-NotchIdle.ps1` kini menutup proses miliknya pada jalur keluar pengukuran. Smoke check cleanup 5 detik menghasilkan 6 sampel tertutup dan exit 0; tidak ada proses `zenlid.exe` tersisa. Ini bukan pengukuran baseline.
+**Hasil B01-static-05.** Pengukuran berhenti otomatis pada 155,06 detik setelah satu sampel tidak lagi tertutup. Seri tidak memenuhi syarat baseline B01. Tercatat 156 sampel, jeda maksimum 1,075 detik, private working set akhir 14.835.712 byte, median 14.241.792 byte dan p95 14.516.224 byte pada jendela terakhir. CPU jendela tersebut 0,02267% dari mesin (12 prosesor logis). DPI 96. Data parsial tidak dimasukkan sebagai baseline. Tidak ada uji 60 menit lanjutan yang dijalankan.
+**Hasil B01-static-06.** Run valid selama 3.600,05 detik dengan 3.601 sampel tertutup dan jeda maksimum 2,212 detik. Private working set pada akhir run 6.451.200 byte; median lima menit terakhir 6.213.632 byte, p95 6.692.864 byte dan puncak seluruh run 14.495.744 byte. CPU rata-rata lima menit terakhir 0,01779% dari 12 prosesor logis. DPI 96. Hasil berada di bawah ambang B01 untuk run ini. Ini run valid pertama dari tiga; B01 belum dinyatakan selesai. Status listener tidak diverifikasi pada run ini; hasil tidak membuktikan O01.
+**Hasil B01-static-07.** Run berikutnya berhenti pada 12,04 detik setelah satu dari 13 sampel tidak lagi memenuhi pemeriksaan visible-compact. Private working set akhir 14.548.992 byte; median 14.356.480 byte dan p95 14.548.992 byte. CPU jendela terukur 0,07569% dari 12 prosesor logis. Seri tidak valid dan tidak dihitung sebagai run B01. Log hanya menyimpan boolean keadaan jendela, jadi tidak membedakan apakah penyebabnya tersembunyi atau berubah ukuran. Cleanup berhasil; tidak ada proses `zenlid.exe` yang tertinggal.
+Diagnostic 20 detik dengan logging ukuran dan visibilitas baru menghasilkan 21 sampel visible-compact, exit 0, dan tidak meninggalkan proses. Diagnostic ini tidak dihitung sebagai run B01.
+**Perbaikan mode ukur setelah B01-static-05.** `--idle-preview` kini mengabaikan pesan hover, klik kiri/kanan dan perintah buka panel agar pengukuran tidak berubah menjadi keadaan terbuka akibat input. `cargo +stable-x86_64-pc-windows-msvc fmt --all -- --check`, `cargo +stable-x86_64-pc-windows-msvc test --locked -p zenlid-app` (4 tes unit dan 1 smoke test), serta build rilis target MSVC lulus. Uji native pesan mouse sintetis mempertahankan ukuran 440 × 32 selama 350 ms dan proses uji ditutup. Run 60 menit pertama setelah perbaikan dicatat sebagai B01-static-06; hasilnya satu run lulus dari tiga yang dibutuhkan.
 
 **Build dengan listener demo.** Uji alat selama 7,045 detik menghasilkan delapan sampel tertutup. Alat memverifikasi PID pemilik pipe sama dengan PID preview sebelum mulai mengukur. Private working set akhir uji singkat 13.672.448 byte. Angka ini belum merupakan baseline. Run `B01-demo-pipe-01` menggunakan build SHA-256 `c3228cb1593c7e792515a93abfe63162a2de4b5582ef4375774d2433f0609b01` dan menyimpan sampel di `%TEMP%/zenlid-p006-demo-pipe-01`.
 

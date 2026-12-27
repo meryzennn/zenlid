@@ -41,6 +41,14 @@ Starting Zenlid again opens the panel in the running preview. Only one preview i
 
 With Windows animations enabled, the compact agent card rotates through Codex, Claude, and Antigravity every four seconds. The media area stays in place. In the **Agents** panel, choose **Request** next to any demo session to queue a notice, then choose **Clear** to resolve it. The oldest pending notice stays on top and pauses rotation until the queue clears. The panel keeps your selected page while a notice is pending.
 
+The activity ring turns once every 1.6 seconds in the demo and while the passive Claude preview reports work. It moves to the panel header when expanded. Requests pause it, and disabling Windows animations keeps it static.
+
+In **Agents**, click a demo session's name to show it next, or choose **Pin** to keep it on the notch. Pending requests take priority over a pin. When the queue empties, the pinned session returns. **Unpin** or select another row to resume rotation. Pins last until the preview exits.
+
+Scroll over the compact demo card or the rows in **Agents** to cycle sessions in either direction. A pin or pending request blocks manual cycling. Scroll elsewhere in the open panel to switch between **Agents** and **Music**. The notch stays passive, so wheel input depends on Windows sending scroll events to inactive windows.
+
+Clicking during a rotation selects the card whose text was visible when you pressed the mouse button. If both labels were hidden, the panel shows **Choose a session** instead. Releasing over a different control cancels the click.
+
 Zenlid hides when the foreground app goes borderless fullscreen on the notch's monitor or when Windows reports that the session display is off. Pending notices stay queued and appear when the notch returns.
 
 ### Send a synthetic event
@@ -53,6 +61,37 @@ With the preview open, run either command from the repository root:
 ```
 
 The first command shows a demo permission notice and the second clears it. Both use a local named pipe. You can try them without an AI account or a hook installed in another app.
+
+### Try the passive Claude preview
+
+Exit the normal preview first. In a **new PowerShell window**, run the following from the repository root. These commands use a temporary profile name and synthetic events. They do not launch Claude, install hooks, or read a configuration file.
+
+```powershell
+$bin = '.\target\x86_64-pc-windows-msvc\release'
+$run = [guid]::NewGuid().ToString('N')
+$env:CLAUDE_CONFIG_DIR = Join-Path $env:LOCALAPPDATA "Zenlid\test\$run\claude"
+$events = Get-Content .\fixtures\claude-hooks.jsonl
+Start-Process "$bin\zenlid.exe" -ArgumentList '--claude-preview'
+```
+
+Once the notch shows **Waiting for Claude events**, run these lines individually:
+
+```powershell
+$events[1] | & "$bin\zenlid-hook.exe" event
+$events[2] | & "$bin\zenlid-hook.exe" event
+$events[5] | & "$bin\zenlid-hook.exe" event
+$events[6] | & "$bin\zenlid-hook.exe" event
+```
+
+The first session asks for Bash permission, the second asks a question, and the last two events resume the first session and mark the second as failed. Only Claude can answer a request. Zenlid shows a short label for known tools, never the command or arguments. A matching permission notification does not add another row while that session is waiting.
+
+Click the notice to inspect the Agents panel. Session numbers are temporary aliases. Waiting sessions appear first, oldest first. With more than three sessions, use **Prev**, **Next**, or the mouse wheel over the rows. Click the banner above the list or on Music to return to the oldest request. Exit the preview and close the test shell when finished.
+
+The working timer starts at a new prompt or the first observed tool activity. It includes time spent waiting for your answer and freezes on **Done** or **Failed**. After 30 minutes without another event, **Working** becomes **Idle**. Finished results leave the compact notch after 10 minutes but stay in the Agents list until the session ends.
+
+A finished turn stays finished until a new prompt or session end. The preview remembers the last 64 ended session IDs in memory. Only a prompt stamped later than the recorded end can reopen one of those sessions. Older deliveries cannot clear a newer notice. These checks use the helper's start time, not a verified host turn ID.
+
+The `event` helper requires the matching isolated profile path above. It ignores subagent events, probes, malformed input and input over 256 KiB. The preview shows the latest observed status, not a live connection check. It does not read account limits or transcripts. Claude Code 2.1.358 has been checked with an isolated profile, both non-interactively and with one approved permission dialog. Permission notices only appear when Claude actually asks, so sessions in `auto` mode may never show one. Claude Desktop is still unverified.
 
 ## Run the checks
 
@@ -70,7 +109,7 @@ On Windows, the workspace tests create and draw all three notch shapes, verify t
 | --- | --- |
 | `crates/zenlid-core` | Platform-independent Rust library for application logic |
 | `crates/zenlid-app` | Native Win32 notch preview and renderer |
-| `crates/zenlid-hook` | Entry point for the future short-lived event helper |
+| `crates/zenlid-hook` | Passive event helper and local named pipe transport |
 | `design/` and `fixtures/` | Offline prototype, editable designs, and synthetic scenarios |
 | `docs/` | Architecture, roadmap, privacy requirements, test plans, and results |
 

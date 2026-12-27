@@ -25,7 +25,7 @@ public static class NotchWindowProbe {
     [DllImport("user32.dll")]
     public static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
     [DllImport("user32.dll")]
-    public static extern bool GetWindowRect(IntPtr window, out Rect rect);
+    public static extern int GetWindowRgnBox(IntPtr window, out Rect rect);
     [DllImport("user32.dll")]
     public static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")]
@@ -101,7 +101,7 @@ $clock = [Diagnostics.Stopwatch]::StartNew()
 $firstSampleTime = 0.0
 $failure = $null
 try {
-    $file.WriteLine('elapsed_seconds,private_ws_bytes,cpu_seconds,compact_visible')
+    $file.WriteLine('elapsed_seconds,private_ws_bytes,cpu_seconds,window_visible,window_width_px,window_height_px,compact_visible')
     for ($second = 0; $second -le $Seconds; $second++) {
         $remaining = ($firstSampleTime + $second) * 1000 - $clock.Elapsed.TotalMilliseconds
         if ($remaining -gt 0) { Start-Sleep -Milliseconds ([int][Math]::Ceiling($remaining)) }
@@ -111,25 +111,42 @@ try {
         $bytes = $memory.RawValue
         if ($bytes -le 0) { throw 'The private working set sample was invalid.' }
         $rect = New-Object NotchWindowProbe+Rect
-        $compact = [NotchWindowProbe]::GetWindowRect($window, [ref] $rect) -and
-            [NotchWindowProbe]::IsWindowVisible($window) -and
-            ($rect.Right - $rect.Left -eq $width) -and ($rect.Bottom - $rect.Top -eq $height)
+        # The window has a fixed size. Its region is the visible notch shape.
+        $hasRect = [NotchWindowProbe]::GetWindowRgnBox($window, [ref] $rect) -ne 0
+        $visible = [NotchWindowProbe]::IsWindowVisible($window)
+        $actualWidth = if ($hasRect) { $rect.Right - $rect.Left } else { 0 }
+        $actualHeight = if ($hasRect) { $rect.Bottom - $rect.Top } else { 0 }
+        $compact = $hasRect -and $visible -and
+            ($actualWidth -eq $width) -and ($actualHeight -eq $height)
         $row = [pscustomobject]@{
             Time = $clock.Elapsed.TotalSeconds
             Bytes = $bytes
             Cpu = $process.TotalProcessorTime.TotalSeconds
+            Visible = $visible
+            Width = $actualWidth
+            Height = $actualHeight
             Compact = $compact
         }
         if ($second -eq 0) { $firstSampleTime = $row.Time }
         $samples.Add($row)
-        $file.WriteLine([string]::Format($culture, '{0:F6},{1},{2:F6},{3}', @(
-            $row.Time, $row.Bytes, $row.Cpu, [int] $row.Compact
+        $file.WriteLine([string]::Format($culture, '{0:F6},{1},{2:F6},{3},{4},{5},{6}', @(
+            $row.Time, $row.Bytes, $row.Cpu, [int] $row.Visible, $row.Width, $row.Height,
+            [int] $row.Compact
         )))
-        if (!$compact) { throw 'The preview left its visible compact state.' }
+        if (!$compact) {
+            throw "The preview left its visible compact state (visible=$visible, width=$actualWidth, height=$actualHeight)."
+        }
     }
 } catch {
     $failure = $_.Exception.Message
 } finally {
+    if (!$process.HasExited) {
+        $null = $process.CloseMainWindow()
+        if (!$process.WaitForExit(3000)) {
+            $process.Kill()
+            $process.WaitForExit()
+        }
+    }
     $file.Dispose()
     $memory.Dispose()
     $id.Dispose()
