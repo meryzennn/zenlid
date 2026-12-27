@@ -18,7 +18,7 @@ use windows::Win32::{
     UI::{
         Controls::WM_MOUSELEAVE,
         HiDpi::{
-            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow,
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI,
             SetProcessDpiAwarenessContext,
         },
         Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent},
@@ -367,14 +367,16 @@ impl Notch {
             dmSize: size_of::<DEVMODEW>() as u16,
             ..Default::default()
         };
+        let (mut dpi, mut dpi_y) = (0, 0);
         // SAFETY: monitorInfo is the first field of the sized MONITORINFOEXW
-        // output buffer. Its device name is NUL-terminated on success.
+        // output buffer. Its device name is NUL-terminated on success. Both DPI
+        // outputs are live stack integers.
         let hz = unsafe {
-            GetMonitorInfoW(
-                MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY),
-                std::ptr::from_mut(&mut monitor).cast(),
-            )
-            .ok()?;
+            let handle = MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY);
+            GetMonitorInfoW(handle, std::ptr::from_mut(&mut monitor).cast()).ok()?;
+            // Windows does not send WM_DPICHANGED to this kind of popup when the
+            // scale changes, and its window DPI stays stale. Ask the monitor.
+            GetDpiForMonitor(handle, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y)?;
             if EnumDisplaySettingsW(
                 PCWSTR(monitor.szDevice.as_ptr()),
                 ENUM_CURRENT_SETTINGS,
@@ -390,6 +392,7 @@ impl Notch {
         };
         self.frame_interval
             .set(Duration::from_secs_f64(1.0 / f64::from(hz)));
+        self.dpi.set(dpi.max(96));
         self.monitor_bounds.set(monitor.monitorInfo.rcMonitor);
         self.applied_shape.set(None);
         self.resize(hwnd)?;
@@ -891,13 +894,6 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             }
         }
         WM_DPICHANGED | WM_DISPLAYCHANGE => {
-            let dpi = if message == WM_DPICHANGED {
-                (w.0 & 0xffff) as u32
-            } else {
-                // SAFETY: hwnd is the window receiving the display-change message.
-                unsafe { GetDpiForWindow(hwnd) }
-            };
-            state.dpi.set(dpi.max(96));
             state.cancel_timer(hwnd);
             let outcome = state
                 .refresh_display(hwnd)
@@ -1025,7 +1021,6 @@ pub fn run(preview: Preview) -> Result<()> {
             Some(std::ptr::from_ref(&state).cast()),
         )?;
         let result = (|| {
-            state.dpi.set(GetDpiForWindow(hwnd).max(96));
             state.refresh_display(hwnd)?;
             if smoke {
                 return test_shapes(hwnd, &state);

@@ -11,7 +11,7 @@
 | P0-01 | Workspace, format, Clippy, tes, release dan CI Windows | Lulus | [Hasil P0-01](#p0-01--workspace-dan-ci-windows) |
 | P0-02 | Meter, kecocokan host, biaya, waktu dan memori CLI | Meter CLI terbukti; pembandingan host tertunda | [Hasil P0-02](#p0-02--pemeriksaan-awal-sumber-limit) |
 | P0-03 | Hook CLI dan Desktop, sumber sesi, privasi serta sampel JSONL | Hook CLI nyata terbukti dalam mode `-p` dan dialog izin interaktif; struktur JSONL terbukti dalam mode `-p`; subagent dan Desktop belum diuji | [Hasil CLI nyata](#p0-03--hook-cli-nyata) |
-| P0-04 | Tiga keadaan, klik tembus, fokus dan DPI | Prototipe berjalan; uji desktop lanjutan tertunda | [Hasil P0-04](#p0-04--prototipe-notch-native) |
+| P0-04 | Tiga keadaan, klik tembus, fokus dan DPI | Skala 100, 125 dan 150% terbukti dengan input sintetis; klik fisik dan perpindahan antar-monitor tertunda | [Hasil skala](#p0-04--skala-125-dan-150) |
 | P0-05 | Spring, perubahan target, 165 Hz dan status diam | Interval present di 165 Hz terukur dan diperbaiki; sebagian refresh masih terlewat, 60/100 Hz dan penilaian pemilik tertunda | [Hasil P0-05](#p0-05--animasi-bentuk-notch) |
 | P0-06 | Private working set, CPU dan ukuran binary | B01 lulus pada 1 dari 3 run yang dibutuhkan; baseline belum lengkap | [Pengukuran P0-06](#p0-06--baseline-diam-prototipe) |
 
@@ -177,6 +177,24 @@ Prototipe memakai data media dan sesi sintetis. Win32 menjalankan message loop y
 
 **Konteks untuk melanjutkan.** P0-02 dan P0-03 tetap memiliki pembuktian host yang tertunda. Pada jalur visual, uji klik fisik ke aplikasi lain, timing hover dan keluar, serta skala 125% dan 150% pada Windows. Perpindahan instan di atas adalah keadaan saat uji P0-04. Animasi dibuktikan terpisah di P0-05.
 
+### P0-04 · Skala 125% dan 150%
+
+**28 Desember 2026, Windows 11 x64, monitor utama 1920 × 1080.** Dengan izin pemilik, skala monitor utama diubah sementara melalui antarmuka konfigurasi layar Windows, lalu dikembalikan ke 100%. Monitor kedua tidak diubah.
+
+Uji pertama menemukan bug. Ketika skala berubah saat Zenlid berjalan, notch tetap berukuran lama selama delapan detik pengamatan. Tiga jendela kontrol dengan gaya popup yang sama juga tidak menerima `WM_DPICHANGED`, sedangkan jendela biasa menerimanya. Semua jendela kontrol menerima `WM_DISPLAYCHANGE`. Zenlid sekarang membaca DPI dari monitor pada pesan tersebut dan saat mulai.
+
+| Skala | Tertutup | Kabar | Panel | Posisi judul saat membuka |
+| --- | --- | --- | --- | --- |
+| 100% | 440 × 32 | 480 × 72 | 540 × 304 | Tetap pada 45 dari 45 sampel |
+| 125% | 550 × 40 | 600 × 90 | 675 × 380 | Tetap pada 45 dari 45 sampel |
+| 150% | 660 × 48 | 720 × 108 | 810 × 456 | Tetap pada 46 dari 46 sampel |
+
+- Setiap bentuk berada di tengah monitor. Titik di kiri, kanan, bawah dan sudut bawah tidak mengenai notch. Klik sintetis memilih baris yang benar pada ketiga skala.
+- Setelah perbaikan, ukuran baru terdeteksi 0,02–0,04 detik setelah skala berubah. Panel yang sedang terbuka ikut menyesuaikan.
+- Teks dan cincin digambar pada resolusi tujuan. Tangkapan panel pada 125% dan 150% tidak menunjukkan teks terpotong.
+
+RTK: format, Clippy workspace, 6 tes aplikasi dan build rilis MSVC lulus. Belum diuji: klik dan hover fisik, perpindahan monitor utama, pencabutan monitor serta skala berbeda di dua monitor.
+
 ## P0-05 · Animasi bentuk notch
 
 Model pegas teredam di `zenlid-core` memakai response 0,38 detik dan damping 0,82 sesuai token desain. Perubahan target meneruskan posisi dan kecepatan dari target lama sampai waktu perubahan. App Windows menjadwalkan frame lewat timer sekali jalan selama pegas aktif, mengikuti refresh yang dilaporkan mode tampilan. Saat pegas stabil, timer frame berhenti dan thread UI kembali menunggu pesan. Ukuran piksel yang sama tidak memasang ulang window region. Saat efek animasi Windows mati, bentuk langsung berpindah sesuai preferensi Windows.
@@ -245,7 +263,7 @@ Jendela sekarang berukuran tetap. Region dan gambar mengikuti pegas, sedangkan i
 | Klik tembus | Titik di kiri, kanan, bawah dan sudut bawah tidak mengenai notch pada bentuk tertutup dan panel |
 | Input sintetis | Pilih baris, Pin, roda, tab, klik saat bergerak, kabar dan Exit preview berfungsi |
 
-Region sebelumnya satu piksel lebih pendek dari gambar di tepi bawah dan sudah disamakan. `Measure-NotchIdle.ps1` kini membaca ukuran region karena ukuran jendela tidak lagi mewakili bentuk; pemeriksaan alat 5 detik lulus. RTK: format, Clippy workspace, 6 tes aplikasi dan build rilis MSVC lulus. Interval present belum diukur ulang pada build ini. Penilaian ulang oleh pemilik, 125% dan 150% serta dua monitor masih tertunda.
+Region sebelumnya satu piksel lebih pendek dari gambar di tepi bawah dan sudah disamakan. `Measure-NotchIdle.ps1` kini membaca ukuran region karena ukuran jendela tidak lagi mewakili bentuk; pemeriksaan alat 5 detik lulus. RTK: format, Clippy workspace, 6 tes aplikasi dan build rilis MSVC lulus. Interval present belum diukur ulang pada build ini. Pemilik menyetujui hasil gerak setelah perbaikan. Dua monitor masih tertunda.
 
 **Konteks ukur.** `Measure-NotchIdle.ps1` membuka `--idle-preview` sehingga beban B01 memakai jam dan tampilan tanpa sesi serta tanpa audio sintetis. Pemeriksaan 6,051 detik pada build ini mencatat tujuh sampel tertutup dan memverifikasi pemilik pipe. Ini pemeriksaan alat, belum baseline. Rotasi aktif memerlukan skenario pengukuran terpisah.
 
