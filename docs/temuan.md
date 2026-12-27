@@ -2,13 +2,13 @@
 
 [Prosedur Fase 0](FASE-0.md) · [Matriks pengujian](PENGUJIAN.md)
 
-**27 Desember 2026 · Pemeriksaan lokal P0-01 lulus di Windows.** CI GitHub masih tertunda. Tanda — berarti belum ada pengukuran. Referensi teknis tidak dianggap bukti eksekusi.
+**27 Desember 2026 · P0-01 lulus di Windows lokal dan GitHub Actions.** Tanda — berarti belum ada pengukuran. Referensi teknis tidak dianggap bukti eksekusi.
 
 ## Ringkasan Fase 0
 
 | Tugas | Bukti yang diperlukan | Status | Referensi hasil |
 | --- | --- | --- | --- |
-| P0-01 | Workspace, format, Clippy, tes, release dan CI Windows | Lulus lokal, CI tertunda | [Hasil P0-01](#p0-01--workspace-dan-ci-windows) |
+| P0-01 | Workspace, format, Clippy, tes, release dan CI Windows | Lulus | [Hasil P0-01](#p0-01--workspace-dan-ci-windows) |
 | P0-02 | Meter, kecocokan host, biaya, waktu dan memori CLI | Belum diuji | — |
 | P0-03 | Hook CLI dan Desktop, sumber sesi, privasi serta sampel JSONL | Belum diuji | — |
 | P0-04 | Tiga keadaan, klik tembus, fokus dan DPI | Belum diuji | — |
@@ -27,7 +27,7 @@
 | `cargo test --workspace` | Lulus. Dua tes startup menjalankan kedua executable, memeriksa exit sukses dan stdout/stderr kosong |
 | `cargo build --workspace --release --target x86_64-pc-windows-msvc` | Lulus. Kedua executable rilis juga dijalankan dengan stdin tertutup dan keluar dengan kode 0 tanpa keluaran |
 | `cargo check --locked -p zenlid-core --target x86_64-unknown-linux-gnu` | Lulus dari Windows. Ini pemeriksaan kompilasi, tanpa eksekusi tes Linux |
-| Workflow GitHub Actions | YAML dan langkah pemeriksaan, termasuk opsi `--locked`, diverifikasi secara lokal. Eksekusi pada runner GitHub tertunda |
+| Workflow GitHub Actions | Lulus pada `windows-latest` untuk commit `f288c71`. Format, Clippy, tes, build MSVC dan verifikasi executable selesai. [Run Windows CI](https://github.com/meryzennn/zenlid/actions/runs/52060822580) |
 
 | File di `target/x86_64-pc-windows-msvc/release/` | Format dan subsistem | Ukuran |
 | --- | --- | ---: |
@@ -36,7 +36,7 @@
 
 Workspace virtual memakai edisi Rust 2024 dan profil rilis sesuai PRD bagian 12. Core adalah library portabel yang melarang `unsafe`. Clippy mewajibkan dokumentasi blok `unsafe` di seluruh workspace. Kedua titik masuk langsung selesai. Tabel dependensi workspace siap menampung dependensi yang dipakai bersama ketika diperlukan. P0-01 memakai pustaka standar saja. Workflow memakai checkout yang dikunci ke SHA dan akses `contents: read` untuk menjalankan pemeriksaan saat push atau pull request.
 
-**Konteks untuk pekerjaan berikutnya.** Mulai dari [P0-01 di panduan Fase 0](FASE-0.md#p0-01--workspace-dan-pemeriksaan-awal) dan [workflow](../.github/workflows/ci.yml). Catat tautan run Windows pertama di sini ketika repo GitHub tersedia. Setelah kriteria P0-01 terpenuhi dan pemilik memberi izin, tugas berikutnya adalah P0-02. Belum ada probe akun, pemasangan hook, adapter, UI, atau pengukuran performa. Ukuran di atas hanya ukuran executable titik masuk minimal. Bukti RAM, CPU, fokus, DPI, klik tembus dan kelancaran 165 Hz masih menunggu pengujian native.
+**Konteks untuk pekerjaan berikutnya.** Kriteria P0-01 terpenuhi. Tugas berikutnya adalah P0-02 setelah pemilik memberi izin. Belum ada probe akun, pemasangan hook, adapter, UI, atau pengukuran performa. Ukuran di atas hanya ukuran executable titik masuk minimal. Bukti RAM, CPU, fokus, DPI, klik tembus dan kelancaran 165 Hz masih menunggu pengujian native.
 
 ## Salin bagian ini untuk setiap pelaksanaan
 
