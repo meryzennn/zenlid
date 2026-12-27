@@ -1,0 +1,8 @@
+/target/
+/logs/
+/cache/
+/.cache/
+/config.local.json
+/.cargo/config.toml
+/fixtures/raw/
+*.log

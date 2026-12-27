@@ -1,0 +1,51 @@
+# Catatan keputusan produk
+
+[Beranda](../README.md) · [PRD](../PRD-Zenlid.md)
+
+Status **dasar** mengikuti PRD 1.3. **Penjelasan** menyelesaikan ketidakjelasan tanpa menambah fitur. **Usulan** perlu ditinjau sebelum dijadikan perilaku rilis.
+
+| ID | Status | Keputusan dan alasannya |
+| --- | --- | --- |
+| K01 | Dasar | Tulis dari nol dalam Rust dan Win32. Pelajari pengalaman visual WacOS tanpa menyalin implementasi dan aset |
+| K02 | Penjelasan | Angka ringkas berarti kuota terpakai agar konsisten dengan ambang 70/90. Tampilkan sisa di tooltip |
+| K03 | Dasar | Jam di atas dan tab di bawah mengikuti revisi 1.3. Mockup dengan tab atas menjadi referensi isi |
+| K04 | Penjelasan | Status lokal, kuota akun dan estimasi biaya API adalah tiga hal berbeda. Jangan menebak salah satunya dari yang lain |
+| K05 | Penjelasan | PermissionRequest menjadi sumber kabar cepat. Notification cadangan. Mode pasif 5 detik tidak dipakai untuk menunggu keputusan sampai 25 detik |
+| K06 | Usulan | Saat reset lewat, tampilkan checking dan angka kosong sampai terkonfirmasi. Alternatif 0% bisa memberi kesan kuota telah pulih |
+| K07 | Usulan | Lirik daring mati sampai diaktifkan. Default lama menyala akan mengirim metadata lagu saat fitur tersedia |
+| K08 | Usulan | Utamakan jendela pasif. Jangan menjanjikan Esc universal jika hanya bisa diperoleh dengan pemantauan keyboard global |
+| K09 | Usulan | Batas awal keputusan sinkron 10 detik dengan timeout hook 15 detik, hanya setelah pengujian terpisah tiap host |
+| K10 | Usulan | Ketika marker asal tidak tersedia gunakan unknown. Jangan menebak terminal atau Desktop dari nama folder |
+
+## Revisi 1.5
+
+| ID | Status | Dampak |
+| --- | --- | --- |
+| K11 | Arah pemilik | Perluas riset sekarang ke Codex CLI dan Desktop, Antigravity dan agen lain. Satu tab Agents menggantikan tab Claude |
+| K12 | Usulan | Satu kartu per induk. Rotasi 4 detik dan gerak 320 ms. Perhatian mengalahkan pin |
+| K13 | Usulan | Pisahkan sumber meter dari sesi. Pertahankan label waktu dan satuan sumber |
+| K14 | Usulan | Album art mengikuti thumbnail Windows. Lirik di Zenlid hanya untuk materi yang memenuhi syarat. Spotify diarahkan ke fitur resminya |
+| K15 | Usulan | Riset tidak mengaktifkan host, menulis settings pengguna atau mengubah tanggal rilis |
+
+## Pertanyaan yang belum perlu menghambat prototipe
+
+| Kapan | Pertanyaan | Bukti untuk menentukan pilihan |
+| --- | --- | --- |
+| Akhir Fase 0 | Apakah status line layak menjadi sumber utama jika probe gagal? | Keberadaan meter pada tiap paket dan dukungan Desktop tanpa terminal |
+| Akhir Fase 0 | Perlu dukungan WSL2? | Kebutuhan pemilik dan bukti komunikasi lokal yang aman |
+| Awal v0.1 | Toolkit Settings apa yang dipakai? | Ukuran distribusi, waktu buka, aksesibilitas dan beban pemeliharaan |
+| Sebelum v0.5 | Apakah keputusan langsung aman per host? | H05 dan H06, urutan callback dan perilaku host setelah pembatalan |
+| Setelah pembuktian | Host Codex dan Antigravity mana yang siap? | Uji event, kuota, keluaran pasif dan overhead per versi |
+| Sebelum distribusi publik | Lisensi dan model gratis atau Pro? | Hak distribusi aset, dependensi dan syarat tiap layanan |
+| Sebelum v1.0 | Bagaimana penandatanganan rilis? | Identitas penerbit, biaya, verifikasi installer dan pembaruan |
+
+Catat perubahan keputusan dengan tanggal, pilihan, alasan, dampak, bukti dan persetujuan pemilik. Pertahankan riwayat jika hasil pengukuran mengubah asumsi awal.
+
+## Revisi 1.6
+
+| ID | Status | Dampak |
+| --- | --- | --- |
+| K16 | Usulan | Bandingkan total tambahan O01 ≤ 15 MB dengan pengamatan Nusa setelah menyamakan definisi. Pertahankan B01–B03 sebagai ambang awal |
+| K17 | Desain | SVG per layar bisa diedit. HTML berfungsi sebagai simulasi lokal. Renderer produk tetap Rust dan Win32 |
+| K18 | Usulan | Utamakan hook dan snapshot resmi. File sesi lokal hanya fallback teruji, tidak membuktikan aktivitas semua chat Desktop |
+| K19 | Desain | Pratinjau izin pasif mengarahkan pengguna ke host. Tombol keputusan langsung menunggu uji versi lanjutan |

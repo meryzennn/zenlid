@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; img-src data:">
+<title>Zenlid • Prototipe 1.6</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#142723;background:#f6f4ee;font:15px/1.5 "Segoe UI Variable", "Segoe UI", Inter, Arial, sans-serif}main{width:min(1120px,93%);margin:0 auto;padding:30px 0 56px}
+header,.row,.top,.tools,.line{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+header{padding-bottom:20px;border-bottom:1px solid #ccd2c9}.logo{font-size:29px;display:flex;align-items:center;gap:11px;letter-spacing:-1px;font-weight:700}
+.logo i{width:36px;height:36px;border:8px solid #142723;background:radial-gradient(circle closest-side,#ffa154 0 26%,#142723 30% 66%,transparent 72%),conic-gradient(#ff9f45 26%,#53635f 26%);border-radius:50%}
+small,.metric,.cap,.num{font-variant-numeric:tabular-nums;letter-spacing:.09em;text-transform:uppercase;font-size:11px;font-weight:700}
+h1{font-size:clamp(25px,3vw,36px);font-weight:620;letter-spacing:-.035em;line-height:1.16;margin:0 0 5px}
+.top{padding:24px 0 20px}.top p{margin:0;color:#445754;max-width:720px;font-size:14px}
+button{font:inherit;font-size:14px;font-weight:570;background:#fffdf7;color:inherit;cursor:pointer;padding:10px 17px;border:1px solid #c7cec4;border-radius:26px;transition:background-color .15s}
+button:hover{background:#e1e8df}button.main,button[aria-pressed=true]{background:#173833;color:white;border-color:#173833}button.main:hover{background:#2b574e}
+button[disabled]{opacity:.55;cursor:default}button:focus-visible{outline:3px solid #db6d30;outline-offset:2px}
+#stage{position:relative;border-radius:19px;isolation:isolate;overflow:hidden;height:clamp(430px,42vw,454px);background:#214441}
+#wall{position:absolute;inset:0;width:100%;height:100%;z-index:-2}
+#notch{margin:0 auto;max-width:100%;height:auto;display:block;filter:drop-shadow(0 8px 10px #071d2225);user-select:none;-webkit-user-select:none}
+#notch[data-key=settings]{margin-top:20px}
+#notch [data-act]{cursor:pointer;outline:none}#notch [data-act]:focus-visible{stroke:#97d3fc;stroke-width:2}
+#notch [data-act]:hover{fill:#ffffff0e;rx:13}
+#caption{position:absolute;bottom:16px;left:19px;color:#fff;display:flex;align-items:center;gap:9px;border-radius:30px;background:#142723e6;padding:7px 13px;font-size:12px;pointer-events:none}
+#caption:before{content:"";width:7px;height:7px;background:#f7a569;border-radius:50%}
+.line{justify-content:flex-start;gap:8px}.tools{padding:17px 0 22px;border-bottom:1px solid #ccd2c9}
+.tools button{padding:8px 15px;font-size:13px}#ask{border-color:#da9567;background:#ffe5cb;color:#54280f}#ask:hover{background:#ffd3aa}
+.cap{color:#526360;margin-right:4px}.row{margin:24px 0 13px}.row h2{margin:0;font-size:19px;letter-spacing:-.03em;font-weight:640}
+#menu{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
+#menu button{display:flex;align-items:center;justify-content:flex-start;gap:10px;padding:14px 10px 14px 14px;border-radius:10px;font-size:14px;text-align:left;line-height:1.3;min-height:54px}
+.num{color:#a3481d;font-size:11px}button[aria-pressed=true] .num{color:#ffb878}
+footer{color:#4c5e59;margin-top:20px;font-size:13px;line-height:1.65;max-width:850px}
+details{padding:9px 0}summary{font-weight:650;cursor:pointer}kbd{border:1px solid #bbc8bf;padding:2px 6px;border-radius:4px}
+@keyframes turn{from{transform:rotate(-90deg)}to{transform:rotate(270deg)}}.rotor{transform-origin:0 0;animation:turn 1.6s linear infinite}
+.eq{transform-box:fill-box;transform-origin:center;animation:beat .62s ease alternate infinite}@keyframes beat{0%{transform:scaleY(.32)}100%{transform:scaleY(1)}}
+.sheet{transform-box:fill-box;transform-origin:center}
+.out .sheet0{animation:drop 144ms ease-in both}.out .sheet1{animation:rise 144ms ease-out both}.out .striptext{animation:fadeout 80ms linear both}
+.in .sheet0{animation:front 176ms ease-out both}.in .striptext{animation:fadeout 112ms 16ms ease-out reverse both}.in .sheet2{animation:rear 176ms ease-out both}
+@keyframes drop{to{transform:translateY(3px) scale(.94);opacity:0}}@keyframes rise{to{transform:translateY(-1px) scale(1.02)}}
+@keyframes fadeout{to{opacity:0}}@keyframes front{from{transform:translateY(1px) scale(.98)}}@keyframes rear{from{opacity:.15;transform:translateY(1px) scale(.98)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media(max-width:900px){#menu{grid-template-columns:repeat(4,1fr)}#stage{height:430px}}@media(max-width:640px){main{padding-top:18px}#menu{grid-template-columns:repeat(2,1fr)}#stage{height:calc(59vw + 98px)}.top{padding:18px 0}#caption{font-size:11px;left:11px;bottom:11px}header small{font-size:10px}.logo{font-size:23px}.top p{font-size:13px}.tools{gap:10px}.tools button{font-size:12px}#menu button{font-size:13px}.row small{font-size:10px}#notch[data-key=settings]{margin-top:9px}}
+</style></head>
+<body><main>
+<header><div class="logo"><i aria-hidden="true"></i>Zenlid</div><small>Windows 11 &nbsp; / &nbsp; Prototipe 1.6</small></header>
+<section class="top"><div><h1 id="heading"></h1><p id="intro"></p></div><button class="main" id="next">Agen berikutnya &nbsp; →</button></section>
+<div id="stage"><svg id="wall" aria-hidden="true" viewBox="0 0 1100 444" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="skywall" x1="0" y1="0" x2=".9" y2=".5"><stop stop-color="#214441"/><stop offset=".6" stop-color="#315958"/><stop offset="1" stop-color="#A9B3A3"/></linearGradient><linearGradient id="sandwall" x1="0" y1="0" x2="1" y2=".2"><stop stop-color="#70372C"/><stop offset=".65" stop-color="#DD723F"/><stop offset="1" stop-color="#FEAD69"/></linearGradient><clipPath id="cutwall"><rect width="1100" height="444" rx="16"/></clipPath></defs><g clip-path="url(#cutwall)"><g transform="scale(1.71875 1.0571428571428572)"><rect x="0" y="0" width="640" height="420" rx="0" fill="url(#skywall)" /><path d="M-24 310C128 92 263 465 700 45V550H-40Z" fill="#D2BFA2" /><path d="M-24 310C128 92 263 465 700 45" fill="none" transform="translate(0 2.14)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-24 310C128 92 263 465 700 45" fill="none" transform="translate(0 5.417438222192798)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-24 310C128 92 263 465 700 45" fill="none" transform="translate(0 9.327306640465359)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-24 310C128 92 263 465 700 45" fill="none" transform="translate(0 13.714316304334332)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-24 310C128 92 263 465 700 45" fill="none" transform="translate(0 18.494116078695193)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-24 310C128 92 263 465 700 45" fill="none" transform="translate(0 23.612199768303615)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-24 310C128 92 263 465 700 45" fill="none" transform="translate(0 29.029873741005414)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-24 310C128 92 263 465 700 45" fill="none" transform="translate(0 34.7179725880106)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-24 310C128 92 263 465 700 45" fill="none" transform="translate(0 40.653574376293996)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-24 310C128 92 263 465 700 45" fill="none" transform="translate(0 46.81809875252044)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-24 310C128 92 263 465 700 45" fill="none" transform="translate(0 53.19612176752075)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-24 310C128 92 263 465 700 45" fill="none" transform="translate(0 59.77459510974763)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-24 310C128 92 263 465 700 45" fill="none" transform="translate(0 66.54230880783791)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-24 310C128 92 263 465 700 45" fill="none" transform="translate(0 73.48950821960457)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-24 310C128 92 263 465 700 45" fill="none" transform="translate(0 80.60761294876205)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-24 310C128 92 263 465 700 45" fill="none" transform="translate(0 87.8890054651077)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-24 310C128 92 263 465 700 45" fill="none" transform="translate(0 95.32686880064294)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-24 310C128 92 263 465 700 45" fill="none" transform="translate(0 102.91505967051069)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-24 310C128 92 263 465 700 45" fill="none" transform="translate(0 110.64800772260926)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-24 310C128 92 263 465 700 45" fill="none" transform="translate(0 118.52063442630897)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-24 310C128 92 263 465 700 45" fill="none" transform="translate(0 126.52828697025735)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-24 310C128 92 263 465 700 45" fill="none" transform="translate(0 134.6666838017707)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-24 310C128 92 263 465 700 45" fill="none" transform="translate(0 142.9318693161968)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-30 100C205 112 204 448 710 258V550H-40Z" fill="#32605C" /><path d="M-30 100C205 112 204 448 710 258" fill="none" transform="translate(0 2.14)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-30 100C205 112 204 448 710 258" fill="none" transform="translate(0 5.417438222192798)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-30 100C205 112 204 448 710 258" fill="none" transform="translate(0 9.327306640465359)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-30 100C205 112 204 448 710 258" fill="none" transform="translate(0 13.714316304334332)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-30 100C205 112 204 448 710 258" fill="none" transform="translate(0 18.494116078695193)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-30 100C205 112 204 448 710 258" fill="none" transform="translate(0 23.612199768303615)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-30 100C205 112 204 448 710 258" fill="none" transform="translate(0 29.029873741005414)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-30 100C205 112 204 448 710 258" fill="none" transform="translate(0 34.7179725880106)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-30 100C205 112 204 448 710 258" fill="none" transform="translate(0 40.653574376293996)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-30 100C205 112 204 448 710 258" fill="none" transform="translate(0 46.81809875252044)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-30 100C205 112 204 448 710 258" fill="none" transform="translate(0 53.19612176752075)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-30 100C205 112 204 448 710 258" fill="none" transform="translate(0 59.77459510974763)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-30 100C205 112 204 448 710 258" fill="none" transform="translate(0 66.54230880783791)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-30 100C205 112 204 448 710 258" fill="none" transform="translate(0 73.48950821960457)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-30 100C205 112 204 448 710 258" fill="none" transform="translate(0 80.60761294876205)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-30 100C205 112 204 448 710 258" fill="none" transform="translate(0 87.8890054651077)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-30 100C205 112 204 448 710 258" fill="none" transform="translate(0 95.32686880064294)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-30 100C205 112 204 448 710 258" fill="none" transform="translate(0 102.91505967051069)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-30 100C205 112 204 448 710 258" fill="none" transform="translate(0 110.64800772260926)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-30 100C205 112 204 448 710 258" fill="none" transform="translate(0 118.52063442630897)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-30 100C205 112 204 448 710 258" fill="none" transform="translate(0 126.52828697025735)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-30 100C205 112 204 448 710 258" fill="none" transform="translate(0 134.6666838017707)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-30 100C205 112 204 448 710 258" fill="none" transform="translate(0 142.9318693161968)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-40 247C150 390 378 230 690 197V550H-40Z" fill="url(#sandwall)" /><path d="M-40 247C150 390 378 230 690 197" fill="none" transform="translate(0 2.14)" stroke="#672D25" opacity="0.18" stroke-width="1.1"/><path d="M-40 247C150 390 378 230 690 197" fill="none" transform="translate(0 5.417438222192798)" stroke="#672D25" opacity="0.18" stroke-width="1.1"/><path d="M-40 247C150 390 378 230 690 197" fill="none" transform="translate(0 9.327306640465359)" stroke="#672D25" opacity="0.18" stroke-width="1.1"/><path d="M-40 247C150 390 378 230 690 197" fill="none" transform="translate(0 13.714316304334332)" stroke="#672D25" opacity="0.18" stroke-width="1.1"/><path d="M-40 247C150 390 378 230 690 197" fill="none" transform="translate(0 18.494116078695193)" stroke="#672D25" opacity="0.18" stroke-width="1.1"/><path d="M-40 247C150 390 378 230 690 197" fill="none" transform="translate(0 23.612199768303615)" stroke="#672D25" opacity="0.18" stroke-width="1.1"/><path d="M-40 247C150 390 378 230 690 197" fill="none" transform="translate(0 29.029873741005414)" stroke="#672D25" opacity="0.18" stroke-width="1.1"/><path d="M-40 247C150 390 378 230 690 197" fill="none" transform="translate(0 34.7179725880106)" stroke="#672D25" opacity="0.18" stroke-width="1.1"/><path d="M-40 247C150 390 378 230 690 197" fill="none" transform="translate(0 40.653574376293996)" stroke="#672D25" opacity="0.18" stroke-width="1.1"/><path d="M-40 247C150 390 378 230 690 197" fill="none" transform="translate(0 46.81809875252044)" stroke="#672D25" opacity="0.18" stroke-width="1.1"/><path d="M-40 247C150 390 378 230 690 197" fill="none" transform="translate(0 53.19612176752075)" stroke="#672D25" opacity="0.18" stroke-width="1.1"/><path d="M-40 247C150 390 378 230 690 197" fill="none" transform="translate(0 59.77459510974763)" stroke="#672D25" opacity="0.18" stroke-width="1.1"/><path d="M-40 247C150 390 378 230 690 197" fill="none" transform="translate(0 66.54230880783791)" stroke="#672D25" opacity="0.18" stroke-width="1.1"/><path d="M-40 247C150 390 378 230 690 197" fill="none" transform="translate(0 73.48950821960457)" stroke="#672D25" opacity="0.18" stroke-width="1.1"/><path d="M-40 247C150 390 378 230 690 197" fill="none" transform="translate(0 80.60761294876205)" stroke="#672D25" opacity="0.18" stroke-width="1.1"/><path d="M-40 247C150 390 378 230 690 197" fill="none" transform="translate(0 87.8890054651077)" stroke="#672D25" opacity="0.18" stroke-width="1.1"/><path d="M-40 247C150 390 378 230 690 197" fill="none" transform="translate(0 95.32686880064294)" stroke="#672D25" opacity="0.18" stroke-width="1.1"/><path d="M-40 247C150 390 378 230 690 197" fill="none" transform="translate(0 102.91505967051069)" stroke="#672D25" opacity="0.18" stroke-width="1.1"/><path d="M-40 247C150 390 378 230 690 197" fill="none" transform="translate(0 110.64800772260926)" stroke="#672D25" opacity="0.18" stroke-width="1.1"/><path d="M-40 247C150 390 378 230 690 197" fill="none" transform="translate(0 118.52063442630897)" stroke="#672D25" opacity="0.18" stroke-width="1.1"/><path d="M-40 247C150 390 378 230 690 197" fill="none" transform="translate(0 126.52828697025735)" stroke="#672D25" opacity="0.18" stroke-width="1.1"/><path d="M-40 247C150 390 378 230 690 197" fill="none" transform="translate(0 134.6666838017707)" stroke="#672D25" opacity="0.18" stroke-width="1.1"/><path d="M-40 247C150 390 378 230 690 197" fill="none" transform="translate(0 142.9318693161968)" stroke="#672D25" opacity="0.18" stroke-width="1.1"/><path d="M-20 402C308 140 291 530 700 310V550H-40Z" fill="#153539" /><path d="M-20 402C308 140 291 530 700 310" fill="none" transform="translate(0 2.14)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-20 402C308 140 291 530 700 310" fill="none" transform="translate(0 5.417438222192798)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-20 402C308 140 291 530 700 310" fill="none" transform="translate(0 9.327306640465359)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-20 402C308 140 291 530 700 310" fill="none" transform="translate(0 13.714316304334332)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-20 402C308 140 291 530 700 310" fill="none" transform="translate(0 18.494116078695193)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-20 402C308 140 291 530 700 310" fill="none" transform="translate(0 23.612199768303615)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-20 402C308 140 291 530 700 310" fill="none" transform="translate(0 29.029873741005414)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-20 402C308 140 291 530 700 310" fill="none" transform="translate(0 34.7179725880106)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-20 402C308 140 291 530 700 310" fill="none" transform="translate(0 40.653574376293996)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-20 402C308 140 291 530 700 310" fill="none" transform="translate(0 46.81809875252044)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-20 402C308 140 291 530 700 310" fill="none" transform="translate(0 53.19612176752075)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-20 402C308 140 291 530 700 310" fill="none" transform="translate(0 59.77459510974763)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-20 402C308 140 291 530 700 310" fill="none" transform="translate(0 66.54230880783791)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-20 402C308 140 291 530 700 310" fill="none" transform="translate(0 73.48950821960457)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-20 402C308 140 291 530 700 310" fill="none" transform="translate(0 80.60761294876205)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-20 402C308 140 291 530 700 310" fill="none" transform="translate(0 87.8890054651077)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-20 402C308 140 291 530 700 310" fill="none" transform="translate(0 95.32686880064294)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-20 402C308 140 291 530 700 310" fill="none" transform="translate(0 102.91505967051069)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-20 402C308 140 291 530 700 310" fill="none" transform="translate(0 110.64800772260926)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-20 402C308 140 291 530 700 310" fill="none" transform="translate(0 118.52063442630897)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-20 402C308 140 291 530 700 310" fill="none" transform="translate(0 126.52828697025735)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-20 402C308 140 291 530 700 310" fill="none" transform="translate(0 134.6666838017707)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/><path d="M-20 402C308 140 291 530 700 310" fill="none" transform="translate(0 142.9318693161968)" stroke="#E9D6AB" opacity="0.24" stroke-width="1.1"/></g></g></svg>
+<svg id="notch" role="group" aria-label="Simulasi Zenlid" xmlns="http://www.w3.org/2000/svg"></svg><div id="caption"></div></div>
+<div class="tools"><div class="line"><button id="compact">Tutup panel</button><button id="ask">Simulasi izin</button><button id="pause">Jeda rotasi</button></div><div class="line"><span class="cap">Sumber musik</span><button id="spotify">Spotify</button><button id="local">Lokal</button></div></div>
+<div class="row"><h2>Pilih layar</h2><small id="measure"></small></div>
+<nav aria-label="Layar desain" id="menu"></nav>
+<footer><strong>Simulasi offline.</strong> Semua angka, sesi, sampul dan teks lagu di sini contoh buatan. Tidak ada akun terhubung, audio, akses file, atau perintah yang dijalankan.
+<details><summary>Cara mencoba interaksi</summary>
+Pilih Tertutup lalu jauhkan pointer dari notch. Setelah 4 detik, kartu depan bergerak ke belakang. Klik area musik atau kartu untuk melihat panel. Pilih sesi di daftar Agents lalu klik kartu depan untuk melihat pemakaian. Ikon pin menahan satu sesi. Pilih Simulasi izin untuk meniru permintaan dari Claude dan Selesai di Claude untuk meniru jawaban dari aplikasi asal.
+<br><br>Gunakan <kbd>Esc</kbd> untuk kembali ke notch, <kbd>Tab</kbd> untuk berpindah dan <kbd>Enter</kbd> untuk memilih. Preferensi pengurangan gerak menghentikan rotasi otomatis. Tombol sumber musik membuka pemutar. Ikon gelembung menampilkan lirik lokal atau petunjuk Spotify. Kontrol putar, timer, sakelar, dan tugas hanya mengubah contoh visual. Tombol lainnya, drag file dan grafik sistem bersifat ilustratif.</details></footer>
+</main><script>
+const colors={bg:'#000000',surface:'#2B2B2B',card:'#171719',line:'#333337',text:'#FFFFFF',dim:'#A3A3A3',muted:'#CBCBD1',accent:'#FF9F45',good:'#5FD38A',critical:'#FF5A4F',music:'#FF6B8A',timer:'#9B7BFF',shelf:'#FFC24B',system:'#4FD1C5',codex:'#89C7FF',ag:'#C29DFF'};
+const {bg,surface,card,line,dim,muted,accent,good,critical,music,timer,shelf,system,codex,ag}=colors;
+const white='#FFFFFF',font="Segoe UI Variable, Segoe UI, Inter, Arial, sans-serif";
+const tabs=['agents','music','timer','shelf','tasks','system','settings'],tabColors=[accent,music,timer,shelf,good,system,white];
+const actors=[['Codex','CLI','Session 01','4m 12s','Working',codex,'15m 25%'],['Claude','Desktop','Session 02','2m 08s','Working',accent,'5h 62%'],['Antigravity','IDE','Session 03','1m 43s','Background',ag,'1:43']];
+const frames=[
+ ['closed','Compact',440,32],['notice','Needs you',480,72],['agents','Agents',540,304],['detail','Usage',540,304],
+ ['music','Music',540,280],['lyrics','Local lyrics',540,280],['timer','Focus timer',540,262],['shelf','Shelf',540,262],
+ ['tasks','Tasks',540,282],['system','System',540,282],['settings','Settings',560,346],['empty','No sessions',540,234]
+];
+const paths={
+ agents:'M3 6h18v12H3z M7 10l2 2-2 2 M12 14h4',music:'M9 17V5l12-2v12 M9 9l12-2 M9 17a3.5 3 0 1 1-7 0 3.5 3 0 1 1 7 0 M21 15a3.5 3 0 1 1-7 0 3.5 3 0 1 1 7 0',
+ timer:'M12 7a7.5 7.5 0 1 1 0 15 7.5 7.5 0 1 1 0-15 M9 2h6 M12 2v4 M18 8l2-2 M12 10v5l3 1',
+ shelf:'M2 9V5a1 1 0 0 1 1-1h6l3 3h9l1 2v10l-1 1H3l-1-1z M2 12h6l2 3h4l2-3h6',
+ tasks:'M3 6l2 2 4-5 M12 6h9 M3 13l2 2 4-5 M12 13h9 M4 20h3 M12 20h9',
+ system:'M3 18v-5m6 5V6m6 12V9m6 9V3',
+ settings:'M10 2h4l.7 3 2.3 1.3 2.8-.9 2 3.5-2.3 2v2.3l2.3 2-2 3.4-2.8-1-2.3 1.4-.7 3h-4l-.7-3L7 17.6l-2.8 1-2-3.4 2.3-2v-2.3l-2.3-2 2-3.5 2.8.9L9.3 5z M15.5 12a3.5 3.5 0 1 0-7 0 3.5 3.5 0 0 0 7 0',
+ left:'M15 5l-7 7 7 7',pin:'M8 4h8l-1 7 4 4H5l4-4z M12 15v6',play:'M6 3l14 9-14 9z',pause:'M6 4h4v16H6z M14 4h4v16h-4z',skip:'M4 5l11 7-11 7z M17 5h2v14h-2z',prev:'M20 5L9 12l11 7z M7 5H5v14h2z',vol:'M2 10h4l6-5v14l-6-5H2z M16 9q3 3 0 6m3-9q6 6 0 12',lyrics:'M4 4h16q2 0 2 2v9q0 2-2 2h-7l-5 4v-4H4q-2 0-2-2V6q0-2 2-2 M7 9h10 M7 13h6',
+ close:'M6 6l12 12 M6 18 18 6',check:'M5 12l4 4 10-10',down:'M12 3v11 M7 9l5 5 5-5 M4 16v4h16v-4',bell:'M12 3c-8 0-5 10-9 14h18C17 13 20 3 12 3 M10 20q2 3 4 0',
+};
+const esc=t=>String(t).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+const rect=(x,y,w,h,r,c,extra='')=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${c}" ${extra}/>`;
+const pth=(d,c,extra='')=>`<path d="${d}" fill="${c}" ${extra}/>`;
+const cir=(x,y,r,c,extra='')=>`<circle cx="${x}" cy="${y}" r="${r}" fill="${c}" ${extra}/>`;
+const group=(x,y,s,attrs='')=>`<g transform="translate(${x} ${y})" ${attrs}>${s}</g>`;
+const txt=(x,y,t,size=13,c=white,b=500,anchor='start',extra='')=>`<text x="${x}" y="${y}" text-anchor="${anchor}" font-family="${font}" font-size="${size}" font-weight="${b}" fill="${c}" ${extra}>${esc(t)}</text>`;
+const ct=(x,y,t,size,c,b)=>txt(x,y,t,size,c,b,'middle');
+const rt=(x,y,t,size,c,b)=>txt(x,y,t,size,c,b,'end');
+const ln=(x,y,u,v,c=line,w=1)=>pth(`M${x} ${y}L${u} ${v}`,'none',`stroke="${c}" stroke-width="${w}"`);
+function icon(k,x,y,size,c,solid=false){return `<g transform="translate(${x-size/2} ${y-size/2}) scale(${size/24})"><path d="${paths[k]}" stroke="${c}" stroke-width="1.9" fill="${solid?c:'none'}" stroke-linecap="round" stroke-linejoin="round"/></g>`}
+function hit(id,label,x,y,w,h){return rect(x,y,w,h,0,'none',`pointer-events="all" data-act="${id}" role="button" tabindex="0" aria-label="${esc(label)}"`)}
+function ring(x,y,r,c,spin=true,ratio=.25){let n=6.283185*r,st=Math.max(2,r*.23);return group(x,y,cir(0,0,r,'none',`stroke="#414145" stroke-width="${st}"`)+cir(0,0,r,'none',`stroke="${c}" stroke-width="${st}" stroke-dasharray="${n*ratio} ${n}" stroke-linecap="round" transform="rotate(-90)" ${spin?'class="rotor"':''}`)+cir(0,0,r*.3,c))}
+function eq(x,y,c,play){return group(x,y,[6,13,18,10,5].map((n,j)=>rect(j*4,-(play?n:3)/2,2.45,play?n:3,1.2,c,play?`class="eq" style="animation-delay:-${j*.21}s"`:'')).join(''))}
+function cover(x,y,n){let s=rect(0,0,100,100,12,'#372340')+cir(54,43,36,'#F8866C')+cir(54,43,23,'#FFB45F'); for(let j=0;j<6;j++){s+=pth(`M0 ${55+j*6} Q24 ${18+j*10} 60 ${56+j*5} Q80 ${66+j} 100 ${33+j*10} L100 87 Q100 100 87 100H13Q0 100 0 87Z`,['#DA5662','#A34458','#803459','#52264C','#331F3F','#16172E'][j])}s+=cir(21,21,1.45,white)+cir(32,12,.7,white);return group(x,y,`<g transform="scale(${n/100})">${s}</g>`)}
+function drawChrome(key,h,o){
+ let k=key==='detail'||key==='empty'?'agents':key==='lyrics'?'music':key, idx=tabs.indexOf(k);
+ let s=txt(20,31,k.slice(0,1).toUpperCase()+k.slice(1)+(k==='agents'?(key==='empty'?'  ·  0':'  ·  3'):''),16,white,650)+ring(202,25,7,accent)+txt(217,30,'Sun 27 Dec',13,muted)+txt(301,30,'10:24',13,white,650)+eq(500,24,white,o.play)+hit('music','Open music',485,5,48,38);
+ let bar=rect(0,0,294,36,18,card);
+ tabs.forEach((t,i)=>{let x=24+i*40+(i===6?6:0); if(i===6)bar+=ln(x-25,9,x-25,27); if(i===idx)bar+=rect(x-18,3,36,30,15,surface);bar+=icon(t,x,18,18,i===idx?tabColors[i]:dim)+hit(t,t,x-18,2,36,32)});
+ return s+group(123,h-50,bar,'data-layer="Tab bar"');
+}
+function mark(a,x,y,r){let c=actors[a][5];let sh=[icon('agents',0,0,19,c),ring(0,0,8,c),pth("M-9 6L0-8 9 6 0 1Z",c)+cir(0,6,1.6,c)][a];return group(x,y,cir(0,0,r,'#24252A')+sh)}
+function toggle(x,y,on,id,name){return rect(x,y,36,20,10,on?good:'#47474E')+cir(x+(on?26:10),y+10,7.5,on?'#103824':white)+(id?hit(id,name,x-12,y-6,56,32):'')}
+function button(x,y,w,c,t,fg=white,act=''){return rect(x,y,w,30,15,c)+ct(x+w/2,y+20,t,12,fg,600)+(act?hit(act,t,x,y,w,30):'')}
+function strip(a,i){let d=actors[i],x=a*3.5;return group(0,0,rect(x,2+a*2,176-x*2,22,11,['#1C1C1E','#3E3E41','#58585B'][a])+ (a===0?group(0,0,ring(13,13,6,d[5])+txt(25,17,d[0],12,white,650)+rt(139,17,d[6],12,d[5],550)+rt(166,17,(i+1)+'/3',12,muted),'class="striptext"'):''),`class="sheet sheet${a}"`)}
+function view(key,state={}){
+ let o={a:0,play:true,focus:false,todo:[true,false,false],sw:[true,true,true,false],pin:false,...state},i=o.a,d=actors[i],name=a=>o.sw[3]?['zenlid','transit','sample'][a]:actors[a][2];
+ let [,label,w,h]=frames.find(f=>f[0]===key), r=key==='closed'?14:22;
+ let s=pth(`M0 0H${w}V${h-r}Q${w} ${h} ${w-r} ${h}H${r}Q0 ${h} 0 ${h-r}Z`,bg);
+ if(key==='closed'){
+  s+=(o.sw[2]?cover(12,5,22):icon('music',23,16,18,dim))+eq(43,16,good,o.play)+txt(70,21,'Copper Sky',13,white,600)+txt(149,21,'·  Solara',12,dim)+hit('music','Open music',0,0,244,32);
+  s+=group(252,1,strip(2,(i+2)%3)+strip(1,(i+1)%3)+strip(0,i)+hit('agents','Open agents',-6,-1,194,32),'class="stack"');
+ }else if(key==='notice'){
+  s+=ring(34,36,12,accent)+txt(60,30,'Claude needs permission',16,white,650)+txt(60,51,'Desktop   ·   '+name(1)+'   ·   Bash',12,muted)+rt(459,41,'Review in Claude',13,accent,600)
+ }else if(key==='settings'){
+  s=rect(0,0,w,h,20,'#1B1B1E')+rect(0,0,153,h,20,'#111113')+rect(132,0,21,h,0,'#111113')+ring(30,30,10,accent,false)+txt(51,36,'Zenlid',18,white,650)+txt(176,37,'General',20,white,650)+icon('close',530,28,18,dim)+hit('agents','Close settings',509,8,40,40);
+  ['General','Agents','Display','Music','About'].forEach((t,j)=>{let y=82+j*41;s+=(j===0?rect(10,y-17,133,34,9,surface):'')+icon(['settings','agents','system','music','bell'][j],29,y,17,j===0?white:dim)+txt(48,y+5,t,13,j===0?white:muted,550)});
+  ;[['Rotate active cards','4 seconds between cards'],['Hide in full screen','Only on the active monitor'],['Show album artwork','Use the current player’s cover'],['Show project names','Use session aliases when off']].forEach(([title,sub],j)=>{let y=62+j*66;s+=rect(173,y,367,60,10,'#27272A')+txt(189,y+24,title,13,white,600)+txt(189,y+43,sub,12,dim)+toggle(490,y+20,o.sw[j],'switch'+j,title)});
+ }else{
+  s+=drawChrome(key,h,o);
+  if(key==='agents'){
+   s+=rect(34,65,472,82,15,'#313134')+rect(26,58,488,82,15,'#454549')+rect(18,51,504,82,15,card);
+   s+=mark(i,52,92,21)+txt(86,84,d[0],17,white,650)+txt(86,107,d[1]+'   ·   '+name(i),12,dim)+rt(460,84,d[4],14,d[5],600)+rt(460,107,d[3],13,muted)+icon('pin',493,91,18,o.pin?accent:dim,o.pin)+hit('pin','Pin session',474,71,38,40)+hit('detail','Show usage',20,54,450,76);
+   [1,2].forEach((j)=>{let k=(i+j)%3,q=actors[k],y=175+(j-1)*43;s+=ring(35,y,7,q[5])+txt(55,y+5,q[0],13,white,600)+txt(180,y+5,name(k),12,dim)+rt(450,y+5,q[4],12,q[5])+rt(518,y+5,q[3],12,muted)+hit('select'+k,'Select '+q[0],20,y-19,500,38)});s+=ln(24,196,516,196);
+  }else if(key==='detail'){
+   s+=icon('left',26,78,17,dim)+hit('agents','Back to agents',9,52,38,48)+mark(i,65,78,18)+txt(94,75,d[0]+(i===1?' Code':''),16,white,650)+txt(94,95,d[1]+'  ·  '+name(i),12,dim)+rt(516,81,d[4]+'  ·  '+d[3],14,d[5],600);
+   let col=i===1?[['This session','1.2M tok','≈ $4.02'],['5-hour limit','62% used','Resets in 1h 35m'],['Weekly limit','41% used','Resets in 2d 21h'],['Today','8.4M tok','≈ $30.21']]:i===0?[['This session','142k tok','Local'],['15-min limit','25% used','Resets in 8m'],['Secondary','—','Unavailable'],['Today','—','No data']]:[['This session','—','No data'],['Model pool','12 left','Demo credits'],['Reset','—','Unavailable'],['Today','—','No data']];
+   col.forEach(([title,val,sub],j)=>{let x=24+j*126; s+=(j?ln(x-10,120,x-10,199):'')+txt(x,133,title,12,dim)+txt(x,162,val,18,white,650)+txt(x,187,sub,12,sub.startsWith('Resets')?accent:dim)});
+   s+=txt(24,229,'Updated 2 min ago',12,dim)+rt(516,229,i===1?'Estimate at API rates':'Account limits vary by plan',12,dim);
+  }else if(key==='music'){
+   s+=(o.sw[2]?cover(24,49,72):rect(24,49,72,72,12,card)+icon('music',60,85,26,dim))+txt(114,77,'Copper Sky',19,white,650)+txt(114,99,o.spotify?'Solara   ·   Spotify':'Solara   ·   Local player',13,dim)+icon('lyrics',492,83,22,music)+hit('lyrics','Local lyrics',468,62,48,45);
+   s+=txt(24,152,'02:41',12,muted,550)+rt(516,152,'−00:53',12,muted)+rect(74,145,384,5,2.5,line)+rect(74,145,289,5,2.5,white)+cir(363,147.5,5,white);
+   s+=icon('prev',203,193,22,white,true)+icon('skip',337,193,22,white,true)+cir(270,193,22,white)+icon(o.play?'pause':'play',270,193,19,bg,true)+icon('vol',492,193,19,muted)+hit('play','Simulate play or pause',247,170,46,46)
+  }else if(key==='lyrics'&&o.spotify){
+   s+=icon('left',27,63,17,dim)+txt(48,68,'Copper Sky  ·  Spotify',12,muted)+hit('music','Back to music',10,40,200,40)+icon('lyrics',270,105,29,music)+ct(270,150,'Check lyrics in Spotify',19,white,650)+ct(270,177,'Availability varies by track and region.',13,dim);
+  }else if(key==='lyrics'){
+   s+=icon('left',27,63,17,dim)+txt(48,68,'Copper Sky  ·  Local LRC',12,muted)+hit('music','Back to music',10,40,200,40)+rt(516,68,'02:41',12,music);
+   ['The last train hums beneath the trees','We folded daylight into maps','The road turns copper in the rain'].forEach((t,j)=>s+=ct(270,107+37*j,t,j===1?19:16,j===1?white:dim,j===1?650:450));
+   s+=rect(110,207,320,3,1.5,line)+rect(110,207,241,3,1.5,music)
+  }else if(key==='timer'){
+   s+=group(90,122,cir(0,0,53,'none','stroke="#27252F" stroke-width="6"')+cir(0,0,53,'none',`stroke="${timer}" stroke-width="6" stroke-dasharray="236 334" stroke-linecap="round" transform="rotate(-90)"`)+ct(0,7,o.focus?'18:39':'18:40',24,white,650));
+   s+=txt(179,83,'Focus  ·  2 of 4',18,white,650)+txt(179,108,'Today    50 min   ·   2 sessions',13,dim)+button(179,133,105,timer,o.focus?'Pause':'Resume',bg,'focus')+button(292,133,75,surface,'Skip')+button(375,133,75,surface,'Reset')
+  }else if(key==='shelf'){
+   s+=rect(20,55,500,130,16,'#0B0B0D','stroke="#515153" stroke-width="1.4" stroke-dasharray="5 5"')+icon('down',270,90,28,shelf)+ct(270,130,'Drop files here',16,white,600)+ct(270,153,'Files stay in their original folders',12,dim)
+  }else if(key==='tasks'){
+   s+=txt(25,100,o.todo.filter(Boolean).length+'/3',36,white,650)+txt(26,124,'Completed today',13,dim)+icon('tasks',52,169,29,good);
+   s+=rect(191,51,330,161,14,card);['Review the interface','Test 150% scaling','Check artwork fallback'].forEach((t,j)=>{let y=79+52*j; s+=cir(216,y,9,o.todo[j]?good:'none',`stroke="${o.todo[j]?good:'#66666F'}" stroke-width="1.4"`)+(o.todo[j]?icon('check',216,y,14,bg):'')+txt(237,y+5,t,13,o.todo[j]?dim:white,550)+(j<2?ln(209,y+26,505,y+26):'')+hit('task'+j,'Toggle '+t,194,y-22,322,44)})
+  }else if(key==='system'){
+   [['CPU','12%','12 threads'],['Memory','54%','8.6 of 16 GB'],['GPU','18%','2.1 of 8 GB'],['Disk C','63%','R 12   W 3 MB/s']].forEach(([k,v,b],j)=>{let x=19+(j%2)*255,y=49+Math.floor(j/2)*86; let path='';for(let n=0;n<30;n++)path+=(n?'L':'M')+(x+135+n*3.3).toFixed(1)+' '+(y+53-9*Math.sin(n*.6+j*4)-13*(Math.sin(n*16+j)**4)).toFixed(1);s+=rect(x,y,247,78,13,card)+txt(x+14,y+22,k,12,muted)+txt(x+14,y+46,v,19,white,650)+txt(x+14,y+65,b,12,dim)+pth(path,'none',`stroke="${system}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"`)})
+  }else if(key==='empty'){
+   s+=ring(270,83,15,dim,false)+ct(270,127,'No active sessions',16,white,600)+ct(270,150,'Activity appears when a connected agent starts work.',12,dim)
+  }
+ }
+ return s
+}
+
+const $=id=>document.getElementById(id), ui=$("notch"),media=matchMedia('(prefers-reduced-motion: reduce)');
+const titles=['Tertutup','Permintaan izin','Daftar agen','Pemakaian','Musik','Lirik lokal','Timer fokus','Rak file','Tugas','Statistik PC','Pengaturan','Tanpa sesi'];
+const intros=['Musik tetap di kiri. Arahkan pointer ke notch untuk menahan giliran kartu di kanan.','Keputusan diambil di aplikasi asal. Simulasikan jawaban untuk melanjutkan rotasi.','Pilih sesi, lalu klik kartu paling depan untuk membuka detail pemakaian.','Kuota mengikuti sumber tiap akun. Tanda pisah berarti data belum tersedia.','Klik ikon lirik di kanan. Coba ganti sumber musik untuk melihat perbedaan respons.','Baris aktif berada di tengah. Tampilan contoh terhenti pada 02:41.','Coba Resume atau Pause untuk membandingkan tampilan tombol.','Area titip file hanya contoh visual. Tidak ada berkas yang diterima.','Klik satu tugas untuk memperbarui jumlah yang selesai hari ini.','Empat grafik memberi gambaran kondisi PC. Semua nilainya sintetis.','Ubah rotasi, sampul dan nama proyek, lalu kembali ke notch.','Saat belum ada agen yang bekerja, panel tetap bisa dibuka.'];
+let mode='closed',o={a:0,play:true,focus:false,todo:[true,false,false],sw:[true,true,true,false],pin:false,spotify:true};
+let wait,pass,end,busy=false,hover=false,focusWithin=false;
+let controls=frames.map(([key],j)=>{
+ let b=document.createElement('button');b.innerHTML=`<span class="num">${String(j+1).padStart(2,'0')}</span>${titles[j]}`;
+ b.addEventListener('click',()=>{ if(key==='detail'){o.a=1;o.pin=false} if(key==='lyrics')o.spotify=false;go(key) });
+ $('menu').appendChild(b);return b;
+});
+const allowed=()=>mode==='closed'&&o.sw[0]&&!o.pin&&!hover&&!focusWithin&&!media.matches&&!document.hidden;
+function schedule(){
+ clearTimeout(wait);
+ if(!busy&&allowed())wait=setTimeout(()=>rotate(),4000);
+}
+function abort(){
+ clearTimeout(wait);clearTimeout(pass);clearTimeout(end);busy=false;ui.classList.remove('out','in')
+}
+function refreshControls(){
+ let j=frames.findIndex(f=>f[0]===mode), [key,label,w,h]=frames[j];
+ let notice=key==='notice',isClosed=key==='closed';
+ $('heading').textContent=key==='lyrics'&&o.spotify?'Lirik di Spotify':titles[j];
+ $('intro').textContent=(key==='lyrics'&&o.spotify)?'Lihat lirik di aplikasi Spotify jika tersedia untuk lagu ini.':intros[j];
+ $('measure').textContent=`${w} × ${h} DIP   /   ${j+1} dari 12`;
+ $('caption').textContent=notice?'Claude  ·  Menunggu keputusan':isClosed?`${actors[o.a][0]}   ·   ${o.a+1}/3   ·   ${o.pin?'Disematkan':media.matches?'Gerak minimal':!o.sw[0]?'Manual':hover||focusWithin?'Ditahan':'Rotasi 4 dtk'}`:'Pratinjau   /   '+(key==='lyrics'&&o.spotify?'Spotify':label);
+ $('next').disabled=notice;
+ $('next').textContent=isClosed?'Agen berikutnya  →':'Lihat rotasi  →';
+ $('ask').textContent=notice?'Selesai di Claude':'Simulasi izin';
+ $('compact').textContent=isClosed?'Buka panel':'Tutup panel';
+ $('compact').disabled=notice;
+ $('pause').textContent=o.sw[0]?'Jeda rotasi':'Lanjut rotasi';
+ $('pause').disabled=media.matches;
+ if(media.matches)$('pause').textContent='Gerak minimal';
+ for(let b of ['spotify','local'])$(b).setAttribute('aria-pressed',String(o.spotify===(b==='spotify')));
+ controls.forEach((b,k)=>b.setAttribute('aria-pressed',String(j===k)));
+}
+function go(key,restore){
+ abort();mode=key;
+ const [,label,w,h]=frames.find(f=>f[0]===key);
+ ui.dataset.key=key;ui.setAttribute('viewBox',`0 0 ${w} ${h}`);ui.setAttribute('width',w);ui.setAttribute('height',h);
+ ui.innerHTML=view(key,o);
+ if(restore)ui.querySelector(`[data-act="${restore}"]`)?.focus({preventScroll:true});
+ hover=ui.matches(':hover');focusWithin=ui.matches(':focus-within');
+ refreshControls();schedule();
+}
+function rotate(){
+ if(busy||mode!=='closed')return;
+ clearTimeout(wait);
+ let next=(o.a+1)%3;
+ if(media.matches){o.a=next;go('closed');return}
+ busy=true;ui.classList.add('out');
+ pass=setTimeout(()=>{
+   let box=ui.querySelector('.stack');o.a=next;
+   const prev=box.querySelector('[data-act]');
+   box.querySelectorAll('.sheet').forEach(n=>n.remove());
+   prev.insertAdjacentHTML('beforebegin',strip(2,(next+2)%3)+strip(1,(next+1)%3)+strip(0,next));
+   ui.classList.remove('out');ui.classList.add('in');refreshControls();
+   end=setTimeout(()=>{ui.classList.remove('in');busy=false;schedule()},176)
+ },144)
+}
+function handle(id,keyboard){
+ if(!id)return;
+ if(frames.some(f=>f[0]===id))return go(id);
+ if(id==='play')o.play=!o.play;
+ if(id==='focus')o.focus=!o.focus;
+ if(id==='pin')o.pin=!o.pin;
+ let n=Number(id.slice(-1));
+ if(id.startsWith('select')){o.a=n;o.pin=false}
+ if(id.startsWith('task'))o.todo[n]=!o.todo[n];
+ if(id.startsWith('switch'))o.sw[n]=!o.sw[n];
+ go(mode,keyboard?(id.startsWith('select')?'detail':id):null)
+}
+ui.addEventListener('click',e=>handle(e.target.dataset.act,false));
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&mode!=='notice')go('closed');
+ if(['Enter',' '].includes(e.key)&&e.target.dataset.act){e.preventDefault();handle(e.target.dataset.act,true)}
+});
+$('next').onclick=()=>{o.pin=false;if(mode!=='closed')go('closed');else rotate()};
+$('ask').onclick=()=>{if(mode==='notice'){if(!o.pin)o.a=1;go('closed')}else go('notice')};
+$('compact').onclick=()=>go(mode==='closed'?'agents':'closed');
+$('pause').onclick=()=>{o.sw[0]=!o.sw[0];go(mode)};
+$('spotify').onclick=()=>{o.spotify=true;go('music')};
+$('local').onclick=()=>{o.spotify=false;go('music')};
+ui.onpointerenter=()=>{hover=true;refreshControls();schedule()};
+ui.onpointerleave=()=>{hover=false;refreshControls();schedule()};
+ui.onfocusin=()=>{focusWithin=true;refreshControls();schedule()};
+ui.onfocusout=()=>{focusWithin=false;refreshControls();schedule()};
+media.onchange=()=>go(mode);
+document.addEventListener('visibilitychange',()=>go(mode));
+document.addEventListener('dragover',e=>e.preventDefault());
+document.addEventListener('drop',e=>e.preventDefault());
+go('closed');
+
+</script></body></html>

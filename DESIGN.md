@@ -1,0 +1,77 @@
+# Zenlid · Panduan desain 1.6
+
+**Windows 11 x64 · 27 Desember 2026 · Antarmuka berbahasa Inggris**
+
+Saat bekerja sambil mendengar musik, mata cukup mengikuti satu area kecil di kanan. Album dan lagu di kiri tidak ikut bergeser. Saat sebuah pekerjaan berhenti untuk meminta izin, posisi, nama aplikasi, dan tindakan yang perlu dilakukan harus langsung terbaca.
+
+[Buka prototipe lokal](design/Zenlid-Prototype-v1.6.html) · [Buka 12 layar SVG](design/Zenlid-UI-v1.6.svg) · [Token JSON](design/tokens.json) · [PRD](PRD-Zenlid.md)
+
+## 1. Tinjau alur dalam satu menit
+
+1. Ekstrak paket. Buka HTML di Edge atau Chrome. Tidak dibutuhkan server, akun, koneksi internet, atau audio. Pindahkan pointer menjauhi notch.
+2. Perhatikan pergantian Codex → Claude → Antigravity, atau tekan **Agen berikutnya**. Periksa judul di kiri. Posisi awal huruf pertama harus tetap sama.
+3. Pilih **Simulasi izin** ketika kartu sedang bergerak. Nama Claude dan petunjuk `Review in Claude` harus menggantikan rotasi. Tekan **Selesai di Claude** untuk meniru event host yang sudah menerima jawaban. Kedua tombol itu milik alat pratinjau dan tidak memberi keputusan apa pun kepada agen.
+4. Buka panel, pilih salah satu baris agen lalu klik kartu depan. Periksa perbedaan data per agen. Coba pin dan tutup panel. Simulasikan permintaan lain. Sesudah notifikasi selesai, kartu pin kembali.
+5. Pilih Spotify lalu ikon lirik. Bandingkan dengan Lokal lalu ikon yang sama. Coba menonaktifkan sampul di Settings dan lihat kembali pemutar.
+
+### Batas prototipe
+
+Pemilih layar di luar notch memindahkan adegan secara langsung, termasuk saat simulasi izin. Pin dan sakelar disimpan di memori sampai halaman dimuat ulang. Tombol putar, timer, tugas dan sakelar memperlihatkan perubahan visual pada contoh. Pemutar, grafik serta jam tidak mengambil data PC. Ikon sebelumnya, berikutnya, volume, skip, reset, sidebar dan file drop hanya ilustrasi. Browser tidak meniru fokus, hit test, fullscreen, DPI Windows, deteksi hover untuk membuka panel atau pegas jendela native. Gunakan klik untuk membuka dan tombol tutup atau Esc untuk kembali. Prototipe menggunakan animasi dua tahap sebagai pendekatan visual.
+
+## 2. Layar yang bisa diedit
+
+Impor SVG per layar ke editor vektor seperti Inkscape, Penpot atau Figma. Untuk mengubah teks, pakai editor yang mempertahankan elemen `text`. Beberapa importer mengubah teks menjadi outline. Font acuan adalah Segoe UI Variable. Setelah impor periksa kembali lebar teks dan baseline. Board berisi grup `frame-<id>` untuk judul, latar dan layar, serta `screen-<id>` untuk komponen aplikasi. Gambar latar, judul Indonesia dan nomor layar adalah elemen presentasi.
+
+| SVG individual | Ukuran DIP | Yang ditinjau | Tahap |
+| --- | --- | --- | --- |
+| [01 Tertutup](design/frames/01-closed.svg) | 440 × 32 | Cover, indikator, judul, kartu 1/3 | Fase 0 dengan data sintetis |
+| [02 Izin](design/frames/02-notice.svg) | 480 × 72 | Nama host, alias sesi, alat dan lokasi untuk menjawab | v0.1 pasif |
+| [03 Agents](design/frames/03-agents.svg) | 540 × 304 | Pin, satu kartu di depan, dua sesi lain | v0.1 per adapter teruji |
+| [04 Detail Claude](design/frames/04-detail.svg) | 540 × 304 | Token sesi, limit akun, reset dan estimasi hari ini | v0.1 bersyarat |
+| [05 Music](design/frames/05-music.svg) | 540 × 280 | Contoh cover, identitas pemutar, timeline, kontrol | v0.1 |
+| [06 Lirik](design/frames/06-lyrics.svg) | 540 × 280 | Tiga baris, sorot baris aktif, materi lokal | v0.5 |
+| [07 Timer](design/frames/07-timer.svg) | 540 × 262 | Fase, sisa waktu dan status jeda | v0.5 |
+| [08 Shelf](design/frames/08-shelf.svg) | 540 × 262 | Area lepas file dan penjelasan lokasi asli | v0.5 |
+| [09 Tasks](design/frames/09-tasks.svg) | 540 × 282 | Penghitung selesai hari ini dan centang tugas | v1.0 |
+| [10 System](design/frames/10-system.svg) | 540 × 282 | CPU, memori, GPU, disk seluruh PC | v0.5 |
+| [11 Settings](design/frames/11-settings.svg) | 560 × 346 | Jendela terpisah dengan navigasi samping | v0.1, kategori bertahap |
+| [12 Tanpa sesi](design/frames/12-empty.svg) | 540 × 234 | Keadaan terhubung sambil menunggu pekerjaan | v0.1 |
+
+## 3. Komponen dan batas ukuran
+
+| Komponen | Spesifikasi | Saat ruang terbatas |
+| --- | --- | --- |
+| Bentuk | Rata atas, radius bawah 14 tertutup dan 22 terbuka. Mode pill turun 6 DIP | Kunci titik tengah atas monitor. Jangan pindah antar-monitor tanpa sebab |
+| Notch 440 | Margin 12, media 228, sela 12, agen 176, margin 12 | Di 220, gunakan 10 + 76 + 8 + 116 + 10. Lepas durasi, meter, lalu judul. Jaga identitas dan status |
+| Stack | Tiga lapis maksimum. Kartu 176 × 22 tertutup atau 504 × 82 di panel. Bidang belakang tidak memuat teks | Lebih dari tiga sesi tetap punya daftar langsung. Tampilkan indeks stabil dan total |
+| Panel | Lebar 540, tinggi mengikuti isi sampai 420, padding utama 18. Empat kolom selebar 126 | Gunakan format ringkas dan tooltip. Pada skala teks tinggi, susun ulang 2 × 2 dan izinkan scroll isi |
+| Transport | Cover 22 dan 72, objek utuh tanpa elemen menumpuk, target pointer minimal 28 × 28 | Ikon generik saat thumbnail belum siap. Hilangkan kontrol yang tidak didukung |
+| Tab bawah | Tinggi wadah 36. Agents, Music, Timer, Shelf, Tasks, System, pemisah, Settings | Hanya tab tersedia. Jaga Settings dapat diakses |
+| Izin | Nama layanan dan kebutuhan di baris 1, alias dan alat di baris 2, tindakan di kanan | Tambah tinggi bila perlu. Jangan tampilkan argumen sensitif |
+
+Semua ukuran produk dalam DIP. Pada 150%, 440 × 32 menjadi 660 × 48 piksel fisik dan 72 DIP menjadi 108 piksel. Ukur glyph sebelum menetapkan elipsis. Jendela settings punya fokus, notch tetap pasif. Angka biaya berawalan ≈ hanya ilustrasi estimasi tarif API. Persen berarti terpakai, jumlah tersisa berlabel `left`. Ketika suatu meter tak didukung, gunakan `—` dengan alasan atau hilangkan kolom yang tidak relevan.
+
+## 4. Gaya, status dan aksesibilitas
+
+| Peran | Token atau nilai | Aturan |
+| --- | --- | --- |
+| Latar / kartu / seleksi | `#000000` / `#171719` / `#2B2B2B` | Tanpa blur permukaan desktop. Garis 1 DIP hanya pada pemisah yang perlu |
+| Teks utama / pendukung | `#FFFFFF` / `#A3A3A3` | Isi 12–14, judul 16–20 semibold, angka utama 18–36, angka tabular |
+| Agen | Codex `#89C7FF`, Claude `#FF9F45`, Antigravity `#C29DFF` | Ikon geometris orisinal. Nama aplikasi tetap ditampilkan |
+| Perhatian / gagal | `#FF9F45` / `#FF5A4F` | Label `Needs you` atau `Failed` tetap terbaca tanpa warna |
+| Musik / timer / shelf | `#FF6B8A` / `#9B7BFF` / `#FFC24B` | Aksen untuk tab aktif dan kontrol terkait |
+| Tasks / sistem | `#5FD38A` / `#4FD1C5` | Grafik disertai angka dan satuan |
+
+Urutan tab keyboard mengikuti pembacaan visual. Sediakan nama kontrol, state pin dan sakelar untuk UI Automation, indikator fokus dan jalur yang bisa digunakan dari Settings. Uji kontras teks biasa ≥ 4,5:1 dan kontrol penting ≥ 3:1. Warna sistem mengalahkan palet saat mode kontras tinggi. Hindari pengumuman pembaca layar pada rotasi periodik.
+
+## 5. Perilaku kritis untuk implementasi
+
+- **Prioritas** disembunyikan pada monitor fullscreen sesuai setting, lalu permintaan tertua, pin, pilihan pengguna, rotasi dan jam. Sembunyikan UI tanpa menolak atau menyetujui permintaan.
+- **Gerak** baca 4 detik penuh, transisi 320 ms. Kartu depan turun, mengecil dan memudar. Tukar urutan saat teks hilang di sekitar 144 ms. Kartu berikutnya naik. Lihat [spesifikasi gerak](docs/ANIMASI-KARTU.md).
+- **Saat panel terbuka** hentikan rotasi. Kabar masuk berada di atas isi tanpa mengganti halaman pilihan. Gerak bentuk 0,38 detik dengan damping 0,82 berbeda dari gerak kartu. Buka hover 200 ms, tutup setelah keluar 400 ms. Nonaktifkan gerak otomatis bila Windows meminta pengurangan gerak.
+- **Saat sumber terputus** hapus tindakan lama, tunjukkan `Check host` untuk permintaan tak terkonfirmasi. Bedakan `Not connected` dari `No active sessions`. Status tanpa meter tetap berguna.
+- **Saat musik berganti** kosongkan sampul, lirik dan progres lama. Abaikan hasil asinkron dari generasi sebelumnya. Jangan mencari pengganti cover di internet. [Rincian media](docs/MUSIK-DAN-LIRIK.md).
+
+## 6. Uji sebelum menyetujui desain
+
+Jalankan [skenario sintetis](fixtures/scenarios.json) dan [X01–X12](docs/PENGUJIAN.md). Uji 100, 125 dan 150%, monitor 60, 100 dan 165 Hz, 0/1/3/10 sesi, judul panjang, klik di tengah transisi, dua permintaan bersamaan dan cover rusak. Posisi media selama 20 rotasi harus bergeser 0 DIP akibat pergantian agen. Pastikan tidak ada animasi sisa saat diam. Gunakan [protokol performa](docs/PERFORMA.md) hanya pada build Windows.

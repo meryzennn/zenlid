@@ -1,0 +1,31 @@
+name: Windows CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  workspace:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install stable MSVC toolchain
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --target x86_64-pc-windows-msvc
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Lint workspace
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Test workspace
+        run: cargo test --locked --workspace
+      - name: Build Windows release
+        run: cargo build --locked --workspace --release --target x86_64-pc-windows-msvc
+      - name: Verify release executables
+        run: |
+          Get-Item -ErrorAction Stop -LiteralPath @(
+            'target/x86_64-pc-windows-msvc/release/zenlid.exe'
+            'target/x86_64-pc-windows-msvc/release/zenlid-hook.exe'
+          ) | Format-Table Name, Length

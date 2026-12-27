@@ -1,0 +1,65 @@
+# Roadmap dan batas versi
+
+[Beranda](../README.md) · [PRD](../PRD-Zenlid.md) · [Daftar pengujian](PENGUJIAN.md)
+
+Status awal seluruh pekerjaan implementasi adalah **belum dimulai**. Nomor 1.6 menunjuk revisi dokumen. Versi rilis aplikasi pertama yang direncanakan adalah v0.1.
+
+## Fase 0 · Buktikan risiko utama
+
+Urutan lengkap dan kriteria per tugas ada di [panduan Fase 0](FASE-0.md). Sesudah P0-01, jalur data P0-02/03 dan visual P0-04/05 dapat diuji terpisah. Keduanya bertemu di P0-06.
+
+**Syarat lanjut** mencakup kuota yang terbaca tanpa mengakses kredensial, hook terminal dan Desktop lokal yang terbukti, animasi mulus pada 165 Hz, dan private working set di bawah 30 MB setelah satu jam diam. Catat CPU, selisih terhadap [O01](PERFORMA.md) dan kelayakan sumber data. Pemilik meninjau hasil sebelum v0.1.
+
+## Riset 1.5 · Penilaian per host
+
+| Urutan usulan | Hasil yang dicari | Bukti sebelum ditawarkan |
+| --- | --- | --- |
+| X1 | Identitas sesi induk dan rotasi sintetis | X01–X04 |
+| X2 | Claude dan Codex CLI, kemudian Desktop native | X05–X06 dan uji per build |
+| X3 | Antigravity App, CLI dan IDE | X07–X08 |
+| X4 | Artwork, pemisahan sumber dan waktu lirik | X09–X11 |
+| X5 | Pemakaian gabungan dan perluasan ke Gemini CLI atau Copilot CLI | X12 dan tinjauan kontrak per host |
+
+Gunakan [matriks tambahan](PENGUJIAN.md). Riset dapat ditinjau sejak Fase 0. Setiap adapter tetap nonaktif sampai disetujui dan diuji. Tidak ada komitmen meluncurkan semua integrasi pada v0.1.
+
+## v0.1 · Agents dan Music
+
+| ID | Hasil kerja | Tergantung pada | Bukti minimum |
+| --- | --- | --- | --- |
+| A1 | Normalisasi limit, cache, reset dan ambang | P0-02 | D01–D03 |
+| A2 | Sesi, notifikasi, antrean dan durasi | P0-03 | H01–H04 |
+| A3 | Pembacaan JSONL, agregasi dan estimasi biaya | Sampel terverifikasi | D04–D05 |
+| A4 | Connect, Disconnect dan pemulihan | Hasil kompatibilitas host | C01–C03 |
+| A5 | Panel Agents dengan detail Claude, Music dan navigasi | A1–A3, P0-05 | U01–U05, M01–M02 |
+| A6 | Settings, monitor dan layar penuh | A4–A5, pilihan toolkit | W01–W03 |
+| A7 | Uji pemakaian harian | A1–A6 | B01–B03 dan catatan 14 hari |
+
+Kirim versi uji hanya dengan halaman yang berfungsi. Target keluar mengikuti PRD, yaitu angka cocok dengan sumber, ambang B01–B03 tercapai dan 14 hari pemakaian pemilik tanpa crash. Animasi demo tidak menjadi bukti integrasi.
+
+## v0.5 · Fitur harian
+
+| ID | Hasil kerja | Kondisi sebelum ditampilkan |
+| --- | --- | --- |
+| B1 | Lirik dari sumber yang mengizinkan dan offset | Pengaturan jaringan, atribusi, izin penggunaan sumber dan M03 |
+| B2 | Pomodoro dan countdown | Pemulihan setelah tidur dan F01 |
+| B3 | Shelf | Uji lintas aplikasi dan F02 |
+| B4 | System | Pengukuran hanya ketika terlihat dan F03 |
+| B5 | Weather | Pilihan lokasi, atribusi dan F04 |
+| B6 | Keputusan izin opsional | Desain disetujui, korelasi per permintaan, H05 dan H06 lulus untuk setiap host |
+| B7 | Pengaturan fitur dan urutan tab | Fitur mati tidak membuat pekerjaan latar belakang |
+
+Anggaran diam tetap berlaku dengan semua fitur aktif. Fitur keputusan tetap mati jika alur kembali ke host belum terbukti. Penundaan fitur yang menjadi syarat keluar perlu keputusan pemilik.
+
+## v1.0 · Kelengkapan dan distribusi
+
+- [ ] Tambah clipboard dengan penyimpanan terlindungi, Tasks, HUD, jadwal salat, indikator privasi, tema dan aksesibilitas. Jalankan F05–F07.
+- [ ] Evaluasi identitas paket dan izin notifikasi Windows. Catat bila ditunda sesuai PRD.
+- [ ] Putuskan lisensi, model distribusi, sertifikat dan dukungan. Periksa atribusi semua aset dan dependensi.
+- [ ] Uji instalasi per pengguna, pembaruan, rollback dan uninstall pada dua PC. Jalankan R01–R03, termasuk uji 24 jam.
+- [ ] Hasilkan installer, ZIP dan hash SHA-256 dari build yang sama. Sertakan perubahan, batasan yang diketahui dan langkah pemulihan.
+
+Tunda OCR, kurs, kalender, terjemahan, pengingat minum dan maskot sampai setelah v1.0. Nilai kesiapan Codex dan Antigravity per host sesudah pembuktian awal.
+
+## Definisi selesai untuk setiap tugas
+
+Perilaku normal dan kondisi gagal diuji. Pemeriksaan otomatis relevan lulus. Bukti manual memuat versi, konfigurasi dan hasil. Tidak ada data pribadi pada fixture atau log. Jika perilaku produk berubah, perbarui PRD, dokumen terkait dan catatan keputusan dalam perubahan yang sama.

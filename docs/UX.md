@@ -1,0 +1,95 @@
+# UX · Anatomi dan perilaku notch
+
+[Beranda](../README.md) · [PRD bagian 4](../PRD-Zenlid.md) · [Uji visual](PENGUJIAN.md)
+
+## Arah visual 1.6
+
+Buka [layar dan ukuran](../DESIGN.md) untuk meninjau komponen dan pratinjau.
+
+Tab Agents menampung kartu sesi Claude, Codex dan Antigravity. Satu tab ini menggantikan tab Claude lama. [Aturan rotasi](ANIMASI-KARTU.md) berlaku di dalam zona kartu, termasuk saat pointer menekan kartu di tengah transisi. [Aturan media](MUSIK-DAN-LIRIK.md) menentukan tampilan sampul, lirik dan fallback. Tiga baris lirik hanya untuk sumber yang memenuhi syarat.
+
+## Satu arah visual
+
+Dari referensi yang dikirim, ambil tiga gagasan. Notch menyatu dengan tepi layar, informasi Claude ringkas dalam empat kolom, dan navigasi panel selalu di bawah. Mockup putih menjelaskan urutan interaksi. Ikuti PRD 1.6 untuk penempatan tab. Gunakan cincin orisinal Zenlid sebagai penanda aktivitas.
+
+| Keadaan | Ukuran DIP | Isi dan tindakan utama |
+| --- | --- | --- |
+| Tertutup | 220–440 × 32, radius bawah 14 | Informasi kiri fleksibel, kanan stabil. Hover 200 ms atau klik |
+| Kabar | 480 × minimal 72, radius bawah 22 | Judul, konteks, nama alat dan petunjuk. Klik badan membuka halaman sumber |
+| Terbuka | 540 × tinggi konten hingga 420, radius bawah 22 | Header dan navigasi menetap. Konten tengah bergulir jika perlu |
+| Tersembunyi | Tanpa area input | Hentikan gambar. Pertahankan sesi dan deadline |
+
+**Contoh layout pada lebar panel 540 DIP.** Usulan padding kiri dan kanan 18 DIP menyisakan 504 DIP. Empat kolom masing-masing 126 DIP termasuk jarak dalam. Letakkan pemisah di x = 140, 266, 392. Jika teks panjang, singkat format angka terlebih dahulu. Jangan mengecilkan font di bawah 12 DIP. Sediakan nilai lengkap melalui tooltip.
+
+## Penempatan dan target klik
+
+- Gunakan rectangle monitor dalam koordinat desktop fisik. Hitung `scale = dpi / 96 × user_scale / 100`, `left = monitor_left + round((monitor_width - width_px) / 2)`. Hitung `top` dari tepi atas monitor, offset pengguna dan tambahan 6 DIP untuk pill. Mendukung koordinat negatif.
+- Kunci anchor tengah atas selama lebar berubah. Radius atas nol dalam mode notch. Mode pill membulatkan semua sudut. Pertahankan batas atas layar saat spring overshoot. Bila panel melampaui ruang monitor, batasi ukuran dan aktifkan scroll internal.
+- Tertutup memakai dua area yang tidak bertumpuk. Ukur kartu, status dan indikator jumlah terlebih dahulu. Ruang sisa untuk judul, dengan elipsis di ujung. Dengan tombol utama, klik sisi kiri untuk membuka Music atau sisi kanan untuk membuka Agents. Tombol sekunder di mana saja pada bentuk membuka menu.
+- Target ikon minimal 28 × 28 DIP pada layout standar sebagai usulan. Jangan memakai posisi persegi panjang window sebagai satu-satunya hit test. Sudut transparan harus meneruskan klik ke aplikasi di bawah.
+
+## Prioritas konten
+
+| Area | Urutan pemilihan |
+| --- | --- |
+| Kiri | Audio aktif → timer aktif → alias sesi jika dipilih → jam. Jika audio dan timer aktif, timer menjadi garis bawah |
+| Kanan | `Needs you` → kartu aktif dengan meter valid atau durasi → ringkasan idle |
+| Panel | Baris izin tertua → header dan konten halaman → navigasi tetap |
+| Kabar | Izin → gagal → ambang → selesai → reset. Urutan selain izin merupakan usulan |
+
+Saat izin menunggu, persentase yang tersedia tetap dapat dilihat di panel. Bila tidak ada data agen, pertahankan halaman dengan petunjuk pemulihan jika fitur aktif. Jika modul dimatikan pengguna, sembunyikan tab dan pekerjanya. Bila semua modul mati, sisakan jam dan akses Settings.
+
+## Aturan transisi
+
+```mermaid
+stateDiagram-v2
+    [*] --> Closed
+    Closed --> Open: Hover 200 ms atau klik
+    Closed --> Notice: Kabar baru
+    Notice --> Open: Klik badan
+    Notice --> Closed: Selesai atau kedaluwarsa
+    Open --> Closed: Keluar 400 ms
+    Open --> Notice: Keluar saat izin menunggu
+    Open --> Open: Kabar masuk sebagai baris
+```
+
+Fullscreen menjadi kondisi terpisah yang menyembunyikan seluruh keadaan di atas pada monitor terkait. Saat kembali, tampilkan izin yang masih relevan. Buang kabar biasa yang kedaluwarsa, validasi posisi pointer sebelum mengembalikan panel dan jangan mengulang bunyi lama.
+
+1. Hover mulai ketika pointer masuk bentuk tertutup. Keluar sebelum 200 ms membatalkan pembukaan. Klik langsung membatalkan timer hover dan membuka tujuan klik.
+2. Keluar dari panel memulai penundaan 400 ms. Masuk kembali, drag slider atau menu aktif membatalkan hitung mundur. Setelah drag selesai, periksa kembali posisi pointer.
+3. Kabar biasa kedaluwarsa setelah 6 detik di luar area hover. Kabar izin tidak hilang karena timer biasa. Jangan mempertahankan tombol keputusan setelah permintaan tidak valid.
+4. Jendela tidak mengambil fokus. Esc hanya bila ada jalur input lokal yang sah. Uji klik di luar tanpa mencegat klik aplikasi lain. Bila belum andal, gunakan perilaku keluar 400 ms dan catat batasannya.
+5. Klik menu sekunder menampilkan `Settings`, `Pause for 1 hour` dan `Quit`. Usulan untuk Pause adalah menghentikan tampilan dan bunyi sementara. Jangan menahan permintaan pada host. Sediakan tindakan Resume yang bisa ditemukan sebelum menerapkannya.
+
+## Panel bersama
+
+| Wilayah | Ketentuan |
+| --- | --- |
+| Header kiri | Nama halaman. Sisakan ruang untuk jam tanpa tabrakan |
+| Header tengah | Cincin Zenlid, tanggal dan jam lokal sesuai Windows |
+| Header kanan | Indikator audio ketika aktif, klik untuk Music |
+| Konten | Bergeser 200 ms antarhalaman, tombol navigasi tepi dan roda mouse |
+| Bawah | Agents, Music, Timer, Shelf, Tasks, System, pemisah, Settings. Tampilkan hanya fitur aktif pada versi itu |
+
+Scroll pada daftar panjang, volume atau slider menang atas perpindahan halaman. Jangan mengalihkan halaman ketika daftar mencapai ujung dalam gestur yang sama. Hover membuka halaman terakhir yang masih tersedia. Perubahan data tidak mereset posisi scroll yang masih valid.
+
+### Isi dan kondisi kosong
+
+| Halaman | Saat tersedia | Saat kosong atau gagal |
+| --- | --- | --- |
+| Agents › Claude | Sesi dan status, This session, 5-hour limit, Weekly limit, Today, sesi lain dan umur data | `No active session`, `Limits unavailable` atau instruksi login sesuai bukti |
+| Music | Sampul 72 DIP, judul, artis, app, timeline dan kontrol yang didukung | `Nothing playing`. Jika hanya ada suara, tampilkan nama aplikasi tanpa timeline palsu |
+| Timer | Fase dan urutan, sisa waktu, ring, aksi, total harian | `Ready to focus` dan Start |
+| Shelf | Files dan Clipboard sesuai versi. Item hilang ditandai `Missing` | `Drop files here` dan penjelasan bahwa berkas asli tetap di lokasi awal |
+| Tasks | Jumlah selesai hari ini, Add Task dan daftar | `No tasks yet`. Edit nonaktif sampai item dipilih |
+| System | Kartu CPU, RAM, GPU dan Disk dengan riwayat 60 detik | Sembunyikan penghitung tidak tersedia. Jangan isi 0% fiktif |
+
+### Settings
+
+Gunakan jendela terpisah dengan sidebar kategori dan kartu pengaturan. General, Agents, Display, Music dan About tersedia pertama. Tampilkan satuan, nilai dan kesalahan di dekat kontrol. Tidak ada badge paket berbayar sebelum model bisnis diputuskan. Tampilkan perubahan posisi secara langsung, dengan pilihan kembali ke monitor utama jika monitor pilihan hilang.
+
+### Warna, gerak dan aksesibilitas
+
+Gunakan token warna PRD bagian 4.6. Teks penting selalu disertai angka atau label. Sematkan nama aksesibel pada tiap ikon dan state toggle. Jaga keterbacaan saat kontras tinggi dan skala teks berubah. Gunakan font sistem Segoe UI Variable dan angka tabular bila tersedia. Saat animasi Windows mati, ubah geometri langsung, cukup fade 150 ms dan gunakan indikator kerja statis. Uji keyboard melalui Settings tanpa memasang hook keyboard global.
+
+**Skenario review visual** gunakan judul sangat panjang, dua permintaan bersamaan, folder Unicode, perubahan monitor saat panel terbuka dan perubahan kuota dari 69 ke 90. Pastikan angka tidak bergeser, isi lama tidak menimpa isi baru dan aplikasi di bawah tetap menerima input.

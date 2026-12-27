@@ -1,0 +1,73 @@
+{
+  "format": "zenlid-design-cases/1",
+  "synthetic": true,
+  "time_unit": "ms from case start",
+  "purpose": "Conceptual reducer tests, never forward to a provider",
+  "sessions": {
+    "a": {"provider":"codex","host":"cli","profile":"demo","root":"01"},
+    "b": {"provider":"claude","host":"desktop-local","profile":"demo","root":"02"},
+    "c": {"provider":"antigravity","host":"ide","profile":"demo","root":"03"}
+  },
+  "cases": [
+    {
+      "id":"rotation-and-permission",
+      "tests":["X01","X02"],
+      "start":{"active":["a","b","c"],"front":"a","mode":"closed","cover":"art-1"},
+      "steps":[
+        {"ms":0,"event":"show","expect":{"front":"a","index":"1/3"}},
+        {"ms":4000,"event":"tick","expect":{"from":"a","to":"b","cover":"art-1"}},
+        {"ms":4320,"event":"tick","expect":{"front":"b","index":"2/3"}},
+        {"ms":8320,"event":"tick","expect":{"from":"b","to":"c"}},
+        {"ms":8640,"event":"tick","expect":{"front":"c","index":"3/3"}},
+        {"ms":9200,"event":"request","session":"b","request_id":"r1","expect":{"mode":"notice","front":"b","rotating":false}},
+        {"ms":11000,"event":"host_resolved","session":"b","request_id":"r1","expect":{"mode":"closed","front":"b","next_transition_ms":15000,"cover":"art-1"}}
+      ]
+    },
+    {
+      "id":"interrupt-motion",
+      "tests":["X02","X03"],
+      "start":{"active":["a","b","c"],"front":"a","mode":"closed"},
+      "steps":[
+        {"ms":4000,"event":"tick","expect":{"from":"a","to":"b"}},
+        {"ms":4140,"event":"request","session":"c","request_id":"r2","expect":{"mode":"notice","front":"c"}},
+        {"ms":4160,"event":"request","session":"b","request_id":"r3","expect":{"front":"c","waiting":2}},
+        {"ms":4320,"event":"tick","expect":{"front":"c","rotating":false}},
+        {"ms":5000,"event":"host_resolved","request_id":"r2","session":"c","expect":{"front":"b","waiting":1}},
+        {"ms":5100,"event":"host_resolved","request_id":"r2","session":"c","expect":{"front":"b","waiting":1}}
+      ]
+    },
+    {
+      "id":"ignore-stale-events",
+      "tests":["X04","X07"],
+      "start":{"active":["a","c"],"turns":{"a":4,"c":2}},
+      "steps":[
+        {"ms":0,"event":"stop","session":"a","turn":3,"expect":{"a":"working"}},
+        {"ms":100,"event":"stop","session":"c","turn":2,"fully_idle":false,"expect":{"c":"background"}},
+        {"ms":200,"event":"stop","session":"c","turn":2,"fully_idle":true,"reason":"normal","expect":{"c":"done","rotating":false}}
+      ]
+    },
+    {
+      "id":"late-art",
+      "tests":["X09","X10"],
+      "start":{"mode":"music","source":"spotify","track":"A","generation":1},
+      "steps":[
+        {"ms":0,"event":"track","track":"B","generation":2,"expect":{"cover":null}},
+        {"ms":90,"event":"track","track":"C","generation":3,"expect":{"cover":null}},
+        {"ms":170,"event":"art","generation":2,"image":"B","expect":{"cover":null}},
+        {"ms":230,"event":"art","generation":3,"image":"C","expect":{"cover":"C"}},
+        {"ms":330,"event":"lyrics_button","expect":{"external_lyrics_requests":0,"view":"spotify_hint"}}
+      ]
+    },
+    {
+      "id":"local-lyrics",
+      "tests":["X11"],
+      "start":{"mode":"lyrics","source":"local","line_starts_ms":[156000,160000,165000],"position_ms":161000},
+      "steps":[
+        {"ms":0,"event":"pause","expect":{"line_index_zero_based":1}},
+        {"ms":5000,"event":"tick","expect":{"line_index_zero_based":1}},
+        {"ms":6000,"event":"seek","position_ms":165200,"expect":{"line_index_zero_based":2}},
+        {"ms":7000,"event":"seek","position_ms":155500,"expect":{"line_index_zero_based":null}}
+      ]
+    }
+  ]
+}
