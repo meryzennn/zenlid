@@ -18,7 +18,22 @@ enum Event {
     Stop,
     StopFailure,
     Interrupt,
+    SubagentStop,
     SessionEnd,
+}
+
+impl Event {
+    /// Other events that carry an agent ID never describe the parent session.
+    fn allowed_for_child(self) -> bool {
+        matches!(
+            self,
+            Self::PreToolUse
+                | Self::PostToolUse
+                | Self::PostToolUseFailure
+                | Self::PermissionRequest
+                | Self::SubagentStop
+        )
+    }
 }
 
 #[derive(Deserialize)]
@@ -75,6 +90,8 @@ struct Message<'a> {
     session_id: &'a str,
     entrypoint: EntryPoint,
     #[serde(skip_serializing_if = "Option::is_none")]
+    agent_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     tool: Option<ClaudeTool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     notification_type: Option<Notification>,
@@ -87,13 +104,27 @@ fn valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
 
-/// Ignore child events and discard all free-form host fields before IPC.
+/// Subagents always have an ID, and `SubagentStop` never describes the parent.
+fn valid_source(event: Event, agent_id: Option<&str>) -> bool {
+    match agent_id {
+        Some(id) => {
+            event.allowed_for_child()
+                && (1..=128).contains(&id.len())
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_graphic() && !matches!(b, b'"' | b'\\'))
+        }
+        None => !matches!(event, Event::SubagentStop),
+    }
+}
+
+/// Discard all free-form host fields before IPC.
 pub fn encode_claude_hook(input: &[u8], unix_ms: u64) -> Option<Vec<u8>> {
     let hook: Hook<'_> = serde_json::from_str(std::str::from_utf8(input).ok()?).ok()?;
-    if hook.agent_id.is_some() || !valid_id(hook.session_id) {
+    let event = hook.hook_event_name;
+    if !valid_id(hook.session_id) || !valid_source(event, hook.agent_id) {
         return None;
     }
-    let event = hook.hook_event_name;
     let notification_type = match event {
         Event::Notification if hook.notification_type == Some("permission_prompt") => {
             Some(Notification::PermissionPrompt)
@@ -108,6 +139,7 @@ pub fn encode_claude_hook(input: &[u8], unix_ms: u64) -> Option<Vec<u8>> {
         event,
         session_id: hook.session_id,
         entrypoint: EntryPoint::Unknown,
+        agent_id: hook.agent_id,
         tool,
         notification_type,
     })
@@ -147,6 +179,7 @@ pub struct ClaudeSnapshot {
 }
 
 const SESSION_LIMIT: usize = 64;
+const AGENT_LIMIT: usize = 16;
 const PAGE_SIZE: usize = 3;
 
 impl ClaudeSnapshot {
@@ -162,6 +195,19 @@ impl ClaudeSnapshot {
 const WORK_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const RESULT_LIFETIME: Duration = Duration::from_secs(10 * 60);
 
+/// A subagent request that is waiting for the user, shown on the parent's card.
+#[derive(Clone, Copy)]
+struct Request {
+    tool: Option<ClaudeTool>,
+    order: u64,
+}
+
+struct Agent {
+    id: Box<str>,
+    helper_ms: u64,
+    request: Option<Request>,
+}
+
 struct Session {
     id: Box<str>,
     number: u64,
@@ -171,9 +217,79 @@ struct Session {
     started: Option<Instant>,
     last_event: Instant,
     helper_ms: u64,
+    agents: Vec<Agent>,
 }
 
 impl Session {
+    /// Status, tool and queue position to display. The stored status is always
+    /// the parent's own, so resolving a child restores it unchanged.
+    fn shown(&self) -> (ClaudeStatus, Option<ClaudeTool>, u64) {
+        let own = (self.status, self.tool, self.order);
+        let child = self
+            .agents
+            .iter()
+            .filter_map(|agent| agent.request)
+            .min_by_key(|request| request.order);
+        match child {
+            Some(r) if self.status != ClaudeStatus::Waiting || r.order < self.order => {
+                (ClaudeStatus::Waiting, r.tool, r.order)
+            }
+            _ => own,
+        }
+    }
+
+    fn status(&self) -> ClaudeStatus {
+        self.shown().0
+    }
+
+    /// Returns whether the displayed state changed.
+    fn receive_child(&mut self, id: &str, m: &Message<'_>, order: u64, now: Instant) -> bool {
+        if self.status == ClaudeStatus::Working {
+            // A long-running subagent keeps its parent from timing out.
+            self.last_event = now;
+        }
+        let waiting = matches!(m.event, Event::PermissionRequest) || m.tool.is_some();
+        let index = self.agents.iter().position(|a| a.id.as_ref() == id);
+        let agent = if let Some(index) = index {
+            &mut self.agents[index]
+        } else {
+            if self.agents.len() == AGENT_LIMIT {
+                let Some(settled) = self.agents.iter().position(|a| a.request.is_none()) else {
+                    return false;
+                };
+                self.agents.remove(settled);
+            }
+            self.agents.push(Agent {
+                id: id.into(),
+                helper_ms: m.at,
+                request: None,
+            });
+            self.agents.last_mut().unwrap()
+        };
+        if m.at < agent.helper_ms {
+            return false;
+        }
+        agent.helper_ms = m.at;
+        match (&agent.request, waiting) {
+            (None, false) => return false,
+            (Some(request), true) => {
+                let order = request.order;
+                agent.request = Some(Request {
+                    tool: m.tool,
+                    order,
+                });
+            }
+            (None, true) => {
+                agent.request = Some(Request {
+                    tool: m.tool,
+                    order,
+                })
+            }
+            (Some(_), false) => agent.request = None,
+        }
+        true
+    }
+
     fn expire(&mut self, now: Instant) {
         if self.status == ClaudeStatus::Working && now >= self.last_event + WORK_TIMEOUT {
             self.status = ClaudeStatus::Idle;
@@ -182,7 +298,7 @@ impl Session {
     }
 
     fn next_tick(&self, now: Instant) -> Option<Instant> {
-        if self.status != ClaudeStatus::Working {
+        if self.status() != ClaudeStatus::Working {
             return None;
         }
         let start = self.started?;
@@ -190,15 +306,16 @@ impl Session {
     }
 
     fn row(&self, now: Instant) -> ClaudeRow {
-        let end = match self.status {
+        let (status, tool, _) = self.shown();
+        let end = match status {
             ClaudeStatus::Working => Some(now),
             ClaudeStatus::Done | ClaudeStatus::Failed => Some(self.last_event),
             ClaudeStatus::Waiting | ClaudeStatus::Idle => None,
         };
         ClaudeRow {
             number: self.number,
-            status: self.status,
-            tool: self.tool,
+            status,
+            tool,
             elapsed_seconds: self
                 .started
                 .zip(end)
@@ -253,6 +370,7 @@ impl ClaudeSessions {
         };
         if m.v != 1
             || !valid_id(m.session_id)
+            || !valid_source(m.event, m.agent_id)
             || m.notification_type.is_some() != matches!(m.event, Event::Notification)
             || !matches!(
                 (&m.event, m.tool),
@@ -268,6 +386,12 @@ impl ClaudeSessions {
             .iter()
             .position(|s| s.id.as_ref() == m.session_id);
         let new_turn = matches!(m.event, Event::UserPromptSubmit);
+        if let (Some(index), Some(agent)) = (index, m.agent_id) {
+            self.sequence += 1;
+            let session = &mut self.sessions[index];
+            session.expire(now);
+            return session.receive_child(agent, &m, self.sequence, now);
+        }
         if let Some(index) = index {
             let session = &self.sessions[index];
             if m.at < session.helper_ms {
@@ -282,6 +406,9 @@ impl ClaudeSessions {
         }
         let status = match m.event {
             Event::SessionEnd => return self.end(index, m.session_id, m.at),
+            // The first event seen from a session can come from its subagent.
+            Event::SubagentStop => return false,
+            _ if m.agent_id.is_some() => ClaudeStatus::Working,
             Event::PermissionRequest | Event::Notification => ClaudeStatus::Waiting,
             Event::PreToolUse if m.tool.is_some() => ClaudeStatus::Waiting,
             Event::UserPromptSubmit
@@ -307,8 +434,21 @@ impl ClaudeSessions {
         self.sequence += 1;
         if let Some(index) = index {
             let session = &mut self.sessions[index];
-            let previous = session.status;
+            let previous = session.status();
             session.expire(now);
+            // The host reports a subagent's dialog without its ID. The request is
+            // already on the card and must be resolved by that subagent alone.
+            if matches!(m.event, Event::Notification)
+                && session.agents.iter().any(|agent| agent.request.is_some())
+            {
+                return false;
+            }
+            // A dialog blocks the prompt, so neither event leaves one open.
+            if new_turn || matches!(m.event, Event::Interrupt) {
+                for agent in &mut session.agents {
+                    agent.request = None;
+                }
+            }
             if session.status == status && !new_turn {
                 // A primary request can enrich a fallback notice, never move it
                 // behind another session or let a later notification erase its tool.
@@ -325,7 +465,7 @@ impl ClaudeSessions {
                 if status == ClaudeStatus::Working {
                     session.last_event = now;
                 }
-                return previous != session.status;
+                return previous != session.status();
             }
             if new_turn
                 || !matches!(
@@ -348,16 +488,22 @@ impl ClaudeSessions {
                 Some(i) => self.ended.remove(i).unwrap().id,
                 None => m.session_id.into(),
             };
-            self.sessions.push(Session {
+            let mut session = Session {
                 id,
                 number: self.sequence,
                 status,
-                tool: m.tool,
+                tool: m.agent_id.is_none().then_some(m.tool).flatten(),
                 order: self.sequence,
                 started: (status == ClaudeStatus::Working).then_some(now),
                 last_event: now,
                 helper_ms: m.at,
-            });
+                agents: Vec::new(),
+            };
+            if let Some(agent) = m.agent_id {
+                session.helper_ms = 0;
+                session.receive_child(agent, &m, self.sequence, now);
+            }
+            self.sessions.push(session);
         } else if self.overflow {
             return false;
         } else {
@@ -370,19 +516,22 @@ impl ClaudeSessions {
         for session in &mut self.sessions {
             session.expire(now);
         }
-        self.sessions.sort_unstable_by_key(|s| match s.status {
-            ClaudeStatus::Waiting => (0, s.order),
-            ClaudeStatus::Working => (1, !s.order),
-            ClaudeStatus::Failed => (2, !s.order),
-            ClaudeStatus::Done => (3, !s.order),
-            ClaudeStatus::Idle => (4, !s.order),
+        self.sessions.sort_unstable_by_key(|s| {
+            let (status, _, order) = s.shown();
+            match status {
+                ClaudeStatus::Waiting => (0, order),
+                ClaudeStatus::Working => (1, !order),
+                ClaudeStatus::Failed => (2, !order),
+                ClaudeStatus::Done => (3, !order),
+                ClaudeStatus::Idle => (4, !order),
+            }
         });
         let mut snapshot = ClaudeSnapshot {
             total: self.sessions.len(),
             waiting: self
                 .sessions
                 .iter()
-                .take_while(|s| s.status == ClaudeStatus::Waiting)
+                .take_while(|s| s.status() == ClaudeStatus::Waiting)
                 .count(),
             overflow: self.overflow,
             ..Default::default()
@@ -391,13 +540,13 @@ impl ClaudeSessions {
         let visible = &self.sessions[snapshot.first_index()..];
         snapshot.rows = std::array::from_fn(|i| visible.get(i).map(|s| s.row(now)));
         let compact = self.sessions.iter().find(|s| {
-            !matches!(s.status, ClaudeStatus::Done | ClaudeStatus::Failed)
+            !matches!(s.status(), ClaudeStatus::Done | ClaudeStatus::Failed)
                 || now < s.last_event + RESULT_LIFETIME
         });
         let next_change = self
             .sessions
             .iter()
-            .filter_map(|s| match s.status {
+            .filter_map(|s| match s.status() {
                 ClaudeStatus::Working => Some(s.last_event + WORK_TIMEOUT),
                 ClaudeStatus::Done | ClaudeStatus::Failed
                     if compact.is_some_and(|c| c.number == s.number) =>
@@ -733,10 +882,74 @@ mod tests {
         assert_eq!(sessions.snapshot(now, 0).total, SESSION_LIMIT - 1);
     }
 
+    fn child(name: &str, tool: &str, agent: &str, at: u64) -> Vec<u8> {
+        let json = format!(
+            r#"{{"hook_event_name":"{name}","session_id":"a","agent_id":"{agent}","tool_name":"{tool}"}}"#
+        );
+        encode_claude_hook(json.as_bytes(), at).unwrap()
+    }
+
+    #[test]
+    fn child_request_waits_on_the_parent_until_that_child_moves_on() {
+        let now = Instant::now();
+        let mut sessions = ClaudeSessions::default();
+        sessions.receive(&timed_event("UserPromptSubmit", "a", 1), now);
+        assert!(sessions.receive(&child("PermissionRequest", "Write", "x", 10), now));
+        assert!(sessions.receive(&child("PermissionRequest", "Bash", "y", 11), now));
+        let both = sessions.snapshot(now, 0);
+        assert_eq!((both.total, both.waiting), (1, 1));
+        assert_eq!(both.compact.unwrap().tool, Some(ClaudeTool::Write));
+        // The late notification, the parent and other children resolve nothing.
+        for unrelated in [
+            timed_event("Notification", "a", 12),
+            child("PostToolUse", "Read", "z", 13),
+            timed_event("PostToolUse", "a", 14),
+        ] {
+            sessions.receive(&unrelated, now);
+            assert_eq!(sessions.snapshot(now, 0), both);
+        }
+        sessions.receive(&timed_event("Stop", "a", 15), now);
+        assert_eq!(sessions.snapshot(now, 0).waiting, 1);
+        assert!(sessions.receive(&child("PostToolUse", "Write", "x", 16), now));
+        assert!(!sessions.receive(&child("PermissionRequest", "Write", "x", 10), now));
+        let second = sessions.snapshot(now, 0).compact.unwrap();
+        assert_eq!(second.tool, Some(ClaudeTool::Bash));
+        assert!(sessions.receive(&child("SubagentStop", "", "y", 17), now));
+        let done = sessions.snapshot(now, 0).compact.unwrap();
+        assert_eq!((done.status, done.tool), (ClaudeStatus::Done, None));
+    }
+
+    #[test]
+    fn child_activity_extends_work_but_never_finishes_or_reopens_the_parent() {
+        let start = Instant::now();
+        let mut sessions = ClaudeSessions::default();
+        // The preview can start while only a subagent is active.
+        assert!(sessions.receive(&child("PermissionRequest", "Edit", "x", 5), start));
+        assert_eq!(sessions.snapshot(start, 0).waiting, 1);
+        let later = start + WORK_TIMEOUT - Duration::from_secs(1);
+        assert!(sessions.receive(&child("PostToolUse", "Edit", "x", 6), later));
+        assert!(!sessions.receive(&child("SubagentStop", "", "x", 7), later));
+        let row = sessions.snapshot(start + WORK_TIMEOUT, 0).compact.unwrap();
+        assert_eq!(row.status, ClaudeStatus::Working);
+        assert_eq!(row.elapsed_seconds, Some(WORK_TIMEOUT.as_secs()));
+        // Parent events use their own clock even when a child reported first.
+        sessions.receive(&child("PermissionRequest", "Edit", "x", 8), later);
+        sessions.receive(&timed_event("Interrupt", "a", 9), later);
+        assert_eq!(
+            sessions.snapshot(later, 0).compact.unwrap().status,
+            ClaudeStatus::Idle
+        );
+        sessions.receive(&timed_event("SessionEnd", "a", 10), later);
+        assert!(!sessions.receive(&child("PermissionRequest", "Edit", "x", 11), later));
+        assert_eq!(sessions.snapshot(later, 0).total, 0);
+    }
+
     #[test]
     fn unrelated_or_malformed_input_cannot_create_a_notice() {
         for invalid in [
-            r#"{"hook_event_name":"PermissionRequest","agent_id":"child","session_id":"demo-a"}"#,
+            r#"{"hook_event_name":"Stop","agent_id":"child","session_id":"demo-a"}"#,
+            r#"{"hook_event_name":"SubagentStop","session_id":"demo-a"}"#,
+            r#"{"hook_event_name":"PermissionRequest","agent_id":"","session_id":"demo-a"}"#,
             r#"{"hook_event_name":"PermissionRequest","session_id":""}"#,
             r#"{"hook_event_name":"Notification","notification_type":"idle_prompt","session_id":"a"}"#,
             r#"{"hook_event_name":"Unknown","session_id":"a"}"#,

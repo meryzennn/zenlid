@@ -10,8 +10,8 @@
 | --- | --- | --- | --- |
 | P0-01 | Workspace, format, Clippy, tes, release dan CI Windows | Lulus | [Hasil P0-01](#p0-01--workspace-dan-ci-windows) |
 | P0-02 | Meter, kecocokan host, biaya, waktu dan memori CLI | Meter CLI terbukti; pembandingan host tertunda | [Hasil P0-02](#p0-02--pemeriksaan-awal-sumber-limit) |
-| P0-03 | Hook CLI dan Desktop, sumber sesi, privasi serta sampel JSONL | Hook CLI nyata terbukti dalam mode `-p` dan dialog izin interaktif; struktur JSONL terbukti dalam mode `-p`; subagent dan Desktop belum diuji | [Hasil CLI nyata](#p0-03--hook-cli-nyata) |
-| P0-04 | Tiga keadaan, klik tembus, fokus dan DPI | Skala 100, 125 dan 150% terbukti dengan input sintetis; klik fisik dan perpindahan antar-monitor tertunda | [Hasil skala](#p0-04--skala-125-dan-150) |
+| P0-03 | Hook CLI dan Desktop, sumber sesi, privasi serta sampel JSONL | Hook CLI nyata terbukti dalam mode `-p` dan dialog izin interaktif; struktur JSONL dan izin subagent terbukti dalam mode `-p`; Desktop belum diuji | [Hasil CLI nyata](#p0-03--hook-cli-nyata) |
+| P0-04 | Tiga keadaan, klik tembus, fokus dan DPI | Skala 100, 125 dan 150% serta kunci monitor utama terbukti dengan input sintetis; klik fisik, penukaran dan pencabutan monitor tertunda | [Hasil skala](#p0-04--skala-125-dan-150) |
 | P0-05 | Spring, perubahan target, 165 Hz dan status diam | Interval present di 165 Hz terukur dan diperbaiki; sebagian refresh masih terlewat, 60/100 Hz dan penilaian pemilik tertunda | [Hasil P0-05](#p0-05--animasi-bentuk-notch) |
 | P0-06 | Private working set, CPU dan ukuran binary | B01 lulus pada 1 dari 3 run yang dibutuhkan; baseline belum lengkap | [Pengukuran P0-06](#p0-06--baseline-diam-prototipe) |
 
@@ -144,6 +144,26 @@ Belum diuji: penolakan di dialog izin, `Notification`, `Interrupt`, `StopFailure
 
 Berkas yang diminta terdeteksi pada 91,4 detik, setelah persetujuan. Kabar tampil sekali dan hilang tanpa tindakan di Zenlid. Perekam mengambil sampel sekitar setiap 0,2 detik dan menunggu dua sampel yang sama, sehingga angka ini bukan pengukuran latensi H04. Dialog dijawab dalam sekitar tiga detik, jadi `Notification.permission_prompt` yang menyusul belum teramati.
 
+### P0-03 · Subagent dan event terlambat
+
+**28 Desember 2026, Claude Code 2.1.358.** Empat prompt pendek Haiku dijalankan di profil uji. Hook uji tambahan mencatat nama event, ada tidaknya `agent_id`, jenis agen dan nama alat yang dikenal. Isi prompt dan argumen tidak dicatat.
+
+- `PreToolUse`, `PostToolUse`, `PermissionRequest`, `SubagentStart` dan `SubagentStop` dari subagent membawa `agent_id`. Event alat `Agent` milik induk tidak membawanya.
+- Versi sebelumnya membuang semua event anak, sehingga izin yang diminta subagent tidak memunculkan kabar. Aktivitas anak yang panjang juga tidak menahan batas 30 menit induk.
+- Izin subagent sekarang tampil di kartu induk sampai subagent yang sama melanjutkan alat atau berhenti. Run nyata dengan Write tanpa izin merekam `Working`, kabar, `Working`, lalu `Done`. Run dengan Write diizinkan merekam `Working` lalu `Done`, tanpa `Done` prematur saat subagent selesai.
+- Pada kedua run, transkrip anak berada di `<sesi>/subagents/agent-<id>.jsonl` disertai berkas `.meta.json`.
+
+Dalam satu run, `UserPromptSubmit` tidak mengubah notch. Pengukuran sintetis menunjukkan helper lama selalu kehilangan event yang datanya tiba setelah batas 25 ms. Hubungannya dengan run tersebut adalah dugaan. Batas sekarang 250 ms dan hanya terpakai saat data terlambat atau pipe sibuk.
+
+| Kondisi | Hilang sebelum | Hilang sesudah | Median helper sesudah |
+| --- | --- | --- | --- |
+| Normal | 0 dari 25 | 0 dari 20 | 14 ms |
+| 24 proses lain dimulai bersamaan | 0 dari 25 | 0 dari 20 | 33 ms |
+| Data terlambat 40 ms | 25 dari 25 | 0 dari 20 | 48 ms |
+| Data terlambat 150 ms | Tidak diukur | 0 dari 20 | 157 ms |
+
+Tanpa Zenlid yang berjalan, helper keluar dengan median 13 ms dan maksimum 46 ms pada 20 sampel. Bila host tidak pernah menutup stdin, helper keluar setelah 265–279 ms. Kasus itu dan data yang terlambat melewati target H03 50 ms, yang dipilih agar izin tidak hilang. `zenlid-hook.exe` berukuran 250.368 byte.
+
 ### P0-03 · Struktur JSONL sesi
 
 **28 Desember 2026, Claude Code 2.1.358.** Empat transkrip dari run `-p` di atas diperiksa di memori. Yang dicatat hanya nama field, tipe dan jumlah. Isi percakapan tidak ditampilkan atau disalin. [Fixture transkrip](../fixtures/claude-transcript.jsonl) ditulis ulang dengan nilai sintetis.
@@ -193,7 +213,9 @@ Uji pertama menemukan bug. Ketika skala berubah saat Zenlid berjalan, notch teta
 - Setelah perbaikan, ukuran baru terdeteksi 0,02–0,04 detik setelah skala berubah. Panel yang sedang terbuka ikut menyesuaikan.
 - Teks dan cincin digambar pada resolusi tujuan. Tangkapan panel pada 125% dan 150% tidak menunjukkan teks terpotong.
 
-RTK: format, Clippy workspace, 6 tes aplikasi dan build rilis MSVC lulus. Belum diuji: klik dan hover fisik, perpindahan monitor utama, pencabutan monitor serta skala berbeda di dua monitor.
+RTK: format, Clippy workspace, 6 tes aplikasi dan build rilis MSVC lulus.
+
+**Monitor utama.** Pemilik menetapkan notch hanya muncul di monitor utama ([K20](KEPUTUSAN.md#28-desember-2026)). Pada PC dengan dua monitor, jendela notch dipindahkan paksa ke monitor kedua. Notch kembali ke tengah monitor utama setelah pesan perubahan layar dan juga ketika panel dibuka. Belum diuji: klik dan hover fisik, penukaran monitor utama di pengaturan Windows, pencabutan monitor serta skala berbeda di dua monitor.
 
 ## P0-05 · Animasi bentuk notch
 

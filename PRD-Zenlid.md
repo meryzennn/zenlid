@@ -352,14 +352,14 @@ Hooks memanggil `zenlid-hook.exe`, dan helper itu mengirim satu pesan ke app lew
 
 - Kunci sesi adalah `session_id`. Folder diambil dari nama terakhir `cwd`.
 - Nama sesi dibaca dari log sesi kalau ada, kalau tidak pakai nama folder.
-- Kejadian dengan `agent_id` dipisahkan dari status induk. Jangan menghapus status `waiting` induk hanya karena subagent berjalan. Jangan menandai induk selesai dari event anak.
+- Kejadian dengan `agent_id` dipisahkan dari status induk. Jangan menghapus status `waiting` induk hanya karena subagent berjalan. Jangan menandai induk selesai dari event anak. `PermissionRequest` dari subagent tampil sebagai `waiting` di kartu induk sampai subagent itu melanjutkan alat atau mengirim `SubagentStop`.
 - `working` tanpa kejadian selama 30 menit berubah jadi `idle`.
 - `done` dan `failed` hilang dari notch tertutup setelah 10 menit.
 - Urutan tampil: `waiting`, `working`, `failed`, `done`, `idle`. Yang terbaru di atas.
 
 Aturan helper `zenlid-hook.exe event` untuk mode observasi Fase 0 dan v0.1
 
-- Ukuran di bawah 500 KB, selesai di bawah 50 ms, selalu keluar dengan kode 0 dan tanpa mencetak apa pun.
+- Ukuran di bawah 500 KB, selesai di bawah 50 ms, selalu keluar dengan kode 0 dan tanpa mencetak apa pun. Bila data host terlambat atau pipe sibuk, helper boleh menunggu sampai 250 ms agar permintaan izin tidak hilang [USUL].
 - Kalau app mati atau pipe tidak ada, langsung keluar. Claude Code tidak boleh melambat atau menampilkan error.
 - Kirim hanya: `session_id`, nama kejadian, metadata versi, waktu dan asal. Field tambahan dalam kontrak data hanya jika dibutuhkan. Error berupa kategori. Ringkasan default berupa nama alat.
 - Jangan pernah mengirim atau menyimpan isi prompt, isi file, atau hasil alat.
@@ -479,7 +479,7 @@ Sumber metadata dan transport adalah kontrol media Windows (`GlobalSystemMediaTr
 Selesai kalau ganti lagu tampil di bawah 1 detik, dan kontrol yang didukung berfungsi di Spotify desktop serta YouTube Music di browser. App tanpa metadata cukup menampilkan identitas yang tersedia dan indikator suara.
 
 **Monitor dan layar penuh**
-- Monitor utama, atau ikut kursor.
+- Hanya di monitor utama Windows, tidak ikut kursor (K20). Kalau monitor utama diganti, notch ikut pindah.
 - Tahan terhadap monitor dicabut, ganti resolusi, dan skala berbeda per monitor.
 - Sembunyi saat ada app layar penuh di monitor yang sama.
 

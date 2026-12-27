@@ -372,7 +372,9 @@ impl Notch {
         // output buffer. Its device name is NUL-terminated on success. Both DPI
         // outputs are live stack integers.
         let hz = unsafe {
-            let handle = MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY);
+            // The notch belongs to the main display, wherever the window was before.
+            // Windows always places that display's top-left corner at the origin.
+            let handle = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
             GetMonitorInfoW(handle, std::ptr::from_mut(&mut monitor).cast()).ok()?;
             // Windows does not send WM_DPICHANGED to this kind of popup when the
             // scale changes, and its window DPI stays stale. Ask the monitor.
@@ -997,22 +999,13 @@ pub fn run(preview: Preview) -> Result<()> {
         if RegisterClassW(&window_class) == 0 {
             return Err(Error::from_thread());
         }
-        let mut monitor = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        GetMonitorInfoW(
-            MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY),
-            &mut monitor,
-        )
-        .ok()?;
         let hwnd = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP,
             WINDOW_CLASS,
             w!("Zenlid Preview"),
             WS_POPUP,
-            monitor.rcMonitor.left,
-            monitor.rcMonitor.top,
+            0,
+            0,
             1,
             1,
             None,

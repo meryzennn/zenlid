@@ -49,7 +49,7 @@ Scroll over the compact demo card or the rows in **Agents** to cycle sessions in
 
 Clicking during a rotation selects the card whose text was visible when you pressed the mouse button. If both labels were hidden, the panel shows **Choose a session** instead. Releasing over a different control cancels the click.
 
-Zenlid hides when the foreground app goes borderless fullscreen on the notch's monitor or when Windows reports that the session display is off. Pending notices stay queued and appear when the notch returns.
+The notch only appears on the main display chosen in Windows settings, and follows it when you pick another one. It hides when the foreground app goes borderless fullscreen on that display or when Windows reports that the session display is off. Pending notices stay queued and appear when the notch returns.
 
 ### Send a synthetic event
 
@@ -91,7 +91,7 @@ The working timer starts at a new prompt or the first observed tool activity. It
 
 A finished turn stays finished until a new prompt or session end. The preview remembers the last 64 ended session IDs in memory. Only a prompt stamped later than the recorded end can reopen one of those sessions. Older deliveries cannot clear a newer notice. These checks use the helper's start time, not a verified host turn ID.
 
-The `event` helper requires the matching isolated profile path above. It ignores subagent events, probes, malformed input and input over 256 KiB. The preview shows the latest observed status, not a live connection check. It does not read account limits or transcripts. Claude Code 2.1.358 has been checked with an isolated profile, both non-interactively and with one approved permission dialog. Permission notices only appear when Claude actually asks, so sessions in `auto` mode may never show one. Claude Desktop is still unverified.
+The `event` helper requires the matching isolated profile path above. It ignores probes, malformed input and input over 256 KiB. A subagent's permission request appears on its parent session until that subagent continues or stops. Other subagent activity never finishes the parent. The preview shows the latest observed status, not a live connection check. It does not read account limits or transcripts. Claude Code 2.1.358 has been checked with an isolated profile, both non-interactively and with one approved permission dialog. Permission notices only appear when Claude actually asks, so sessions in `auto` mode may never show one. Claude Desktop is still unverified.
 
 ## Run the checks
 

@@ -49,3 +49,9 @@ Catat perubahan keputusan dengan tanggal, pilihan, alasan, dampak, bukti dan per
 | K17 | Desain | SVG per layar bisa diedit. HTML berfungsi sebagai simulasi lokal. Renderer produk tetap Rust dan Win32 |
 | K18 | Usulan | Utamakan hook dan snapshot resmi. File sesi lokal hanya fallback teruji, tidak membuktikan aktivitas semua chat Desktop |
 | K19 | Desain | Pratinjau izin pasif mengarahkan pengguna ke host. Tombol keputusan langsung menunggu uji versi lanjutan |
+
+## 28 Desember 2026
+
+| ID | Status | Dampak |
+| --- | --- | --- |
+| K20 | Arah pemilik | Notch hanya muncul di monitor utama Windows. Pilihan ikut kursor pada PRD dihapus |

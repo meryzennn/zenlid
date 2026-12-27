@@ -92,6 +92,7 @@ Satu pesan JSON UTF-8 diakhiri LF pada `\\.\pipe\zenlid-<SID pengguna>`. Contoh 
 | Stop → SessionEnd → event lama | Done lalu dihapus. Event lama tidak menghidupkan kembali sesi |
 | StopFailure → UserPromptSubmit | Failed lalu Working dengan durasi baru |
 | Interrupt → Notification idle_prompt | Idle tetap Idle |
+| PermissionRequest dengan `agent_id` → event induk | Waiting pada kartu induk sampai agen yang sama melanjutkan alat, mengirim SubagentStop, atau giliran induk dibatalkan maupun diganti |
 | Working tanpa event 30 menit | Idle. Jangan menerapkan timeout ini sebagai persetujuan untuk Waiting |
 
 Gunakan nomor urut penerima dan penanda giliran jika ada. `PermissionRequest` tidak menjamin `tool_use_id`. Jangan menggabungkan dua permintaan hanya karena nama alat sama. Jika hasil tidak dapat dikorelasikan, tampilkan `Review in Claude`. Pemberitahuan tidak membuktikan izin disetujui atau ditolak.

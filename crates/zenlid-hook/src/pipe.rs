@@ -9,8 +9,8 @@ use std::{
 use windows::{
     Win32::{
         Foundation::{
-            E_FAIL, ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED,
-            ERROR_TIMEOUT, HANDLE, HLOCAL, LocalFree, WAIT_OBJECT_0,
+            E_FAIL, ERROR_FILE_NOT_FOUND, ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_PIPE_BUSY,
+            ERROR_PIPE_CONNECTED, ERROR_TIMEOUT, HANDLE, HLOCAL, LocalFree, WAIT_OBJECT_0,
         },
         Security::{
             Authorization::{
@@ -44,9 +44,9 @@ use crate::user::user_sid;
 
 const READ_TIMEOUT_MS: u32 = 200;
 const WRITE_TIMEOUT_MS: u32 = 50;
-// Leave headroom for process startup and teardown within the 50 ms hook target.
-const HOOK_BUDGET: Duration = Duration::from_millis(25);
-const SLOT_WAIT_MS: u32 = 4;
+// Normal delivery takes a few milliseconds. This only bounds a host that writes
+// stdin late or a busy pipe, where giving up early would lose a permission notice.
+const HOOK_BUDGET: Duration = Duration::from_millis(250);
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Update {
@@ -224,10 +224,9 @@ fn remaining_ms(deadline: Instant) -> Result<u32> {
     Ok(ms as u32)
 }
 
-fn wait_for_slot(name: &HSTRING, deadline: Instant) -> Result<()> {
-    let timeout = remaining_ms(deadline)?.min(SLOT_WAIT_MS);
+fn wait_for_slot(name: &HSTRING, timeout_ms: u32) -> Result<()> {
     // SAFETY: The local pipe name is NUL-terminated and live for this bounded wait.
-    unsafe { WaitNamedPipeW(name, timeout).ok() }
+    unsafe { WaitNamedPipeW(name, timeout_ms).ok() }
 }
 
 fn deliver_claude(
@@ -235,9 +234,13 @@ fn deliver_claude(
     deadline: Instant,
     read_input: impl FnOnce() -> Option<Vec<u8>> + Send + 'static,
 ) -> Result<()> {
-    // A missing server returns immediately. Do not reserve the single pipe
-    // instance while another process still controls the end of stdin.
-    wait_for_slot(name, deadline)?;
+    // Exit at once when no preview is running. A busy pipe is retried after the
+    // input is ready, so a slow host never holds the single pipe instance.
+    if let Err(error) = wait_for_slot(name, 1)
+        && error.code() == ERROR_FILE_NOT_FOUND.to_hresult()
+    {
+        return Err(error);
+    }
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     thread::Builder::new()
         .spawn(move || {
@@ -249,16 +252,15 @@ fn deliver_claude(
     let Ok(bytes) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) else {
         return Ok(());
     };
-    remaining_ms(deadline)?;
-    let pipe = match open_client(name) {
-        // Another helper may have acquired the slot after the availability check.
-        // Retry acquisition only, never a write whose delivery is uncertain.
-        Err(error) if error.code() == ERROR_PIPE_BUSY.to_hresult() => {
-            wait_for_slot(name, deadline)?;
-            remaining_ms(deadline)?;
-            open_client(name)?
+    let pipe = loop {
+        match open_client(name) {
+            // Another helper may take the slot after each wait. Retry acquisition
+            // only, never a write whose delivery is uncertain.
+            Err(error) if error.code() == ERROR_PIPE_BUSY.to_hresult() => {
+                wait_for_slot(name, remaining_ms(deadline)?)?;
+            }
+            result => break result?,
         }
-        result => result?,
     };
     write_message(&pipe, &bytes, remaining_ms(deadline)?)
 }
@@ -487,6 +489,39 @@ mod tests {
             Some(Update::Demo(DemoEvent::SessionEnd))
         );
         assert_eq!(listener.take_event(0), None);
+    }
+
+    #[test]
+    fn simultaneous_and_late_hooks_are_all_delivered() {
+        const HOOKS: usize = 24;
+        let (listener, name) = test_listener("burst", Inbox::Claude(ClaudeSessions::default()));
+        wait_for_client_slot(&name);
+        let timeout = Duration::from_millis(u64::from(TEST_TIMEOUT_MS));
+        let start = Arc::new(std::sync::Barrier::new(HOOKS));
+        let hooks: Vec<_> = (0..HOOKS)
+            .map(|i| {
+                let (name, start) = (name.clone(), start.clone());
+                thread::spawn(move || {
+                    start.wait();
+                    deliver_claude(&name, Instant::now() + timeout, move || {
+                        // Half of the hosts write their input after the helper starts.
+                        thread::sleep(Duration::from_millis(40 * (i as u64 % 2)));
+                        let json = format!(
+                            r#"{{"hook_event_name":"PermissionRequest","session_id":"s{i}"}}"#
+                        );
+                        encode_claude_hook(json.as_bytes(), 1)
+                    })
+                })
+            })
+            .collect();
+        for hook in hooks {
+            hook.join().unwrap().unwrap();
+        }
+        wait_for_client_slot(&name);
+        let Some(Update::Claude(snapshot)) = listener.take_event(0) else {
+            unreachable!()
+        };
+        assert_eq!(snapshot.waiting, HOOKS);
     }
 
     #[test]
