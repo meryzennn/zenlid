@@ -1,0 +1,126 @@
+use std::{f64::consts::TAU, time::Duration};
+
+use crate::{NotchMode, shape_pixels};
+
+const RESPONSE_SECONDS: f64 = 0.38;
+const DAMPING: f64 = 0.82;
+const REST_DISTANCE: f64 = 0.1;
+const REST_SPEED: f64 = 0.5;
+
+/// Shape motion in DIP. The caller supplies elapsed monotonic time.
+#[derive(Clone, Copy)]
+pub struct NotchMotion {
+    position: [f64; 3],
+    velocity: [f64; 3],
+    target: [f64; 3],
+}
+
+impl NotchMotion {
+    pub fn new(mode: NotchMode) -> Self {
+        let position = mode.shape();
+        Self {
+            position,
+            velocity: [0.0; 3],
+            target: position,
+        }
+    }
+
+    pub fn retarget(&mut self, mode: NotchMode) {
+        self.target = mode.shape();
+    }
+
+    pub fn moving(&self) -> bool {
+        self.position != self.target || self.velocity != [0.0; 3]
+    }
+
+    pub fn dimensions(&self, dpi: u32) -> (i32, i32, i32) {
+        shape_pixels(self.position, dpi)
+    }
+
+    pub fn advance(&mut self, elapsed: Duration) {
+        if elapsed.is_zero() || !self.moving() {
+            return;
+        }
+        let dt = elapsed.as_secs_f64();
+        let omega = TAU / RESPONSE_SECONDS;
+        let decay = DAMPING * omega;
+        let frequency = omega * (1.0 - DAMPING * DAMPING).sqrt();
+        let envelope = (-decay * dt).exp();
+        let (sin, cos) = (frequency * dt).sin_cos();
+        for ((position, velocity), target) in self
+            .position
+            .iter_mut()
+            .zip(&mut self.velocity)
+            .zip(self.target)
+        {
+            let offset = *position - target;
+            let amplitude = (*velocity + decay * offset) / frequency;
+            let next_offset = envelope * (offset * cos + amplitude * sin);
+            let next_velocity =
+                envelope * (*velocity * cos - (decay * amplitude + frequency * offset) * sin);
+            *position = target + next_offset;
+            *velocity = next_velocity;
+        }
+        if self
+            .position
+            .iter()
+            .zip(self.target)
+            .all(|(position, target)| (position - target).abs() < REST_DISTANCE)
+            && self
+                .velocity
+                .iter()
+                .all(|velocity| velocity.abs() < REST_SPEED)
+        {
+            self.position = self.target;
+            self.velocity = [0.0; 3];
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn simulate(hz: u32, duration: Duration) -> NotchMotion {
+        let mut motion = NotchMotion::new(NotchMode::Compact);
+        motion.retarget(NotchMode::Expanded);
+        let frame = Duration::from_secs_f64(1.0 / f64::from(hz));
+        let mut time = Duration::ZERO;
+        while time < duration {
+            let step = frame.min(duration - time);
+            motion.advance(step);
+            time += step;
+        }
+        motion
+    }
+
+    #[test]
+    fn shape_at_identical_times_agrees_across_refresh_rates() {
+        let time = Duration::from_millis(213);
+        let reference = simulate(60, time);
+        for hz in [100, 165] {
+            let other = simulate(hz, time);
+            for (reference, other) in reference.position.into_iter().zip(other.position) {
+                assert!((reference - other).abs() < 0.1);
+            }
+        }
+    }
+
+    #[test]
+    fn retarget_keeps_position_and_velocity_then_settles() {
+        let mut motion = simulate(165, Duration::from_millis(120));
+        let before = (motion.position, motion.velocity);
+        motion.retarget(NotchMode::Notice);
+        assert_eq!((motion.position, motion.velocity), before);
+        motion.advance(Duration::from_millis(1));
+        for ((position, velocity), next) in before.0.into_iter().zip(before.1).zip(motion.position)
+        {
+            assert!((next - position - velocity / 1000.0).abs() < 0.1);
+        }
+        motion.advance(Duration::from_secs(1));
+        assert!(!motion.moving());
+        assert_eq!(motion.dimensions(144), (720, 108, 33));
+        motion.advance(Duration::from_secs(30));
+        assert!(!motion.moving());
+    }
+}

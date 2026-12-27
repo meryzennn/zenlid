@@ -1,0 +1,297 @@
+use std::{
+    cell::Cell,
+    mem::{offset_of, size_of},
+    ptr,
+};
+
+use windows::Win32::{
+    Foundation::{HANDLE, HWND, LPARAM, RECT, WPARAM},
+    Graphics::{
+        Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
+        Gdi::{MONITOR_DEFAULTTONULL, MonitorFromWindow},
+    },
+    System::{
+        Power::{
+            HPOWERNOTIFY, POWERBROADCAST_SETTING, RegisterPowerSettingNotification,
+            UnregisterPowerSettingNotification,
+        },
+        SystemServices::GUID_SESSION_DISPLAY_STATUS,
+    },
+    UI::{
+        Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
+        WindowsAndMessaging::*,
+    },
+};
+
+pub const REFRESH_VISIBILITY: u32 = WM_APP + 1;
+
+thread_local! {
+    static RECEIVER: Cell<HWND> = const { Cell::new(HWND(ptr::null_mut())) };
+    static PENDING: Cell<bool> = const { Cell::new(false) };
+}
+
+pub struct Watcher {
+    foreground_hook: HWINEVENTHOOK,
+    geometry_hook: Cell<HWINEVENTHOOK>,
+    foreground_thread: Cell<u32>,
+    power: Option<HPOWERNOTIFY>,
+}
+
+impl Watcher {
+    pub fn new(hwnd: HWND) -> Self {
+        RECEIVER.set(hwnd);
+        // SAFETY: Register only out-of-context events for the current desktop.
+        // The recipient HWND is live on this thread until the watcher is dropped.
+        let (foreground_hook, power) = unsafe {
+            let foreground = SetWinEventHook(
+                EVENT_SYSTEM_FOREGROUND,
+                EVENT_SYSTEM_FOREGROUND,
+                None,
+                Some(window_event),
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+            );
+            let power = RegisterPowerSettingNotification(
+                HANDLE(hwnd.0),
+                &GUID_SESSION_DISPLAY_STATUS,
+                DEVICE_NOTIFY_WINDOW_HANDLE,
+            )
+            .ok();
+            (foreground, power)
+        };
+        Self {
+            foreground_hook,
+            geometry_hook: Cell::new(HWINEVENTHOOK::default()),
+            foreground_thread: Cell::new(0),
+            power,
+        }
+    }
+
+    pub fn fullscreen_on_monitor(&self, hwnd: HWND, bounds: RECT) -> bool {
+        PENDING.set(false);
+        // SAFETY: The foreground HWND and these query buffers are used only for
+        // this observation. A window that disappears makes the queries fail safe.
+        unsafe {
+            let active = GetForegroundWindow();
+            let thread = if active.is_invalid() {
+                0
+            } else {
+                GetWindowThreadProcessId(active, None)
+            };
+            self.watch_geometry(thread);
+            if thread == 0
+                || active == hwnd
+                || active == GetDesktopWindow()
+                || active == GetShellWindow()
+                || !IsWindowVisible(active).as_bool()
+                || IsIconic(active).as_bool()
+                || MonitorFromWindow(active, MONITOR_DEFAULTTONULL)
+                    != MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL)
+            {
+                return false;
+            }
+            let style = GetWindowLongPtrW(active, GWL_STYLE) as u32;
+            if style & WS_CAPTION.0 == WS_CAPTION.0 {
+                return false;
+            }
+            let mut cloaked = 0u32;
+            if DwmGetWindowAttribute(
+                active,
+                DWMWA_CLOAKED,
+                (&raw mut cloaked).cast(),
+                size_of::<u32>() as u32,
+            )
+            .is_ok()
+                && cloaked != 0
+            {
+                return false;
+            }
+            let mut frame = RECT::default();
+            let has_bounds = if style & WS_THICKFRAME.0 != 0 {
+                DwmGetWindowAttribute(
+                    active,
+                    DWMWA_EXTENDED_FRAME_BOUNDS,
+                    (&raw mut frame).cast(),
+                    size_of::<RECT>() as u32,
+                )
+                .is_ok()
+            } else {
+                GetWindowRect(active, &mut frame).is_ok()
+            };
+            has_bounds && covers_monitor(frame, bounds)
+        }
+    }
+
+    fn watch_geometry(&self, thread: u32) {
+        if self.foreground_thread.replace(thread) == thread {
+            return;
+        }
+        let old = self.geometry_hook.take();
+        // SAFETY: Change the subscription on the registering thread. Filter by
+        // the foreground thread so other applications do not wake the UI.
+        unsafe {
+            if !old.is_invalid() {
+                let _ = UnhookWinEvent(old);
+            }
+            if thread != 0 {
+                self.geometry_hook.set(SetWinEventHook(
+                    EVENT_OBJECT_STATECHANGE,
+                    EVENT_OBJECT_LOCATIONCHANGE,
+                    None,
+                    Some(window_event),
+                    0,
+                    thread,
+                    WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+                ));
+            }
+        }
+    }
+}
+
+impl Drop for Watcher {
+    fn drop(&mut self) {
+        RECEIVER.set(HWND::default());
+        PENDING.set(false);
+        // SAFETY: The registrations belong to this thread and are released once.
+        unsafe {
+            for hook in [self.geometry_hook.get(), self.foreground_hook] {
+                if !hook.is_invalid() {
+                    let _ = UnhookWinEvent(hook);
+                }
+            }
+            if let Some(power) = self.power {
+                let _ = UnregisterPowerSettingNotification(power);
+            }
+        }
+    }
+}
+
+unsafe extern "system" fn window_event(
+    _: HWINEVENTHOOK,
+    event: u32,
+    hwnd: HWND,
+    object: i32,
+    child: i32,
+    _: u32,
+    _: u32,
+) {
+    if event != EVENT_SYSTEM_FOREGROUND {
+        if !matches!(
+            event,
+            EVENT_OBJECT_STATECHANGE | EVENT_OBJECT_LOCATIONCHANGE
+        ) || object != OBJID_WINDOW.0
+            || child != 0
+        {
+            return;
+        }
+        // SAFETY: The returned handle is only compared, never dereferenced.
+        let foreground = unsafe { GetForegroundWindow() };
+        if hwnd != foreground {
+            return;
+        }
+    }
+    let recipient = RECEIVER.get();
+    if !recipient.is_invalid() && !PENDING.replace(true) {
+        // SAFETY: Only a fixed message with no borrowed data is posted.
+        if unsafe { PostMessageW(Some(recipient), REFRESH_VISIBILITY, WPARAM(0), LPARAM(0)) }
+            .is_err()
+        {
+            PENDING.set(false);
+        }
+    }
+}
+
+fn covers_monitor(frame: RECT, monitor: RECT) -> bool {
+    frame.left <= monitor.left
+        && frame.top <= monitor.top
+        && frame.right >= monitor.right
+        && frame.bottom >= monitor.bottom
+}
+
+/// The caller must pass Win32's WM_POWERBROADCAST / PBT_POWERSETTINGCHANGE buffer.
+pub unsafe fn display_off(l: LPARAM) -> Option<bool> {
+    let setting = l.0 as *const POWERBROADCAST_SETTING;
+    if setting.is_null() {
+        return None;
+    }
+    // SAFETY: Win32 supplies the fixed header and DataLength bytes of payload
+    // for this notification, valid through the current window procedure.
+    let (kind, bytes) = unsafe {
+        (
+            (&raw const (*setting).PowerSetting).read_unaligned(),
+            (&raw const (*setting).DataLength).read_unaligned(),
+        )
+    };
+    if kind != GUID_SESSION_DISPLAY_STATUS || bytes != 4 {
+        return None;
+    }
+    // SAFETY: The header reports exactly four bytes at the flexible payload offset.
+    let value = unsafe {
+        (l.0 as *const u8)
+            .add(offset_of!(POWERBROADCAST_SETTING, Data))
+            .cast::<u32>()
+            .read_unaligned()
+    };
+    match value {
+        0 => Some(true),
+        1 | 2 => Some(false),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn coverage_requires_the_whole_monitor_including_negative_coordinates() {
+        let screen = RECT {
+            left: -1920,
+            top: 0,
+            right: 0,
+            bottom: 1080,
+        };
+        assert!(covers_monitor(screen, screen));
+        assert!(!covers_monitor(
+            RECT {
+                bottom: 1040,
+                ..screen
+            },
+            screen
+        ));
+        assert!(!covers_monitor(
+            RECT {
+                left: 0,
+                right: 1920,
+                ..screen
+            },
+            screen
+        ));
+    }
+
+    #[test]
+    fn handles_off_on_and_dimmed_without_changing_the_system() {
+        #[repr(C)]
+        struct TestNotification {
+            setting: windows::core::GUID,
+            length: u32,
+            value: u32,
+        }
+        for (value, expected) in [
+            (0, Some(true)),
+            (1, Some(false)),
+            (2, Some(false)),
+            (3, None),
+        ] {
+            let packet = TestNotification {
+                setting: GUID_SESSION_DISPLAY_STATUS,
+                length: 4,
+                value,
+            };
+            // SAFETY: The stack packet matches the notification's prefix and payload.
+            let actual = unsafe { display_off(LPARAM(ptr::from_ref(&packet) as isize)) };
+            assert_eq!(actual, expected);
+        }
+    }
+}

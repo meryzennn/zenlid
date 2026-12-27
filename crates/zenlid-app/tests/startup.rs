@@ -1,8 +1,9 @@
-use std::process::Command;
+#![cfg(windows)]
 
 #[test]
-fn app_placeholder_exits_without_output() {
-    let output = Command::new(env!("CARGO_BIN_EXE_zenlid"))
+fn native_notch_creates_and_renders_all_three_shapes() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_zenlid"))
+        .arg("--smoke-test")
         .output()
         .expect("failed to launch zenlid");
 

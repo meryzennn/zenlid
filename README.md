@@ -2,7 +2,7 @@
 
 Zenlid is a native Windows 11 notch in development. The design places media on the left and coding-agent sessions on the right so you can check what needs attention without switching windows. Permission requests are handled in the app that raised them.
 
-**Current status:** Phase 0, P0-01. You can try the offline prototype or build and test the Rust workspace. Both executables currently start and exit immediately. The native notch, integrations, and installer are planned.
+**Current status:** Phase 0. You can try the animated native Windows notch with synthetic agent and media data or open the offline HTML prototype. Account integrations and an installer are still pending.
 
 ## Try the prototype
 
@@ -25,7 +25,34 @@ rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal --compo
 cargo +stable-x86_64-pc-windows-msvc build --locked --workspace --release --target x86_64-pc-windows-msvc
 ```
 
-Cargo writes `zenlid.exe` and `zenlid-hook.exe` to `target\x86_64-pc-windows-msvc\release\`. The workspace uses Rust's standard library at this stage.
+Cargo writes `zenlid.exe` and `zenlid-hook.exe` to `target\x86_64-pc-windows-msvc\release\`. The preview uses Win32, DirectComposition, Direct2D, and DirectWrite through the `windows` crate.
+
+## Run the native preview
+
+```powershell
+.\target\x86_64-pc-windows-msvc\release\zenlid.exe
+```
+
+The notch appears at the top center of the primary display. Hover over it to expand it, or click the left side for Music or the right side for Agents. Move the pointer away to collapse it. Right-click the notch to show or clear the demo notice. The expanded panel also has **Test demo notice** and **Exit preview** controls.
+
+The clock shows local Windows time and updates at the next minute. The expanded panel also shows the date. The notch animates size changes when Windows animation effects are enabled. With effects disabled, it changes size immediately.
+
+Starting Zenlid again opens the panel in the running preview. Only one preview instance runs per Windows user in the current desktop session.
+
+With Windows animations enabled, the compact agent card rotates through Codex, Claude, and Antigravity every four seconds. The media area stays in place. In the **Agents** panel, choose **Request** next to any demo session to queue a notice, then choose **Clear** to resolve it. The oldest pending notice stays on top and pauses rotation until the queue clears. The panel keeps your selected page while a notice is pending.
+
+Zenlid hides when the foreground app goes borderless fullscreen on the notch's monitor or when Windows reports that the session display is off. Pending notices stay queued and appear when the notch returns.
+
+### Send a synthetic event
+
+With the preview open, run either command from the repository root:
+
+```powershell
+.\target\x86_64-pc-windows-msvc\release\zenlid-hook.exe --demo-notice
+.\target\x86_64-pc-windows-msvc\release\zenlid-hook.exe --demo-clear
+```
+
+The first command shows a demo permission notice and the second clears it. Both use a local named pipe. You can try them without an AI account or a hook installed in another app.
 
 ## Run the checks
 
@@ -35,14 +62,14 @@ cargo +stable-x86_64-pc-windows-msvc clippy --locked --workspace --all-targets -
 cargo +stable-x86_64-pc-windows-msvc test --locked --workspace
 ```
 
-The smoke tests launch both executables and verify that they exit successfully with no output. See the [validation log](docs/temuan.md) for results.
+On Windows, the workspace tests create and draw all three notch shapes, verify the window regions, and check that the helper exits silently. The local transport tests cover malformed input, stalled clients, duplicate state changes, and cancellation on shutdown. See the [validation log](docs/temuan.md) for results.
 
 ## Project layout
 
 | Path | Purpose |
 | --- | --- |
 | `crates/zenlid-core` | Platform-independent Rust library for application logic |
-| `crates/zenlid-app` | Entry point for the future Win32 desktop app |
+| `crates/zenlid-app` | Native Win32 notch preview and renderer |
 | `crates/zenlid-hook` | Entry point for the future short-lived event helper |
 | `design/` and `fixtures/` | Offline prototype, editable designs, and synthetic scenarios |
 | `docs/` | Architecture, roadmap, privacy requirements, test plans, and results |
