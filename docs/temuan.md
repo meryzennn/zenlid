@@ -10,7 +10,7 @@
 | --- | --- | --- | --- |
 | P0-01 | Workspace, format, Clippy, tes, release dan CI Windows | Lulus | [Hasil P0-01](#p0-01--workspace-dan-ci-windows) |
 | P0-02 | Meter, kecocokan host, biaya, waktu dan memori CLI | Meter CLI terbukti; pembandingan host tertunda | [Hasil P0-02](#p0-02--pemeriksaan-awal-sumber-limit) |
-| P0-03 | Hook CLI dan Desktop, sumber sesi, privasi serta sampel JSONL | Hook CLI nyata terbukti dalam mode `-p` dan dialog izin interaktif; struktur JSONL dan izin subagent terbukti dalam mode `-p`; Desktop belum diuji | [Hasil CLI nyata](#p0-03--hook-cli-nyata) |
+| P0-03 | Hook CLI dan Desktop, sumber sesi, privasi serta sampel JSONL | Hook CLI nyata terbukti dalam mode `-p` serta dialog izin interaktif yang disetujui dan ditolak; struktur JSONL dan izin subagent terbukti dalam mode `-p`; Desktop belum diuji | [Hasil CLI nyata](#p0-03--hook-cli-nyata) |
 | P0-04 | Tiga keadaan, klik tembus, fokus dan DPI | Skala 100, 125 dan 150% serta kunci monitor utama terbukti dengan input sintetis; klik fisik, penukaran dan pencabutan monitor tertunda | [Hasil skala](#p0-04--skala-125-dan-150) |
 | P0-05 | Spring, perubahan target, 165 Hz dan status diam | Interval present di 165 Hz terukur dan diperbaiki; sebagian refresh masih terlewat, 60/100 Hz dan penilaian pemilik tertunda | [Hasil P0-05](#p0-05--animasi-bentuk-notch) |
 | P0-06 | Private working set, CPU dan ukuran binary | B01 lulus pada 1 dari 3 run yang dibutuhkan; baseline belum lengkap | [Pengukuran P0-06](#p0-06--baseline-diam-prototipe) |
@@ -128,7 +128,7 @@ RTK: format, Clippy workspace, 5 tes hook, 5 tes aplikasi dan build rilis MSVC l
 - Host menolak Write tanpa izin. Berkas yang diminta tidak dibuat, jadi hook tidak mengubah keputusan izin.
 - Setelah penolakan otomatis tidak ada event penyelesaian. Kabar bertahan sampai `Stop`, sekitar 2–3 detik pada dua run.
 
-Belum diuji: penolakan di dialog izin, `Notification`, `Interrupt`, `StopFailure`, subagent, Claude Desktop dan batas waktu H04.
+Belum diuji: Esc saat Claude menulis jawaban, `Notification`, `StopFailure`, Claude Desktop dan batas waktu H04.
 
 **Sesi interaktif, mode izin `auto`.** Pemilik menjalankan dua giliran di terminal. Perekam status notch mencatat `Working` lalu `Done` pada kedua giliran, dan bentuk diam setelah `/exit`. Write disetujui otomatis oleh mode izin sesi (`source: config`, `reasonType: mode`), sehingga host tidak meminta izin dan kabar memang tidak muncul. Dialog izin memerlukan sesi dengan `--permission-mode manual`.
 
@@ -143,6 +143,10 @@ Belum diuji: penolakan di dialog izin, `Notification`, `Interrupt`, `StopFailure
 | 104,4 detik | Diam setelah `/exit` |
 
 Berkas yang diminta terdeteksi pada 91,4 detik, setelah persetujuan. Kabar tampil sekali dan hilang tanpa tindakan di Zenlid. Perekam mengambil sampel sekitar setiap 0,2 detik dan menunggu dua sampel yang sama, sehingga angka ini bukan pengukuran latensi H04. Dialog dijawab dalam sekitar tiga detik, jadi `Notification.permission_prompt` yang menyusul belum teramati.
+
+**Izin ditolak di terminal.** Pada sesi `manual` lain, pemilik menolak satu Write. Claude Code mengirim `Interrupt` pada detik 87,7, tanpa `PostToolUse` atau `Stop`. Perekam mencatat kabar pada detik 86,5 dan bentuk diam pada detik 88,1. Berkas yang diminta tidak dibuat, dan prompt berikutnya kembali menampilkan `Working`.
+
+Percobaan Esc saat Claude menulis belum membuktikan apa pun. Kedua cerita selesai dengan `Stop`, dan transkrip tidak memuat penanda penghentian pada giliran itu. `Notification.permission_prompt` juga tidak terkirim, karena dialog dijawab dalam 1,4 detik.
 
 ### P0-03 · Subagent dan event terlambat
 
