@@ -17,7 +17,8 @@ pub enum Icon {
     Speaker,
     Muted,
     Pin,
-    Refresh,
+    Pinned,
+    Switch,
     Left,
     Right,
     Display,
@@ -25,7 +26,7 @@ pub enum Icon {
 }
 
 /// Every icon, in the order of its discriminant.
-pub const ALL: [Icon; 18] = [
+pub const ALL: [Icon; 19] = [
     Icon::Agents,
     Icon::Music,
     Icon::Settings,
@@ -39,7 +40,8 @@ pub const ALL: [Icon; 18] = [
     Icon::Speaker,
     Icon::Muted,
     Icon::Pin,
-    Icon::Refresh,
+    Icon::Pinned,
+    Icon::Switch,
     Icon::Left,
     Icon::Right,
     Icon::Display,
@@ -58,7 +60,10 @@ pub enum Step {
 impl Icon {
     #[must_use]
     pub fn filled(self) -> bool {
-        matches!(self, Self::Previous | Self::Next | Self::Play | Self::Pause)
+        matches!(
+            self,
+            Self::Previous | Self::Next | Self::Play | Self::Pause | Self::Pinned
+        )
     }
 
     /// Drawing steps on a 24 by 24 grid.
@@ -225,7 +230,7 @@ impl Icon {
                     Line(16.0, 15.0),
                 ],
             ],
-            Self::Pin => &[&[
+            Self::Pin | Self::Pinned => &[&[
                 Move(8.0, 4.0),
                 Line(16.0, 4.0),
                 Line(15.0, 11.0),
@@ -236,12 +241,17 @@ impl Icon {
                 Move(12.0, 15.0),
                 Line(12.0, 21.0),
             ]],
-            Self::Refresh => &[&[
-                Move(20.0, 12.0),
-                Arc(17.66, 6.34, 8.0, 8.0, true),
-                Move(18.4, 2.6),
-                Line(17.9, 6.6),
-                Line(13.9, 6.1),
+            Self::Switch => &[&[
+                Move(4.0, 8.0),
+                Line(20.0, 8.0),
+                Move(16.0, 4.0),
+                Line(20.0, 8.0),
+                Line(16.0, 12.0),
+                Move(20.0, 16.0),
+                Line(4.0, 16.0),
+                Move(8.0, 12.0),
+                Line(4.0, 16.0),
+                Line(8.0, 20.0),
             ]],
             Self::Left => &[&[Move(15.0, 5.0), Line(8.0, 12.0), Line(15.0, 19.0)]],
             Self::Right => &[&[Move(9.0, 5.0), Line(16.0, 12.0), Line(9.0, 19.0)]],

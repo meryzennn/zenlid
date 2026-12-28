@@ -142,9 +142,7 @@ impl Notch {
             let mut d = cell.borrow_mut();
             let old = self.page.replace(d.page(page));
             if old != self.page.get() && self.mode.get().is_panel() && self.animate.get() {
-                let now = Instant::now();
-                d.slide = Some((old, now));
-                d.fx.reveal_meters(now);
+                d.slide = Some((old, Instant::now()));
             }
             d.hover = None;
         }
@@ -156,7 +154,8 @@ impl Notch {
             return Ok(());
         };
         match action {
-            Action::Page(page) => return self.navigate(hwnd, page),
+            Action::Page(page) | Action::Turn(page) => return self.navigate(hwnd, page),
+            Action::Detail(detail) => cell.borrow_mut().show_detail(detail, Instant::now()),
             Action::Open(id) => {
                 if let Some(id) = id {
                     let mut d = cell.borrow_mut();
@@ -174,6 +173,7 @@ impl Notch {
                         return Ok(());
                     }
                     d.offset = 0;
+                    d.show_detail(false, Instant::now());
                     if let Some(zenlid_core::Notice::Session(n)) = d.notice.as_ref() {
                         let session = match *n {
                             zenlid_core::SessionNotice::Permission { session, .. }
@@ -241,7 +241,8 @@ impl Notch {
         let mut d = cell.borrow_mut();
         let hover = (self.mode.get().is_panel()
             && self.page.get() == Page::Agents
-            && (122.0..216.0).contains(&(y - d.top()))
+            && d.showing_detail()
+            && (118.0..200.0).contains(&(y - d.top()))
             && (18.0..522.0).contains(&x))
         .then_some(((x - 18.0) / 126.0) as usize);
         let mut repaint = d.hover != hover;

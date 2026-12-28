@@ -18,7 +18,10 @@ use zenlid_hook::pipe::LiveEvent;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Page(Page),
+    /// The arrows at both edges of the panel.
+    Turn(Page),
     Open(Option<u64>),
+    Detail(bool),
     Banner(u64),
     Pin(u64),
     Select(u64),
@@ -49,12 +52,12 @@ pub const TRANSPORT: [(Control, f32); 5] = [
 ];
 const TRANSPORT_Y: std::ops::Range<f32> = 171.0..215.0;
 pub const TIMELINE: std::ops::Range<f32> = 74.0..458.0;
-pub const LIST_TOP: f32 = 221.0;
-pub const ROW: f32 = 29.0;
+pub const LIST_TOP: f32 = 154.0;
+pub const ROW: f32 = 43.0;
 pub const BANNER: f32 = 40.0;
 pub const SLIDE: Duration = Duration::from_millis(200);
 const ENTER: Duration = Duration::from_millis(180);
-const REVEAL: Duration = Duration::from_millis(500);
+const TURN: Duration = Duration::from_millis(CARD_TRANSITION_MS);
 const HOVER: Duration = Duration::from_millis(120);
 
 /// Short transitions in the live view. Each start is cleared once its time is over, so
@@ -63,7 +66,9 @@ const HOVER: Duration = Duration::from_millis(120);
 pub struct Effects {
     enabled: bool,
     enter: Option<Instant>,
-    reveal: Option<Instant>,
+    view: Option<Instant>,
+    /// The card that leaves the front of the panel.
+    card: Option<(u64, Instant)>,
     track: Option<Instant>,
     cover: Option<Instant>,
     banner: Option<Instant>,
@@ -84,14 +89,10 @@ impl Effects {
     fn begin(&self, now: Instant) -> Option<Instant> {
         self.enabled.then_some(now)
     }
-    /// Fade in the content of a new shape, and fill the meters of a panel.
-    pub fn enter(&mut self, now: Instant, animate: bool, panel: bool) {
+    /// Fade in the content of a new shape.
+    pub fn enter(&mut self, now: Instant, animate: bool) {
         self.enabled = animate;
         self.enter = self.begin(now);
-        self.reveal = self.enter.filter(|_| panel);
-    }
-    pub fn reveal_meters(&mut self, now: Instant) {
-        self.reveal = self.begin(now);
     }
     /// Returns whether the control under the pointer changed.
     pub fn point_at(&mut self, target: Option<Action>, now: Instant) -> bool {
@@ -109,10 +110,17 @@ impl Effects {
             ..Self::default()
         };
     }
+    /// Whether content is changing place, rather than only color or opacity.
+    fn moving(&self) -> bool {
+        [self.enter, self.view, self.banner, self.card.map(|c| c.1)]
+            .iter()
+            .any(Option::is_some)
+    }
     pub fn active(&self) -> bool {
         [
             self.enter,
-            self.reveal,
+            self.view,
+            self.card.map(|(_, at)| at),
             self.track,
             self.cover,
             self.banner,
@@ -125,7 +133,7 @@ impl Effects {
     pub fn settle(&mut self, now: Instant) {
         for (start, length) in [
             (&mut self.enter, ENTER),
-            (&mut self.reveal, REVEAL),
+            (&mut self.view, SLIDE),
             (&mut self.track, ENTER),
             (&mut self.cover, ENTER),
             (&mut self.banner, SLIDE),
@@ -133,14 +141,21 @@ impl Effects {
         ] {
             start.take_if(|at| now.saturating_duration_since(*at) >= length);
         }
+        self.card
+            .take_if(|(_, at)| now.saturating_duration_since(*at) >= TURN);
         self.cooling
             .take_if(|(_, at)| now.saturating_duration_since(*at) >= HOVER);
     }
     pub fn entered(&self, now: Instant) -> f32 {
         eased(self.enter, ENTER, now)
     }
-    pub fn revealed(&self, now: Instant) -> f32 {
-        eased(self.reveal, REVEAL, now)
+    pub fn view(&self, now: Instant) -> f32 {
+        eased(self.view, SLIDE, now)
+    }
+    /// The leaving card and the milliseconds since it started to leave.
+    pub fn card(&self, now: Instant) -> Option<(u64, f32)> {
+        self.card
+            .map(|(id, at)| (id, now.saturating_duration_since(at).as_secs_f32() * 1000.0))
     }
     pub fn track(&self, now: Instant) -> f32 {
         eased(self.track, ENTER, now)
@@ -178,13 +193,13 @@ pub struct Dashboard {
     pub usage: UsageSnapshot,
     pub limits: QuotaUpdate,
     pub audio: MediaSnapshot,
-    /// Recent loudness, newest first.
-    pub levels: [f32; 3],
     pub seek: Option<f64>,
     pub paused: Option<Instant>,
     pub slide: Option<(Page, Instant)>,
     pub rotation: Option<(u64, Instant)>,
     pub readable: Option<u64>,
+    /// Show usage instead of the list when there are several sessions.
+    detail: bool,
     pub fx: Effects,
     queue: NoticeQueue,
     diagnostics: Diagnostics,
@@ -268,8 +283,11 @@ impl Dashboard {
             return NotchMode::ExpandedEmpty;
         }
         let height = match page {
-            Page::Agents if !self.connected => return NotchMode::ExpandedEmpty,
-            Page::Agents => 304.0 + self.visible_rows() as f32 * ROW,
+            Page::Agents if !self.connected || self.idle() => {
+                return NotchMode::ExpandedEmpty;
+            }
+            Page::Agents if self.showing_detail() => 304.0,
+            Page::Agents => 218.0 + self.visible_rows() as f32 * ROW,
             Page::Music if self.audio.app.is_empty() => 234.0,
             Page::Music => 280.0,
         };
@@ -286,9 +304,26 @@ impl Dashboard {
         let t = eased(self.fx.banner, SLIDE, now);
         BANNER * if self.banner() { t } else { 1.0 - t }
     }
-    /// Rows that fit below the meters without exceeding the tallest panel.
+    /// Rows that fit below the front card without exceeding the tallest panel.
     pub fn visible_rows(&self) -> usize {
-        self.list_count().min(if self.banner() { 2 } else { 4 })
+        self.list_count().min(if self.banner() { 3 } else { 4 })
+    }
+    /// Nothing to list and no limits to show.
+    pub fn idle(&self) -> bool {
+        self.rows.is_empty() && self.limits.meters.is_empty()
+    }
+    /// A list of one session would only repeat the header of its usage.
+    pub fn showing_detail(&self) -> bool {
+        self.detail || self.rows.len() < 2
+    }
+    pub fn show_detail(&mut self, detail: bool, now: Instant) {
+        if self.detail != detail {
+            self.detail = detail;
+            self.fx.view = self.fx.begin(now);
+        }
+    }
+    pub fn transitioning(&self) -> bool {
+        self.slide.is_some() || self.rotation.is_some() || self.fx.moving()
     }
     /// Left edge and width of the tab bar.
     pub fn nav(&self) -> (f32, f32) {
@@ -300,6 +335,7 @@ impl Dashboard {
     }
     pub fn over_list(&self, page: Page, y: f32) -> bool {
         page == Page::Agents
+            && !self.showing_detail()
             && (LIST_TOP..LIST_TOP + self.visible_rows() as f32 * ROW).contains(&(y - self.top()))
     }
     pub fn meter(&self, window: &LimitWindow) -> Option<&Meter> {
@@ -329,7 +365,7 @@ impl Dashboard {
             .filter(|m| matches!(m.window, LimitWindow::WeeklyScoped { .. }))
     }
     pub fn list_count(&self) -> usize {
-        self.others().count() + self.scopes().count()
+        self.others().count()
     }
     pub fn list_step(&mut self, steps: i32) {
         self.offset = self
@@ -390,6 +426,10 @@ impl Dashboard {
         } else {
             None
         };
+        self.fx.card = self
+            .front
+            .filter(|&old| old != id)
+            .and_then(|old| self.fx.begin(Instant::now()).map(|at| (old, at)));
         self.front = Some(id);
         self.rotation = None;
         self.offset = 0;
@@ -466,7 +506,6 @@ impl Dashboard {
                         diagnostics = true;
                     }
                     if self.config.audio != config.audio {
-                        self.levels = [0.0; 3];
                         self.audio = MediaSnapshot::default();
                         self.seek = None;
                     }
@@ -519,6 +558,11 @@ impl Dashboard {
                 }
                 Change::Usage(u) if self.connected => self.usage = u,
                 Change::Audio(m) if self.config.audio.enabled => {
+                    // Loudness alone changes many times a second and is not drawn.
+                    self.audio.peak = m.peak;
+                    if self.audio == m {
+                        continue;
+                    }
                     if self.audio.generation != m.generation {
                         self.seek = None;
                     }
@@ -531,13 +575,6 @@ impl Dashboard {
                     {
                         self.fx.cover = self.fx.begin(now);
                     }
-                    // Quiet players still move the bars: 0 to 1 covers the top 60 dB.
-                    let level = (m.peak.max(0.001).log10() / 3.0 + 1.0).min(1.0);
-                    self.levels = if level > 0.0 {
-                        [level, self.levels[0], self.levels[1]]
-                    } else {
-                        [0.0; 3]
-                    };
                     self.audio = m;
                 }
                 Change::Error(e) => self.status = e,
@@ -557,6 +594,7 @@ impl Dashboard {
         self.fx.stop();
     }
     pub fn restore_front(&mut self, now: Instant) {
+        self.detail = false;
         self.project(now);
     }
     pub fn discard_transient(&mut self) {
@@ -721,7 +759,7 @@ impl Dashboard {
         let footer = crate::render::panel_footer_top(mode);
         if (footer..footer + 36.0).contains(&y) {
             if !(54.0..486.0).contains(&x) {
-                return self.tabs().find(|p| *p != page).map(Action::Page);
+                return self.tabs().find(|p| *p != page).map(Action::Turn);
             }
             let (left, width) = self.nav();
             let x = x - left;
@@ -743,39 +781,33 @@ impl Dashboard {
             return Some(Action::Banner(self.banner_id));
         }
         if mode == NotchMode::ExpandedEmpty {
-            return ((184.0..356.0).contains(&x) && (112.0..151.0).contains(&y))
-                .then_some(Action::Settings);
+            return (!self.connected && (60.0..165.0).contains(&y)).then_some(Action::Settings);
         }
         let y = y - self.top();
         if page == Page::Agents {
-            if (60.0..100.0).contains(&y) && x >= 478.0 {
-                return self.front.map(Action::Pin);
-            }
-            let rows = self.visible_rows();
-            let status = LIST_TOP + rows as f32 * ROW;
-            if (status..status + 32.0).contains(&y) {
-                if x >= 486.0 {
+            if self.showing_detail() {
+                if x < 200.0 && (212.0..240.0).contains(&y) {
                     return Some(Action::Refresh);
                 }
-                if self.list_count() > rows {
-                    if (208.0..240.0).contains(&x) {
-                        return Some(Action::List(-(rows as i32)));
-                    }
-                    if (316.0..348.0).contains(&x) {
-                        return Some(Action::List(rows as i32));
-                    }
-                }
+                return (self.rows.len() > 1 && x < 330.0 && (52.0..104.0).contains(&y))
+                    .then_some(Action::Detail(false));
             }
-            if (LIST_TOP..status).contains(&y) {
-                let index = self.offset + ((y - LIST_TOP) / ROW) as usize;
-                let row = self
-                    .others()
-                    .nth(index.checked_sub(self.scopes().count())?)?;
-                return Some(if x >= 478.0 {
-                    Action::Pin(row.number)
+            if (51.0..133.0).contains(&y) {
+                return if x >= 474.0 {
+                    self.front.map(Action::Pin)
                 } else {
-                    Action::Select(row.number)
-                });
+                    Some(Action::Detail(true))
+                };
+            }
+            let rows = self.visible_rows();
+            if (LIST_TOP..LIST_TOP + rows as f32 * ROW).contains(&y) {
+                let index = ((y - LIST_TOP) / ROW) as usize;
+                if x >= 522.0 && self.list_count() > rows {
+                    let page = rows as i32;
+                    return Some(Action::List(if index < rows / 2 { -page } else { page }));
+                }
+                let row = self.others().nth(self.offset + index)?;
+                return Some(Action::Select(row.number));
             }
         } else {
             let control = if (134.0..162.0).contains(&y)
@@ -789,7 +821,7 @@ impl Dashboard {
                     .into_iter()
                     .find(|(_, center)| (x - center).abs() < 26.0)?
                     .0
-            } else if (96.0..121.0).contains(&y) && (108.0..411.0).contains(&x) {
+            } else if (62.0..107.0).contains(&y) && x >= 468.0 {
                 Control::Cycle
             } else {
                 return None;
@@ -901,22 +933,50 @@ mod tests {
         let start = Instant::now();
         let action = Some(Action::Refresh);
         let mut fx = Effects::default();
-        fx.enter(start, false, true);
+        fx.enter(start, false);
         assert!(fx.point_at(action, start));
         assert!(!fx.active());
         assert_eq!(fx.hover(Action::Refresh, start), 1.0);
 
         fx.point_at(None, start);
-        fx.enter(start, true, true);
+        fx.enter(start, true);
         fx.point_at(action, start);
-        assert!(fx.active());
+        fx.card = Some((1, start));
+        assert!(fx.active() && fx.moving());
         assert_eq!(fx.entered(start), 0.0);
-        fx.settle(start + REVEAL);
+        fx.settle(start + TURN);
         assert!(!fx.active());
-        assert_eq!(fx.revealed(start), 1.0);
         fx.point_at(None, start);
         assert_eq!(fx.hover(Action::Refresh, start), 1.0);
         assert_eq!(fx.hover(Action::Refresh, start + HOVER), 0.0);
+        assert!(!fx.moving());
+    }
+
+    #[test]
+    fn one_session_opens_its_usage_and_several_open_the_list() {
+        let now = Instant::now();
+        let mut d = Dashboard {
+            connected: true,
+            ..Dashboard::default()
+        };
+        assert_eq!(d.panel(Page::Agents), NotchMode::ExpandedEmpty);
+        hook(&mut d, now, "UserPromptSubmit", "a");
+        assert_eq!(d.panel(Page::Agents), NotchMode::Panel(304));
+        for id in ["b", "c"] {
+            hook(&mut d, now, "UserPromptSubmit", id);
+        }
+        let list = d.panel(Page::Agents);
+        assert_eq!(list, NotchMode::Panel(304));
+        let at = |d: &Dashboard, x, y| d.target(list, Page::Agents, x, y);
+        assert!(matches!(at(&d, 100.0, 90.0), Some(Action::Detail(true))));
+        assert!(matches!(at(&d, 494.0, 90.0), Some(Action::Pin(_))));
+        let first = d.others().next().unwrap().number;
+        assert!(matches!(at(&d, 100.0, 175.0), Some(Action::Select(id)) if id == first));
+        d.show_detail(true, now);
+        assert!(matches!(at(&d, 60.0, 78.0), Some(Action::Detail(false))));
+        assert!(at(&d, 100.0, 175.0).is_none());
+        d.restore_front(now);
+        assert!(!d.showing_detail());
     }
 
     #[test]

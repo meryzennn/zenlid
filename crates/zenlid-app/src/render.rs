@@ -26,6 +26,8 @@ use zenlid_core::{
 use crate::clock::Clock;
 mod icons;
 mod live;
+mod spin;
+mod r#type;
 
 const WHITE: u32 = 0xffffff;
 const MUTED: u32 = 0xa3a3a3;
@@ -117,10 +119,6 @@ pub enum Page {
     Music,
 }
 
-const RING_SIZE: f32 = 16.0;
-const RING_FPS: u32 = 30;
-const RING_STEPS: u32 = 48;
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RingPosition {
     DemoCard,
@@ -129,11 +127,12 @@ enum RingPosition {
 }
 
 impl RingPosition {
-    fn center(self) -> (f32, f32) {
+    /// Center and radius.
+    fn place(self) -> ([f32; 2], f32) {
         match self {
-            Self::DemoCard => (261.0, 15.0),
-            Self::ClaudeCard => (154.0, 16.0),
-            Self::Header => (202.0, 25.0),
+            Self::DemoCard => ([261.0, 15.0], 6.0),
+            Self::ClaudeCard => ([154.0, 16.0], 6.0),
+            Self::Header => ([202.0, 25.0], 7.0),
         }
     }
 }
@@ -187,20 +186,14 @@ fn rgb_from_colorref(value: u32) -> u32 {
     value.swap_bytes() >> 8
 }
 
-struct ActivityRing {
-    visual: IDCompositionVisual,
-    position: RingPosition,
-    left: i32,
-    dpi: u32,
-}
-
 pub struct Renderer {
     target: ID2D1DeviceContext,
     swap_chain: IDXGISwapChain1,
     _composition_target: IDCompositionTarget,
     composition: IDCompositionDevice,
     root: IDCompositionVisual,
-    ring: Option<ActivityRing>,
+    spinner: spin::Spinner,
+    fonts: r#type::Type,
     artwork: Option<(std::sync::Arc<crate::media::Artwork>, ID2D1BitmapBrush1)>,
     icons: icons::Icons,
     contrast: Option<Contrast>,
@@ -212,8 +205,6 @@ pub struct Renderer {
     notice_heading: IDWriteTextFormat,
     notice_subtitle: IDWriteTextFormat,
     notice_action: IDWriteTextFormat,
-    small_right: IDWriteTextFormat,
-    number: IDWriteTextFormat,
     dpi: u32,
 }
 
@@ -238,21 +229,13 @@ pub struct View<'a> {
     pub empty_preview: bool,
     pub dashboard: Option<&'a crate::dashboard::Dashboard>,
     pub down: Option<crate::dashboard::Action>,
+    /// Whether the outline is still changing.
+    pub moving: bool,
     pub now: std::time::Instant,
 }
 
 impl View<'_> {
     fn activity(&self) -> Option<RingPosition> {
-        if let Some(d) = self.dashboard {
-            if !d.working() || d.paused.is_some() {
-                return None;
-            }
-            return match self.mode {
-                NotchMode::Compact => Some(RingPosition::DemoCard),
-                NotchMode::Notice => None,
-                _ => Some(RingPosition::Header),
-            };
-        }
         if self.sessions.priority().is_some() {
             return None;
         }
@@ -326,12 +309,13 @@ impl Renderer {
             let text: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             Ok(Self {
                 icons: icons::Icons::new(&target)?,
+                spinner: spin::Spinner::new(&target)?,
+                fonts: r#type::Type::new()?,
                 target,
                 swap_chain,
                 _composition_target: composition_target,
                 composition,
                 root: visual,
-                ring: None,
                 artwork: None,
                 contrast: Contrast::read(),
                 brush,
@@ -346,8 +330,6 @@ impl Renderer {
                     13.0,
                     DWRITE_FONT_WEIGHT_SEMI_BOLD,
                 )?,
-                small_right: right_centered_label_format(&text, 12.0, DWRITE_FONT_WEIGHT_NORMAL)?,
-                number: label_format(&text, 18.0, DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
                 dpi,
             })
         }
@@ -366,120 +348,6 @@ impl Renderer {
 
     fn ink(&self, default: u32) -> u32 {
         self.contrast.map_or(default, |c| c.text)
-    }
-
-    pub fn ring_active(&self) -> bool {
-        self.ring.is_some()
-    }
-
-    pub fn hide_ring(&mut self) -> Result<()> {
-        if let Some(ring) = self.ring.take() {
-            // SAFETY: The ring is a child of this root on the same composition device.
-            unsafe {
-                self.root.RemoveVisual(&ring.visual)?;
-                self.composition.Commit()?;
-            }
-        }
-        Ok(())
-    }
-
-    fn show_ring(&mut self, position: RingPosition, left: i32, dpi: u32) -> Result<()> {
-        let scale = dpi as f32 / 96.0;
-        let size = (RING_SIZE * scale).round() as u32;
-        let half = size as f32 / 2.0;
-        // SAFETY: The root, child and transform share this thread's device. No
-        // Direct2D batch is active while the ring texture is being initialized.
-        unsafe {
-            if let Some(old) = self.ring.take_if(|ring| ring.dpi != dpi) {
-                self.root.RemoveVisual(&old.visual)?;
-            }
-            let visual = if let Some(ring) = &mut self.ring {
-                if ring.position == position && ring.left == left {
-                    return Ok(());
-                }
-                ring.position = position;
-                ring.left = left;
-                &ring.visual
-            } else {
-                let visual = self.composition.CreateVisual()?;
-                let surface = self.composition.CreateSurface(
-                    size,
-                    size,
-                    DXGI_FORMAT_B8G8R8A8_UNORM,
-                    DXGI_ALPHA_MODE_PREMULTIPLIED,
-                )?;
-                let mut offset = POINT::default();
-                let buffer: IDXGISurface = surface.BeginDraw(None, &mut offset)?;
-                let painted = self.paint_ring_texture(&buffer, offset, size);
-                drop(buffer);
-                let finished = surface.EndDraw();
-                painted?;
-                finished?;
-                visual.SetContent(&surface)?;
-                visual.SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR)?;
-
-                // Constant segments keep the compositor at 48 distinct angles per
-                // 1.6 s turn. The UI thread never presents a frame just for the ring.
-                let animation = self.composition.CreateAnimation()?;
-                for step in 0..RING_STEPS {
-                    animation.AddCubic(
-                        f64::from(step) / f64::from(RING_FPS),
-                        360.0 * step as f32 / RING_STEPS as f32,
-                        0.0,
-                        0.0,
-                        0.0,
-                    )?;
-                }
-                let period = f64::from(RING_STEPS) / f64::from(RING_FPS);
-                animation.AddRepeat(period, period)?;
-                let transform = self.composition.CreateRotateTransform()?;
-                transform.SetCenterX2(half)?;
-                transform.SetCenterY2(half)?;
-                transform.SetAngle(&animation)?;
-                visual.SetTransform(&transform)?;
-                self.root.AddVisual(&visual, true, None)?;
-                &self
-                    .ring
-                    .insert(ActivityRing {
-                        visual,
-                        position,
-                        left,
-                        dpi,
-                    })
-                    .visual
-            };
-            let (x, y) = position.center();
-            visual.SetOffsetX2((x * scale - half).round() + left as f32)?;
-            visual.SetOffsetY2((y * scale - half).round())?;
-            self.composition.Commit()
-        }
-    }
-
-    fn paint_ring_texture(&self, buffer: &IDXGISurface, offset: POINT, size: u32) -> Result<()> {
-        let (x, y, edge) = (offset.x as f32, offset.y as f32, size as f32);
-        // SAFETY: The composition update owns only the returned tile, which may
-        // share an atlas. Clip the clear and restore the swap-chain target before EndDraw.
-        unsafe {
-            let previous = self.target.GetTarget()?;
-            bind_surface(&self.target, buffer)?;
-            self.target.SetDpi(96.0, 96.0);
-            self.target.BeginDraw();
-            self.target.PushAxisAlignedClip(
-                &rect([x, y, x + edge, y + edge]),
-                D2D1_ANTIALIAS_MODE_ALIASED,
-            );
-            self.target.Clear(None);
-            self.draw_ring(x + edge / 2.0, y + edge / 2.0, edge / RING_SIZE);
-            self.target.PopAxisAlignedClip();
-            let result = self.target.EndDraw(None, None);
-            self.target.SetTarget(&previous);
-            self.target.SetDpi(self.dpi as f32, self.dpi as f32);
-            result
-        }
-    }
-
-    fn draw_ring(&self, x: f32, y: f32, scale: f32) {
-        self.draw_ring_with_style(x, y, scale, ACCENT, 0x777777, 2.0 * scale);
     }
 
     fn draw_ring_with_style(
@@ -528,7 +396,11 @@ impl Renderer {
         let right = view.shape.right as f32 * scale;
         let height = view.shape.bottom as f32 * scale;
         let radius = view.radius as f32 * scale;
-        let activity = view.activity();
+        let settled = !view.moving
+            && view
+                .dashboard
+                .map_or(view.rotation.is_none(), |d| !d.transitioning());
+        self.spinner.begin(view.now, view.animate, settled);
         // SAFETY: The target uses this swap chain's back buffer on the owner
         // thread. Release its bitmap before resizing, outside any draw batch.
         unsafe {
@@ -544,11 +416,6 @@ impl Renderer {
                 )?;
                 bind_back_buffer(&self.target, &self.swap_chain)?;
                 self.dpi = view.dpi;
-            }
-            if let Some(position) = activity.filter(|_| view.animate) {
-                self.show_ring(position, view.content_left, view.dpi)?;
-            } else {
-                self.hide_ring()?;
             }
             self.target.SetDpi(view.dpi as f32, view.dpi as f32);
             self.target.BeginDraw();
@@ -615,24 +482,28 @@ impl Renderer {
                 (_, _) => self.panel(&view),
             }
         }
-        if let Some(position) = activity.filter(|_| !view.animate) {
-            let (x, y) = position.center();
-            self.draw_ring(x, y, 1.0);
-        } else if view.mode.is_panel() && activity.is_none() {
-            let (x, y) = if view.empty_preview {
-                (202.0, 25.0)
-            } else {
-                RingPosition::Header.center()
-            };
-            self.draw_ring(x, y, 1.0);
+        if view.dashboard.is_none() {
+            if let Some(position) = view.activity() {
+                let (center, radius) = position.place();
+                self.ring(center, radius, ACCENT, true);
+            } else if view.mode.is_panel() {
+                self.ring([202.0, 25.0], 7.0, ACCENT, false);
+            }
         }
         self.shift_content(0.0);
         // SAFETY: Finish this thread's draw batch before presenting its buffer.
         unsafe {
             self.target.PopAxisAlignedClip();
             self.target.EndDraw(None, None)?;
-            self.swap_chain.Present(1, DXGI_PRESENT(0)).ok()
         }
+        // Sprites and painted copies share one phase. Overlap them for a moment rather than
+        // leave a gap when the view settles or starts to move.
+        if settled {
+            self.sync_sprites()?;
+        }
+        // SAFETY: Presents this thread's finished back buffer.
+        unsafe { self.swap_chain.Present(1, DXGI_PRESENT(0)).ok()? };
+        if settled { Ok(()) } else { self.hide_ring() }
     }
 
     fn draw_notice(&self, view: &View<'_>, snapshot: Option<ClaudeSnapshot>) {
@@ -1303,7 +1174,7 @@ impl Renderer {
             return;
         };
         match fill {
-            CARD | SURFACE => {
+            CARD | SURFACE | 0x1c1c1e | 0x3e3e41 | 0x58585b | 0x454549 | 0x313134 | 0x24252a => {
                 self.fill_card(bounds, radius, c.background, alpha);
                 let outline = D2D1_ROUNDED_RECT {
                     rect: rect(bounds),

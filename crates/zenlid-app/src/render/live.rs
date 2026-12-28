@@ -1,4 +1,8 @@
-use super::{icons::Icon, *};
+use super::{
+    icons::Icon,
+    r#type::Anchor::{End, Middle, Start},
+    *,
+};
 use crate::{
     dashboard::{Action, BANNER, Control, Dashboard, LIST_TOP, ROW, SLIDE, TIMELINE, TRANSPORT},
     runtime::unix_now,
@@ -14,6 +18,48 @@ const LINE: u32 = 0x333337;
 const SOFT: u32 = 0xcbcbd1;
 const GOOD: u32 = 0x5fd38a;
 const CRITICAL: u32 = 0xff5a4f;
+const MARK: u32 = 0x24252a;
+/// A card in the stack: its bounds at rest and its color.
+type Sheet = ([f32; 4], u32);
+
+const COMPACT: [Sheet; 3] = [
+    ([252.0, 3.0, 428.0, 25.0], 0x1c1c1e),
+    ([255.5, 5.0, 424.5, 27.0], 0x3e3e41),
+    ([259.0, 7.0, 421.0, 29.0], 0x58585b),
+];
+const PANEL: [Sheet; 3] = [
+    ([18.0, 51.0, 522.0, 133.0], CARD),
+    ([26.0, 58.0, 514.0, 140.0], 0x454549),
+    ([34.0, 65.0, 506.0, 147.0], 0x313134),
+];
+
+fn mix(from: u32, to: u32, t: f32) -> u32 {
+    let channel = |shift: u32| {
+        let (a, b) = ((from >> shift & 255) as f32, (to >> shift & 255) as f32);
+        ((a + (b - a) * t).round() as u32) << shift
+    };
+    channel(16) | channel(8) | channel(0)
+}
+
+/// Text leaves in the first 80 ms and returns while the next card settles.
+fn face_text(ms: Option<f32>) -> f32 {
+    match ms {
+        None => 1.0,
+        Some(ms) if ms < 144.0 => 1.0 - (ms / 80.0).min(1.0),
+        Some(ms) => ((ms - 160.0) / 112.0).clamp(0.0, 1.0),
+    }
+}
+
+/// Claude keeps its own color while it works. Everything else has a fixed meaning.
+fn state(row: zenlid_core::ClaudeRow) -> (&'static str, u32) {
+    match row.status {
+        ClaudeStatus::Working => ("Working", ACCENT),
+        ClaudeStatus::Waiting => ("Needs you", ACCENT),
+        ClaudeStatus::Done => ("Done", GOOD),
+        ClaudeStatus::Failed => ("Failed", CRITICAL),
+        ClaudeStatus::Idle => ("Idle", MUTED),
+    }
+}
 
 fn window_name(window: &LimitWindow) -> String {
     match window {
@@ -87,16 +133,16 @@ fn announcement(d: &Dashboard, notice: &Notice) -> Announcement {
             } else {
                 "Claude needs permission"
             };
-            let mut detail = format!("{} · {}", d.label(*session), request_label(*tool));
+            let mut detail = format!("{}   ·   {}", d.label(*session), request_label(*tool));
             if d.snapshot.waiting > 1 {
-                detail += &format!(" · {} waiting", d.snapshot.waiting);
+                detail += &format!("   ·   {} waiting", d.snapshot.waiting);
             }
             (title.into(), detail, "Review in Claude", ACCENT)
         }
         Notice::Session(SessionNotice::Done { session, seconds }) => (
             "Claude finished".into(),
             format!(
-                "{} · {}m {:02}s",
+                "{}   ·   {}m {:02}s",
                 d.label(*session),
                 seconds / 60,
                 seconds % 60
@@ -107,7 +153,7 @@ fn announcement(d: &Dashboard, notice: &Notice) -> Announcement {
         Notice::Session(SessionNotice::Failed { session }) => (
             "Claude stopped".into(),
             format!(
-                "{} · {}",
+                "{}   ·   {}",
                 d.label(*session),
                 d.sessions.failure(*session).unwrap_or("Claude error")
             ),
@@ -138,7 +184,7 @@ fn announcement(d: &Dashboard, notice: &Notice) -> Announcement {
 }
 fn timecode(seconds: f64) -> String {
     let s = seconds.max(0.0) as u64;
-    format!("{}:{:02}", s / 60, s % 60)
+    format!("{:02}:{:02}", s / 60, s % 60)
 }
 
 impl Renderer {
@@ -156,7 +202,7 @@ impl Renderer {
         unsafe { self.brush.SetOpacity(entered) };
         match v.mode {
             NotchMode::Compact => self.live_compact(v, d),
-            NotchMode::Notice => self.live_notice(d),
+            NotchMode::Notice => self.live_notice(v, d),
             _ => self.live_panel(v, d, entered),
         }
         // SAFETY: The brush is shared with the rest of the frame, which is always opaque.
@@ -172,38 +218,58 @@ impl Renderer {
             self.target.SetTransform(&transform);
         }
     }
-    fn styled(&self, bounds: [f32; 4], text: &str, fill: u32, format: &IDWriteTextFormat) {
-        self.draw_text_with_format(bounds, text, self.ink(fill), format, 1.0);
-    }
-    fn glow(&self, bounds: [f32; 4], radius: f32, level: f32) {
+    /// The faint wash under a control that the pointer is over.
+    fn glow(&self, bounds: [f32; 4], level: f32) {
         if level > 0.0 {
-            self.card_alpha(bounds, radius, SURFACE, level);
+            self.card_alpha(bounds, 13.0, WHITE, 0.055 * level);
         }
     }
-    fn live_notice(&self, d: &Dashboard) {
+    /// Draws the stack and returns how far the front card's text has moved.
+    ///
+    /// While the front card leaves, it drops and fades as every other card takes the place
+    /// and color of the one before it, so nothing jumps when the text changes.
+    fn stack(&self, sheets: &[Sheet], radius: f32, ms: Option<f32>) -> f32 {
+        let Some(ms) = ms else {
+            for &(bounds, color) in sheets.iter().rev() {
+                self.card(bounds, radius, color);
+            }
+            return 0.0;
+        };
+        let t = (ms / CARD_TRANSITION_MS as f32).min(1.0);
+        let moved = t * t * (3.0 - 2.0 * t);
+        if let Some(&(bounds, color)) = sheets.last() {
+            self.card_alpha(bounds, radius, color, moved);
+        }
+        for pair in sheets.windows(2).rev() {
+            let [(to, front), (from, back)] = [pair[0], pair[1]];
+            let bounds = std::array::from_fn(|i| from[i] + (to[i] - from[i]) * moved);
+            self.card(bounds, radius, mix(back, front, moved));
+        }
+        let leaving = (ms / 176.0).min(1.0).powi(2);
+        let drop = 3.0 * leaving;
+        let ([l, top, r, b], color) = sheets[0];
+        let (x, y) = ((r - l) * 0.03 * leaving, (b - top) * 0.03 * leaving);
+        self.card_alpha(
+            [l + x, top + y + drop, r - x, b - y + drop],
+            radius,
+            color,
+            1.0 - leaving,
+        );
+        match sheets {
+            [(front, _), (next, _), ..] if ms >= 144.0 => (next[1] - front[1]) * (1.0 - moved),
+            _ => drop,
+        }
+    }
+    fn live_notice(&self, v: &View<'_>, d: &Dashboard) {
         let Some(notice) = &d.notice else {
             return;
         };
         let a = announcement(d, notice);
-        self.draw_ring_with_style(34.0, 36.0, 12.0 / 5.5, a.tone, 0x414145, 2.76);
-        self.styled(
-            [60.0, 13.0, 344.0, 35.0],
-            &a.title,
-            WHITE,
-            &self.notice_heading,
-        );
-        self.styled(
-            [60.0, 37.0, 344.0, 54.0],
-            &a.detail,
-            MUTED,
-            &self.notice_subtitle,
-        );
-        self.styled(
-            [344.0, 21.0, 460.0, 51.0],
-            a.action,
-            ACCENT,
-            &self.notice_action,
-        );
+        let waiting = matches!(notice, Notice::Session(SessionNotice::Permission { .. }));
+        self.ring([34.0, 36.0], 12.0, a.tone, waiting && v.animate);
+        self.write([60.0, 30.0], 276.0, &a.title, (16.0, 650, WHITE), Start);
+        self.write([60.0, 51.0], 276.0, &a.detail, (12.0, 500, SOFT), Start);
+        self.write([459.0, 41.0], 118.0, a.action, (13.0, 600, ACCENT), End);
     }
     fn live_panel(&mut self, v: &View<'_>, d: &Dashboard, entered: f32) {
         let footer = panel_footer_top(v.mode);
@@ -211,25 +277,28 @@ impl Renderer {
             "Zenlid".into()
         } else if v.page == Page::Music {
             "Music".into()
-        } else if d.rows.is_empty() {
-            "Agents".into()
         } else {
             format!(
-                "Agents · {}{}",
+                "Agents  ·  {}{}",
                 d.rows.len(),
                 if d.snapshot.overflow { "+" } else { "" }
             )
         };
-        self.styled(
-            [20.0, 14.0, 180.0, 36.0],
-            &title,
-            WHITE,
-            &self.notice_heading,
+        let busy = d.paused.is_none() && d.working_rows().next().is_some();
+        self.write([20.0, 31.0], 168.0, &title, (16.0, 650, WHITE), Start);
+        self.ring([202.0, 25.0], 7.0, ACCENT, busy);
+        self.write([217.0, 30.0], 80.0, &v.clock.date, (13.0, 500, SOFT), Start);
+        self.write(
+            [301.0, 30.0],
+            90.0,
+            &v.clock.time,
+            (13.0, 650, WHITE),
+            Start,
         );
-        self.text([217.0, 16.0, 298.0, 34.0], &v.clock.date, SOFT, false);
-        self.text([301.0, 16.0, 388.0, 34.0], &v.clock.time, WHITE, false);
         if d.page_enabled(Page::Music) && !d.audio.app.is_empty() {
-            self.bars(d, 500.0, 25.0);
+            let hot = d.fx.hover(Action::Page(Page::Music), v.now);
+            self.glow([485.0, 5.0, 533.0, 43.0], hot);
+            self.equalizer([500.0, 24.0], WHITE, d.audio.playing);
         }
         let left = v.content_left as f32 * 96.0 / v.dpi as f32;
         // SAFETY: This clip is nested inside the active draw batch and popped before the footer.
@@ -265,27 +334,28 @@ impl Renderer {
         {
             let a = announcement(d, notice);
             // The page moves out of the way while the banner drops in from the header.
-            let y = 46.0 - 8.0 * (1.0 - d.moving_top(v.now) / BANNER);
+            let shown = d.moving_top(v.now) / BANNER;
+            let y = 46.0 - 8.0 * (1.0 - shown);
             let hot = d.fx.hover(Action::Banner(d.banner_id), v.now);
-            self.card([18.0, y, 522.0, y + 34.0], 11.0, CARD);
-            self.glow([18.0, y, 522.0, y + 34.0], 11.0, hot);
-            self.card([31.0, y + 14.0, 37.0, y + 20.0], 3.0, a.tone);
-            self.text([48.0, y + 8.0, 250.0, y + 26.0], &a.title, WHITE, false);
-            self.styled(
-                [250.0, y + 8.0, 490.0, y + 26.0],
-                &a.detail,
-                MUTED,
-                &self.small_right,
-            );
-            self.icon(Icon::Right, [505.0, y + 17.0], 13.0, self.ink(MUTED), 1.0);
+            self.faded(shown, |s| {
+                s.card([18.0, y, 522.0, y + 34.0], 13.0, CARD);
+                s.glow([18.0, y, 522.0, y + 34.0], hot);
+                s.ring([37.0, y + 17.0], 6.0, a.tone, true);
+                s.write([53.0, y + 21.5], 190.0, &a.title, (13.0, 600, WHITE), Start);
+                s.write([492.0, y + 21.0], 236.0, &a.detail, (12.0, 500, MUTED), End);
+                s.icon(Icon::Right, [506.0, y + 17.0], 13.0, s.ink(MUTED), 1.0);
+            });
         }
         self.navigation(v, d, footer);
     }
     fn navigation(&self, v: &View<'_>, d: &Dashboard, y: f32) {
         let center = y + 18.0;
-        if d.tabs().count() > 1 {
-            for (icon, x) in [(Icon::Left, 34.0), (Icon::Right, 506.0)] {
-                self.icon(icon, [x, center], 16.0, self.ink(MUTED), 1.0);
+        // The arrows only show up when the pointer looks for them.
+        for page in d.tabs().filter(|p| *p != v.page) {
+            let hot = d.fx.hover(Action::Turn(page), v.now);
+            if hot > 0.0 {
+                self.icon(Icon::Left, [28.0, center], 17.0, self.ink(MUTED), hot);
+                self.icon(Icon::Right, [512.0, center], 17.0, self.ink(MUTED), hot);
             }
         }
         let (left, width) = d.nav();
@@ -296,59 +366,54 @@ impl Renderer {
                 Page::Agents => (Icon::Agents, ACCENT),
                 Page::Music => (Icon::Music, MUSIC),
             };
-            let selected = page == v.page;
-            let hot = d.fx.hover(Action::Page(page), v.now);
-            self.glow(
-                [x, y + 3.0, x + 36.0, y + 33.0],
-                15.0,
-                if selected { 1.0 } else { 0.6 * hot },
-            );
-            self.icon(
-                icon,
-                [x + 18.0, center],
-                18.0,
-                self.ink(if selected { accent } else { MUTED }),
-                1.0,
-            );
+            let bounds = [x, y + 3.0, x + 36.0, y + 33.0];
+            let color = if page == v.page {
+                self.card(bounds, 15.0, SURFACE);
+                accent
+            } else {
+                self.glow(bounds, d.fx.hover(Action::Page(page), v.now));
+                MUTED
+            };
+            self.icon(icon, [x + 18.0, center], 18.0, self.ink(color), 1.0);
         }
         let right = left + width;
-        self.card([right - 48.0, y + 9.0, right - 47.0, y + 27.0], 0.0, LINE);
+        self.card([right - 49.0, y + 9.0, right - 48.0, y + 27.0], 0.0, LINE);
         self.glow(
             [right - 42.0, y + 3.0, right - 6.0, y + 33.0],
-            15.0,
-            0.6 * d.fx.hover(Action::Settings, v.now),
+            d.fx.hover(Action::Settings, v.now),
         );
-        self.icon(
-            Icon::Settings,
-            [right - 24.0, center],
-            18.0,
-            self.ink(MUTED),
-            1.0,
-        );
+        let ink = self.ink(MUTED);
+        self.icon(Icon::Settings, [right - 24.0, center], 18.0, ink, 1.0);
     }
     fn live_compact(&mut self, v: &View<'_>, d: &Dashboard) {
-        let (id, f) = d.frame(v.now);
+        let (id, frame) = d.frame(v.now);
         if !d.audio.app.is_empty() && d.page_enabled(Page::Music) && d.paused.is_none() {
-            self.cover(d, v.now, 12.0, 5.0, 22.0);
-            self.bars(d, 41.0, 16.0);
             let m = &d.audio;
-            self.text_alpha(
-                [69.0, 7.0, 236.0, 29.0],
-                if m.title.is_empty() { &m.app } else { &m.title },
-                WHITE,
-                false,
-                d.fx.track(v.now),
-            );
+            self.cover(d, v.now, 12.0, 5.0, 22.0);
+            self.equalizer([43.0, 16.0], GOOD, m.playing);
+            let title = if m.title.is_empty() { &m.app } else { &m.title };
+            self.faded(d.fx.track(v.now), |s| {
+                let width = s.fonts.measure(title, 13.0, 600).ceil() + 1.0;
+                s.write(
+                    [70.0, 21.0],
+                    width.min(172.0),
+                    title,
+                    (13.0, 600, WHITE),
+                    Start,
+                );
+                let x = 70.0 + width + 5.0;
+                // A sliver of a name is worse than none.
+                if !m.artist.is_empty() && x < 200.0 {
+                    let artist = format!("·  {}", m.artist);
+                    s.write([x, 21.0], 242.0 - x, &artist, (12.0, 500, MUTED), Start);
+                }
+            });
         } else {
             let project = id
                 .filter(|_| d.config.agents.show_project_names)
                 .and_then(|n| d.sessions.project(n));
-            self.text(
-                [16.0, 7.0, 236.0, 29.0],
-                project.unwrap_or(&v.clock.time),
-                WHITE,
-                false,
-            );
+            let text = project.unwrap_or(&v.clock.time);
+            self.write([16.0, 21.0], 220.0, text, (13.0, 600, WHITE), Start);
         }
         if d.paused.is_some()
             || !d.status.is_empty()
@@ -366,173 +431,213 @@ impl Renderer {
             } else {
                 "Idle"
             };
-            self.text([246.0, 7.0, 427.0, 28.0], label, MUTED, false);
+            self.write([424.0, 20.5], 178.0, label, (12.0, 500, MUTED), End);
             return;
         }
         let count = d.working_rows().count();
-        if count >= 3 {
-            self.card_alpha([254.0, 9.0, 422.0, 30.0], 11.0, SURFACE, 0.52);
-        }
-        if count >= 2 {
-            self.card_alpha([250.0, 6.0, 426.0, 28.0], 11.0, SURFACE, 0.78);
-        }
-        let y = f.shift;
-        let inset = 92.0 * (1.0 - f.scale);
-        self.card_alpha(
-            [
-                246.0 + inset,
-                4.0 + y,
-                430.0 - inset,
-                4.0 + y + 22.0 * f.scale,
-            ],
-            11.0,
-            CARD,
-            f.face_alpha,
-        );
+        let ms = d.rotation.map(|(_, start)| {
+            v.now.saturating_duration_since(start).as_secs_f32()
+                * CARD_TRANSITION_MS as f32
+                * 1000.0
+                / d.config.agents.transition_ms.max(1) as f32
+        });
+        let drop = self.stack(&COMPACT[..count.clamp(1, 3)], 11.0, ms);
         let row = id.and_then(|i| d.row(i));
         let meter = match d.config.claude.right_side.as_str() {
             "weekly" => Some(("Week", LimitWindow::Weekly)),
             "five_hour" => Some(("5h", LimitWindow::FiveHour)),
             _ => None,
         };
-        let (label, ink) = if row.is_some_and(|r| r.status == ClaudeStatus::Waiting) {
-            ("Claude · Needs you".into(), ACCENT)
-        } else if let Some((text, color)) = meter.and_then(|(name, w)| {
-            percent(d.meter(&w), unix_now()).map(|(p, c)| (format!("Claude · {name} {p}"), c))
-        }) {
-            (text, color)
-        } else if let Some(r) = row {
-            // The position in the stack takes the room of the timer.
-            let (status, c) = if count > 1 {
-                let (status, c) = claude_state(r);
-                (status.into(), c)
-            } else {
-                claude_status(r)
-            };
-            (format!("Claude · {status}"), c)
-        } else {
-            ("Claude · Idle".into(), MUTED)
+        let limit = meter.and_then(|(name, window)| {
+            let (text, color) = percent(d.meter(&window), unix_now())?;
+            // The agent's own color marks a healthy meter here.
+            let color = if color == WHITE { ACCENT } else { color };
+            Some((format!("{name} {text}"), color))
+        });
+        let (label, ink) = match (row, limit) {
+            (Some(r), _) if r.status == ClaudeStatus::Waiting => ("Needs you".into(), ACCENT),
+            (_, Some(limit)) => limit,
+            (Some(r), None) => {
+                let (status, color) = state(r);
+                (elapsed(r).unwrap_or_else(|| status.into()), color)
+            }
+            (None, None) => ("Idle".into(), MUTED),
         };
-        let pos = d.working_rows().position(|r| Some(r.number) == id);
-        let index = if d.pin == id && id.is_some() {
-            "Pin".into()
-        } else if let Some(i) = pos.filter(|_| count > 1) {
-            format!("{}/{count}", i + 1)
-        } else {
-            String::new()
-        };
-        let end = if index.is_empty() { 426.0 } else { 388.0 };
-        self.text_alpha(
-            [
-                if d.working() { 273.0 } else { 255.0 },
-                6.0 + y,
-                end,
-                27.0 + y,
-            ],
-            &label,
-            ink,
-            false,
-            f.text_alpha,
-        );
-        self.text_alpha(
-            [390.0, 6.0 + y, 430.0, 27.0 + y],
-            &index,
-            MUTED,
-            false,
-            f.text_alpha,
-        );
+        let position = d.working_rows().position(|r| Some(r.number) == id);
+        let index = position
+            .filter(|_| count > 1)
+            .map(|i| format!("{}/{count}", i + 1));
+        self.nudge(0.0, drop);
+        self.faded(frame.text_alpha, |s| {
+            s.ring([265.0, 14.0], 6.0, ACCENT, d.working());
+            s.write([277.0, 18.0], 54.0, "Claude", (12.0, 650, WHITE), Start);
+            let end = if index.is_some() { 391.0 } else { 417.0 };
+            s.write([end, 18.0], end - 322.0, &label, (12.0, 550, ink), End);
+            if let Some(index) = &index {
+                s.write([418.0, 18.0], 26.0, index, (12.0, 500, SOFT), End);
+            }
+        });
+        self.nudge(0.0, -drop);
     }
     fn live_body(&mut self, v: &View<'_>, d: &Dashboard, page: Page) {
         if !d.page_enabled(page) || (page == Page::Agents && !d.connected) {
-            let message = if !d.status.is_empty() {
+            let title = if !d.status.is_empty() {
                 d.status
             } else if !d.page_enabled(page) {
                 "No pages enabled"
             } else if !d.config.claude.enabled {
-                "Claude Code is disabled"
+                "Claude Code is off"
             } else {
-                "Connect Claude Code to see sessions and limits"
+                "Claude Code is not connected"
             };
-            self.centered_text([18.0, 63.0, 522.0, 102.0], message, WHITE, true);
             let hot = d.fx.hover(Action::Settings, v.now);
-            self.card([184.0, 112.0, 356.0, 151.0], 12.0, CARD);
-            self.glow([184.0, 112.0, 356.0, 151.0], 12.0, hot);
-            self.centered_text([184.0, 112.0, 356.0, 151.0], "Open Settings", ACCENT, false);
+            let ink = if hot > 0.5 { WHITE } else { ACCENT };
+            self.ring([270.0, 83.0], 15.0, MUTED, false);
+            self.write([270.0, 127.0], 480.0, title, (16.0, 600, WHITE), Middle);
+            self.write(
+                [270.0, 150.0],
+                480.0,
+                "Open Settings",
+                (12.0, 600, ink),
+                Middle,
+            );
         } else if page == Page::Music {
             self.music(v, d);
-        } else {
-            self.agents(v, d);
-        }
-    }
-    fn session_card(&self, v: &View<'_>, d: &Dashboard) {
-        // More sessions show as edges behind the front card.
-        if d.rows.len() > 2 {
-            self.card_alpha([34.0, 60.0, 506.0, 120.0], 15.0, SURFACE, 0.52);
-        }
-        if d.rows.len() > 1 {
-            self.card_alpha([26.0, 55.0, 514.0, 115.0], 15.0, SURFACE, 0.78);
-        }
-        self.card([18.0, 50.0, 522.0, 110.0], 15.0, CARD);
-        self.card([30.0, 62.0, 66.0, 98.0], 18.0, SURFACE);
-        self.icon(Icon::Agents, [48.0, 80.0], 19.0, self.ink(ACCENT), 1.0);
-        self.styled(
-            [78.0, 58.0, 300.0, 80.0],
-            "Claude Code",
-            WHITE,
-            &self.notice_heading,
-        );
-        let Some(row) = d.selected() else {
-            self.styled(
-                [78.0, 82.0, 460.0, 98.0],
-                "Waiting for session activity",
-                MUTED,
-                &self.notice_subtitle,
+        } else if d.idle() {
+            self.ring([270.0, 83.0], 15.0, MUTED, false);
+            let hint = "Activity appears when a connected agent starts work.";
+            self.write(
+                [270.0, 127.0],
+                480.0,
+                "No active sessions",
+                (16.0, 600, WHITE),
+                Middle,
             );
-            return;
-        };
-        self.styled(
-            [78.0, 82.0, 330.0, 98.0],
-            &d.label(row.number),
-            MUTED,
-            &self.notice_subtitle,
-        );
-        let (status, color) = claude_state(row);
-        let time = elapsed(row);
-        let y = if time.is_some() { 58.0 } else { 69.0 };
-        self.styled(
-            [310.0, y, 474.0, y + 22.0],
-            status,
-            color,
-            &self.notice_action,
-        );
-        if let Some(time) = time {
-            self.styled([330.0, 81.0, 474.0, 99.0], &time, SOFT, &self.small_right);
-        }
-        self.pin(v, d, row.number, 80.0, 1.0);
-    }
-    fn pin(&self, v: &View<'_>, d: &Dashboard, id: u64, y: f32, rest: f32) {
-        let hot = d.fx.hover(Action::Pin(id), v.now);
-        let pinned = d.pin == Some(id);
-        self.glow([486.0, y - 14.0, 514.0, y + 14.0], 14.0, hot);
-        self.icon(
-            Icon::Pin,
-            [500.0, y],
-            16.0,
-            self.ink(if pinned { ACCENT } else { MUTED }),
-            if pinned { 1.0 } else { rest.max(hot) },
-        );
-    }
-    fn meter_bar(&self, [x, y, width]: [f32; 3], used: f64, color: u32, revealed: f32) {
-        self.card([x, y, x + width, y + 4.0], 2.0, SURFACE);
-        let fill = width * (used / 100.0).clamp(0.0, 1.0) as f32 * revealed;
-        if fill >= 1.0 {
-            self.card([x, y, x + fill.max(4.0), y + 4.0], 2.0, color);
+            self.write([270.0, 150.0], 480.0, hint, (12.0, 500, MUTED), Middle);
+        } else {
+            // Usage comes in from the right, the list returns from the left.
+            let shown = d.fx.view(v.now);
+            let dx = (1.0 - shown) * if d.showing_detail() { 22.0 } else { -22.0 };
+            self.nudge(dx, 0.0);
+            self.faded(shown, |s| {
+                if d.showing_detail() {
+                    s.usage(v, d);
+                } else {
+                    s.sessions(v, d);
+                }
+            });
+            self.nudge(-dx, 0.0);
         }
     }
-    fn agents(&self, v: &View<'_>, d: &Dashboard) {
-        self.session_card(v, d);
+    fn mark(&self, [x, y]: [f32; 2], radius: f32, spin: bool) {
+        self.card(
+            [x - radius, y - radius, x + radius, y + radius],
+            radius,
+            MARK,
+        );
+        self.ring([x, y], 8.0, ACCENT, spin);
+    }
+    fn sessions(&self, v: &View<'_>, d: &Dashboard) {
+        let turn = d.fx.card(v.now);
+        let ms = turn.map(|(_, ms)| ms);
+        let drop = self.stack(&PANEL[..d.rows.len().clamp(1, 3)], 15.0, ms);
+        let hot = d.fx.hover(Action::Detail(true), v.now);
+        self.glow([18.0, 51.0, 522.0, 133.0], hot);
+        let row = turn
+            .filter(|&(_, ms)| ms < 144.0)
+            .map_or(d.front, |(old, _)| Some(old))
+            .and_then(|id| d.row(id));
+        if let Some(row) = row {
+            self.nudge(0.0, drop);
+            self.faded(face_text(ms), |s| {
+                let (status, color) = state(row);
+                s.mark([52.0, 92.0], 21.0, row.status == ClaudeStatus::Working);
+                s.write(
+                    [86.0, 84.0],
+                    220.0,
+                    "Claude Code",
+                    (17.0, 650, WHITE),
+                    Start,
+                );
+                let label = d.label(row.number);
+                s.write([86.0, 107.0], 260.0, &label, (12.0, 500, MUTED), Start);
+                if let Some(time) = elapsed(row) {
+                    s.write([460.0, 84.0], 140.0, status, (14.0, 600, color), End);
+                    s.write([460.0, 107.0], 110.0, &time, (13.0, 500, SOFT), End);
+                } else {
+                    s.write([460.0, 97.0], 140.0, status, (14.0, 600, color), End);
+                }
+                let pinned = d.pin == Some(row.number);
+                let hot = d.fx.hover(Action::Pin(row.number), v.now);
+                s.glow([474.0, 72.0, 512.0, 110.0], hot);
+                let (icon, ink) = if pinned {
+                    (Icon::Pinned, ACCENT)
+                } else {
+                    (Icon::Pin, MUTED)
+                };
+                s.icon(icon, [493.0, 91.0], 18.0, s.ink(ink), 1.0);
+            });
+            self.nudge(0.0, -drop);
+        }
+        let rows = d.visible_rows();
+        for (i, row) in d.others().skip(d.offset).take(rows).enumerate() {
+            let y = 175.0 + ROW * i as f32;
+            if i > 0 {
+                self.card([24.0, y - 22.0, 516.0, y - 21.0], 0.0, LINE);
+            }
+            let hot = d.fx.hover(Action::Select(row.number), v.now);
+            self.glow([20.0, y - 19.0, 520.0, y + 19.0], hot);
+            let (status, color) = state(*row);
+            let working = row.status == ClaudeStatus::Working;
+            self.ring([35.0, y], 7.0, color, working);
+            self.write([55.0, y + 5.0], 118.0, "Claude", (13.0, 600, WHITE), Start);
+            let label = d.label(row.number);
+            self.write([180.0, y + 5.0], 180.0, &label, (12.0, 500, MUTED), Start);
+            self.write([450.0, y + 5.0], 86.0, status, (12.0, 500, color), End);
+            if let Some(time) = elapsed(*row) {
+                self.write([518.0, y + 5.0], 64.0, &time, (12.0, 500, SOFT), End);
+            }
+        }
+        let count = d.list_count();
+        if count > rows {
+            let length = ROW * rows as f32 - 12.0;
+            let top = LIST_TOP + 6.0;
+            let thumb = length * rows as f32 / count as f32;
+            let y = top + length * d.offset as f32 / count as f32;
+            self.card([528.0, top, 531.0, top + length], 1.5, CARD);
+            self.card([528.0, y, 531.0, y + thumb], 1.5, MUTED);
+        }
+    }
+    fn usage(&self, v: &View<'_>, d: &Dashboard) {
         let now = unix_now();
-        let revealed = d.fx.revealed(v.now);
+        let row = d.selected();
+        // Without a list to return to, the header starts at the margin.
+        let x = if d.rows.len() > 1 {
+            let hot = d.fx.hover(Action::Detail(false), v.now);
+            let ink = if hot > 0.5 { WHITE } else { MUTED };
+            self.icon(Icon::Left, [26.0, 78.0], 17.0, self.ink(ink), 1.0);
+            65.0
+        } else {
+            42.0
+        };
+        let working = row.is_some_and(|r| r.status == ClaudeStatus::Working);
+        self.mark([x, 78.0], 18.0, working);
+        self.write(
+            [x + 29.0, 75.0],
+            200.0,
+            "Claude Code",
+            (16.0, 650, WHITE),
+            Start,
+        );
+        let label = row.map_or_else(|| "No active sessions".into(), |r| d.label(r.number));
+        self.write([x + 29.0, 95.0], 230.0, &label, (12.0, 500, MUTED), Start);
+        let (status, color) = row.map_or(("Idle", MUTED), state);
+        let status = match row.and_then(elapsed) {
+            Some(time) => format!("{status}  ·  {time}"),
+            None => status.into(),
+        };
+        self.write([516.0, 81.0], 190.0, &status, (14.0, 600, color), End);
+
         let session = d.front.and_then(|id| d.sessions.session_id(id));
         let amounts = [
             d.usage
@@ -542,264 +647,184 @@ impl Renderer {
             None,
             d.usage.today,
         ];
+        let cost = |t: &Totals| {
+            if d.config.claude.show_cost {
+                t.cost_label().replace('≈', "≈ ")
+            } else {
+                String::new()
+            }
+        };
         for (i, title) in ["This session", "5-hour limit", "Weekly limit", "Today"]
-            .iter()
+            .into_iter()
             .enumerate()
         {
             let x = 24.0 + i as f32 * 126.0;
             if i > 0 {
-                self.card([x - 10.0, 128.0, x - 9.0, 214.0], 0.0, LINE);
+                self.card([x - 10.0, 120.0, x - 9.0, 199.0], 0.0, LINE);
             }
-            let line = |y, text: &str, color| {
-                self.styled(
-                    [x, y, x + 112.0, y + 17.0],
-                    text,
-                    color,
-                    &self.notice_subtitle,
-                );
-            };
-            let value = |text: &str, color| {
-                self.styled([x, 143.0, x + 112.0, 168.0], text, color, &self.number);
-            };
-            line(126.0, title, MUTED);
-            let tokens = amounts[i].map(|t| compact_number(t.tokens()));
-            let cost = amounts[i]
-                .filter(|_| d.config.claude.show_cost)
-                .map(|t| t.cost_label())
-                .unwrap_or_default();
-            if i == 0 || i == 3 {
-                match tokens {
-                    Some(n) => value(&format!("{n} tok"), WHITE),
-                    None => value("—", MUTED),
-                }
-                line(172.0, &cost, SOFT);
-                continue;
-            }
-            let meter = d.meter(if i == 1 {
-                &LimitWindow::FiveHour
-            } else {
-                &LimitWindow::Weekly
-            });
-            if let Some((text, color)) = percent(meter, now) {
-                value(&format!("{text} used"), color);
-                self.meter_bar(
-                    [x, 173.0, 104.0],
-                    meter.map_or(0.0, |m| m.used_percent),
-                    color,
-                    revealed,
-                );
-            } else {
-                value("—", MUTED);
-            }
-            let end = meter.and_then(|m| m.resets_at);
-            line(182.0, &remaining(end, now), SOFT);
-            let detail = if i == 2 {
-                end.and_then(local_reset).unwrap_or_default()
-            } else {
-                match tokens {
-                    Some(n) if cost.is_empty() => format!("{n} tok"),
-                    Some(n) => format!("{n} · {cost}"),
-                    None => String::new(),
-                }
-            };
-            line(199.0, &detail, MUTED);
-        }
-        let rows = d.visible_rows();
-        for (i, item) in d
-            .scopes()
-            .map(Ok)
-            .chain(d.others().map(Err))
-            .skip(d.offset)
-            .take(rows)
-            .enumerate()
-        {
-            let y = LIST_TOP + i as f32 * ROW;
-            self.card([24.0, y, 516.0, y + 1.0], 0.0, LINE);
-            let top = y + 6.0;
-            match item {
-                Ok(m) => {
-                    self.text(
-                        [24.0, top, 236.0, top + 18.0],
-                        &window_name(&m.window),
+            let (value, sub, ink, tint) = if i == 0 || i == 3 {
+                match &amounts[i] {
+                    Some(t) => (
+                        format!("{} tok", compact_number(t.tokens())),
+                        cost(t),
                         WHITE,
-                        false,
-                    );
-                    if let Some((text, color)) = percent(Some(m), now) {
-                        self.meter_bar([240.0, y + 13.0, 90.0], m.used_percent, color, revealed);
-                        self.text([340.0, top, 384.0, top + 18.0], &text, color, false);
-                    }
-                    self.styled(
-                        [384.0, top, 516.0, top + 18.0],
-                        &remaining(m.resets_at, now),
                         MUTED,
-                        &self.small_right,
-                    );
+                    ),
+                    None => ("—".into(), "No data".into(), WHITE, MUTED),
                 }
-                Err(r) => self.agent_row(v, d, *r, y),
-            }
+            } else {
+                let meter = d.meter(if i == 1 {
+                    &LimitWindow::FiveHour
+                } else {
+                    &LimitWindow::Weekly
+                });
+                match percent(meter, now) {
+                    Some((text, color)) => (
+                        format!("{text} used"),
+                        remaining(meter.and_then(|m| m.resets_at), now),
+                        color,
+                        ACCENT,
+                    ),
+                    None => ("—".into(), "Unavailable".into(), WHITE, MUTED),
+                }
+            };
+            self.write([x, 133.0], 112.0, title, (12.0, 500, MUTED), Start);
+            self.write([x, 162.0], 114.0, &value, (18.0, 650, ink), Start);
+            self.write([x, 187.0], 114.0, &sub, (12.0, 500, tint), Start);
         }
-        let y = LIST_TOP + rows as f32 * ROW + 8.0;
+
+        let details = d.hover.map(|i| match i {
+            1 => {
+                let reset = d
+                    .meter(&LimitWindow::FiveHour)
+                    .and_then(|m| m.resets_at)
+                    .and_then(local_reset);
+                let used = amounts[1].map(|t| {
+                    let tokens = compact_number(t.tokens());
+                    format!("{tokens} tokens here   {}", cost(&t))
+                });
+                [used, reset.map(|r| format!("Resets {r}"))]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join("   ·   ")
+            }
+            2 => d
+                .limits
+                .meters
+                .iter()
+                .filter(|m| m.window != LimitWindow::FiveHour)
+                .filter_map(|m| {
+                    let reset = m.resets_at.and_then(local_reset)?;
+                    let (used, _) = percent(Some(m), now)?;
+                    let name = match &m.window {
+                        LimitWindow::WeeklyScoped { model, .. } => model.as_deref()?,
+                        _ => "All models",
+                    };
+                    Some(format!("{name} {used}, resets {reset}"))
+                })
+                .collect::<Vec<_>>()
+                .join("   ·   "),
+            _ => amounts
+                .get(i)
+                .copied()
+                .flatten()
+                .map_or_else(String::new, |t| {
+                    format!(
+                        "Input {}   ·   Output {}   ·   Cache write {}   ·   Cache read {}",
+                        compact_number(t.input),
+                        compact_number(t.output),
+                        compact_number(t.cache_write),
+                        compact_number(t.cache_read)
+                    )
+                }),
+        });
+        if let Some(details) = details.filter(|s| !s.is_empty()) {
+            self.write([24.0, 229.0], 492.0, &details, (12.0, 500, SOFT), Start);
+            return;
+        }
         let updated = d.limits.meters.iter().map(|m| m.observed_at).max();
         let updated = match updated.map(|at| (now - at) / 60) {
             None => "No limit data".to_owned(),
             Some(minutes) if minutes < 1 => "Updated just now".into(),
             Some(minutes) => format!("Updated {minutes} min ago"),
         };
-        let status = if !d.status.is_empty() {
-            d.status
+        let mut status = if !d.status.is_empty() {
+            d.status.to_owned()
         } else if !d.limits.status.is_empty() {
-            &d.limits.status
+            d.limits.status.clone()
         } else {
-            &updated
+            updated
         };
-        let paged = d.list_count() > rows;
-        self.styled(
-            [24.0, y, if paged { 206.0 } else { 340.0 }, y + 17.0],
-            status,
-            MUTED,
-            &self.notice_subtitle,
-        );
-        if paged {
-            self.centered_text(
-                [240.0, y - 1.0, 316.0, y + 18.0],
-                &format!("{}–{} of {}", d.offset + 1, d.offset + rows, d.list_count()),
-                MUTED,
-                false,
-            );
-            for (icon, x, end) in [
-                (Icon::Left, 226.0, d.offset == 0),
-                (Icon::Right, 330.0, d.offset + rows == d.list_count()),
-            ] {
-                let alpha = if end { 0.35 } else { 1.0 };
-                self.icon(icon, [x, y + 8.5], 13.0, self.ink(WHITE), alpha);
+        for m in d.scopes() {
+            if let LimitWindow::WeeklyScoped {
+                model: Some(model), ..
+            } = &m.window
+                && let Some((used, _)) = percent(Some(m), now)
+            {
+                status += &format!("   ·   {model} {used}");
             }
-        }
-        if d.config.claude.show_cost {
-            self.styled(
-                [350.0, y, 484.0, y + 17.0],
-                "Estimate at API rates",
-                MUTED,
-                &self.small_right,
-            );
         }
         let hot = d.fx.hover(Action::Refresh, v.now);
-        self.glow([492.0, y - 4.5, 518.0, y + 21.5], 13.0, hot);
-        self.icon(
-            Icon::Refresh,
-            [505.0, y + 8.5],
-            15.0,
-            self.ink(if hot > 0.5 { WHITE } else { MUTED }),
-            1.0,
-        );
-        if let Some(Totals {
-            input,
-            output,
-            cache_write,
-            cache_read,
-            ..
-        }) = d.hover.and_then(|i| amounts.get(i).copied().flatten())
-        {
-            self.card([18.0, 218.0, 522.0, 252.0], 9.0, SURFACE);
-            for (i, (name, count)) in [
-                ("Input", input),
-                ("Output", output),
-                ("Cache write", cache_write),
-                ("Cache read", cache_read),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let x = 24.0 + i as f32 * 126.0;
-                self.centered_text(
-                    [x - 6.0, 219.0, x + 120.0, 251.0],
-                    &format!("{name} {}", compact_number(count)),
-                    WHITE,
-                    false,
-                );
-            }
+        let ink = if hot > 0.5 { WHITE } else { MUTED };
+        self.write([24.0, 229.0], 320.0, &status, (12.0, 500, ink), Start);
+        if d.config.claude.show_cost {
+            let note = "Estimate at API rates";
+            self.write([516.0, 229.0], 160.0, note, (12.0, 500, MUTED), End);
         }
-    }
-    fn agent_row(&self, v: &View<'_>, d: &Dashboard, r: zenlid_core::ClaudeRow, y: f32) {
-        let hot = d.fx.hover(Action::Select(r.number), v.now);
-        self.glow([18.0, y + 1.0, 522.0, y + ROW], 9.0, 0.7 * hot);
-        let (status, color) = claude_state(r);
-        self.draw_ring_with_style(33.0, y + 15.0, 1.0, color, 0x414145, 1.8);
-        let top = y + 6.0;
-        self.text(
-            [50.0, top, 250.0, top + 18.0],
-            &d.label(r.number),
-            WHITE,
-            false,
-        );
-        self.styled(
-            [250.0, top, 408.0, top + 18.0],
-            status,
-            color,
-            &self.small_right,
-        );
-        if let Some(time) = elapsed(r) {
-            self.styled(
-                [408.0, top, 474.0, top + 18.0],
-                &time,
-                SOFT,
-                &self.small_right,
-            );
-        }
-        self.pin(v, d, r.number, y + 15.0, 0.45);
     }
     fn music(&mut self, v: &View<'_>, d: &Dashboard) {
         let m = &d.audio;
         if m.app.is_empty() {
-            self.card([252.0, 62.0, 288.0, 98.0], 18.0, CARD);
-            self.icon(Icon::Music, [270.0, 80.0], 18.0, self.ink(MUTED), 1.0);
             let (title, hint) = if m.available {
                 (
                     "Nothing playing",
-                    "Play something in Spotify, a browser or another media app",
+                    "Play something in Spotify, a browser or another media app.",
                 )
             } else {
-                ("Windows media unavailable", "Restart Zenlid to try again")
+                ("Windows media unavailable", "Restart Zenlid to try again.")
             };
-            self.centered_text([18.0, 106.0, 522.0, 132.0], title, WHITE, true);
-            self.centered_text([18.0, 133.0, 522.0, 155.0], hint, MUTED, false);
+            self.icon(Icon::Music, [270.0, 83.0], 28.0, self.ink(MUTED), 1.0);
+            self.write([270.0, 127.0], 480.0, title, (16.0, 600, WHITE), Middle);
+            self.write([270.0, 150.0], 480.0, hint, (12.0, 500, MUTED), Middle);
             return;
         }
         self.cover(d, v.now, 24.0, 49.0, 72.0);
         // A new track rises into place. The controls below never move.
         let fresh = d.fx.track(v.now);
         let y = 5.0 * (1.0 - fresh);
-        self.text_alpha(
-            [114.0, 49.0 + y, 516.0, 76.0 + y],
-            if m.title.is_empty() { &m.app } else { &m.title },
-            WHITE,
-            true,
-            fresh,
-        );
-        self.text_alpha(
-            [114.0, 77.0 + y, 516.0, 95.0 + y],
-            &m.artist,
-            SOFT,
-            false,
-            fresh,
-        );
+        self.faded(fresh, |s| {
+            let title = if m.title.is_empty() { &m.app } else { &m.title };
+            s.write([114.0, 77.0 + y], 346.0, title, (19.0, 650, WHITE), Start);
+            // Many players only report the lowercase name of their executable.
+            let mut app = m.app.clone();
+            if let Some(first) = app.get_mut(..1) {
+                first.make_ascii_uppercase();
+            }
+            let line = if m.artist.is_empty() {
+                app
+            } else {
+                format!("{}   ·   {app}", m.artist)
+            };
+            s.write([114.0, 99.0 + y], 346.0, &line, (13.0, 500, MUTED), Start);
+        });
         let action = |control| Action::Player(m.generation, control);
-        let source = if m.sources > 1 {
-            format!("{} · Switch source", m.app)
-        } else {
-            m.app.clone()
-        };
-        let switching = d.fx.hover(action(Control::Cycle), v.now);
-        self.styled(
-            [114.0, 101.0, 411.0, 118.0],
-            &source,
-            if switching > 0.5 { WHITE } else { MUSIC },
-            &self.notice_subtitle,
-        );
+        if m.sources > 1 {
+            let hot = d.fx.hover(action(Control::Cycle), v.now);
+            self.glow([471.0, 62.0, 513.0, 104.0], hot);
+            self.icon(Icon::Switch, [492.0, 83.0], 20.0, self.ink(MUSIC), 1.0);
+        }
         if let Some(end) = m.duration.filter(|&end| end > 0.0) {
             let pos = d.seek.unwrap_or_else(|| m.position(v.now)).clamp(0.0, end);
             let x = TIMELINE.start + (TIMELINE.end - TIMELINE.start) * (pos / end) as f32;
             let ink = if m.can_seek { WHITE } else { MUTED };
-            self.card([TIMELINE.start, 145.0, TIMELINE.end, 150.0], 2.5, SURFACE);
+            // High contrast needs an outlined track to set it apart from the fill.
+            let track = if self.contrast.is_some() {
+                SURFACE
+            } else {
+                LINE
+            };
+            self.card([TIMELINE.start, 145.0, TIMELINE.end, 150.0], 2.5, track);
             if x - TIMELINE.start >= 1.0 {
                 self.card([TIMELINE.start, 145.0, x, 150.0], 2.5, ink);
             }
@@ -809,25 +834,18 @@ impl Renderer {
                 } else {
                     d.fx.hover(action(Control::Seek), v.now)
                 };
-                let radius = 4.5 + 2.0 * grown;
-                self.card(
-                    [x - radius, 147.5 - radius, x + radius, 147.5 + radius],
-                    radius,
-                    ink,
-                );
+                let r = 5.0 + 1.5 * grown;
+                self.card([x - r, 147.5 - r, x + r, 147.5 + r], r, ink);
             }
-            self.styled(
-                [24.0, 139.0, 70.0, 156.0],
+            self.write(
+                [24.0, 152.0],
+                48.0,
                 &timecode(pos),
-                SOFT,
-                &self.notice_subtitle,
+                (12.0, 550, SOFT),
+                Start,
             );
-            self.styled(
-                [462.0, 139.0, 516.0, 156.0],
-                &format!("−{}", timecode(end - pos)),
-                SOFT,
-                &self.small_right,
-            );
+            let left = format!("−{}", timecode(end - pos));
+            self.write([516.0, 152.0], 56.0, &left, (12.0, 500, SOFT), End);
         }
         for (control, x) in TRANSPORT {
             let enabled = d.control(control);
@@ -837,75 +855,52 @@ impl Renderer {
             }
             let hot = d.fx.hover(action(control), v.now);
             let down = v.down == Some(action(control));
-            let center = [x, 193.0];
-            let alpha = if enabled { 1.0 } else { 0.35 };
+            // Filled icons overlap their own outline, so dim the color instead of the opacity.
+            let (alpha, off) = match (enabled, self.contrast) {
+                (true, _) => (1.0, None),
+                (false, None) => (1.0, Some(0x55555a)),
+                (false, Some(_)) => (0.35, None),
+            };
             if control == Control::Toggle {
-                let radius = if down { 20.5 } else { 22.0 + hot };
-                let bounds = [x - radius, 193.0 - radius, x + radius, 193.0 + radius];
-                self.card_alpha(bounds, radius, WHITE, alpha);
-                let (icon, x) = if m.playing {
-                    (Icon::Pause, x)
-                } else {
-                    (Icon::Play, x - 0.8)
-                };
+                let r = if down { 20.5 } else { 22.0 + 0.8 * hot };
+                let fill = off.unwrap_or(WHITE);
+                self.card_alpha([x - r, 193.0 - r, x + r, 193.0 + r], r, fill, alpha);
                 let ink = self.contrast.map_or(0, |c| c.background);
+                let icon = if m.playing { Icon::Pause } else { Icon::Play };
                 self.icon(icon, [x, 193.0], 19.0, ink, 1.0);
                 continue;
             }
-            let (icon, active) = match control {
-                Control::Shuffle => (Icon::Shuffle, m.shuffle == Some(true)),
-                Control::Previous => (Icon::Previous, false),
-                Control::Next => (Icon::Next, false),
+            let (icon, active, size, rest) = match control {
+                Control::Shuffle => (Icon::Shuffle, m.shuffle == Some(true), 18.0, MUTED),
+                Control::Previous => (Icon::Previous, false, 22.0, WHITE),
+                Control::Next => (Icon::Next, false, 22.0, WHITE),
                 _ => match m.repeat.as_deref() {
-                    Some("One") => (Icon::RepeatOne, true),
-                    repeat => (Icon::Repeat, repeat == Some("All")),
+                    Some("One") => (Icon::RepeatOne, true, 18.0, MUTED),
+                    repeat => (Icon::Repeat, repeat == Some("All"), 18.0, MUTED),
                 },
             };
-            let side = matches!(control, Control::Shuffle | Control::Repeat);
-            self.glow([x - 18.0, 175.0, x + 18.0, 211.0], 18.0, hot);
-            let ink = if active {
-                MUSIC
-            } else if side {
-                MUTED
-            } else {
-                WHITE
-            };
-            let size = if side { 18.0 } else { 22.0 } - if down { 2.0 } else { 0.0 };
-            self.icon(icon, center, size, self.ink(ink), alpha);
+            self.glow([x - 20.0, 173.0, x + 20.0, 213.0], hot);
+            let ink = self.ink(off.unwrap_or(if active { MUSIC } else { rest }));
+            let size = size - if down { 2.0 } else { 0.0 };
+            self.icon(icon, [x, 193.0], size, ink, alpha);
             if active {
                 // The mode stays readable without its color.
-                self.card([x - 1.5, 206.0, x + 1.5, 209.0], 1.5, MUSIC);
+                self.card([x - 1.5, 207.0, x + 1.5, 210.0], 1.5, MUSIC);
             }
         }
         if let Some(volume) = m.volume {
-            self.glow(
-                [460.0, 177.0, 522.0, 209.0],
-                16.0,
-                d.fx.hover(action(Control::Mute), v.now),
-            );
+            let hot = d.fx.hover(action(Control::Mute), v.now);
+            self.glow([473.0, 174.0, 511.0, 212.0], hot);
             let (icon, ink) = if m.muted {
                 (Icon::Muted, MUSIC)
             } else {
                 (Icon::Speaker, SOFT)
             };
-            self.icon(icon, [475.0, 193.0], 18.0, self.ink(ink), 1.0);
-            self.styled(
-                [484.0, 184.5, 516.0, 201.5],
-                &format!("{:.0}%", volume * 100.0),
-                SOFT,
-                &self.small_right,
-            );
-        }
-    }
-    fn bars(&self, d: &Dashboard, x: f32, y: f32) {
-        // Loudness ripples from the middle bar outward.
-        for (i, (age, scale)) in [(2, 5.0), (1, 7.0), (0, 8.5), (1, 6.0), (2, 4.0)]
-            .into_iter()
-            .enumerate()
-        {
-            let h = 1.25 + scale * d.levels[age];
-            let x = x + i as f32 * 4.0;
-            self.card([x, y - h, x + 2.5, y + h], 1.25, MUSIC);
+            self.icon(icon, [492.0, 193.0], 19.0, self.ink(ink), 1.0);
+            self.faded(hot, |s| {
+                let level = format!("{:.0}%", volume * 100.0);
+                s.write([469.0, 197.5], 40.0, &level, (12.0, 500, SOFT), End);
+            });
         }
     }
     fn cover(&mut self, d: &Dashboard, now: Instant, x: f32, y: f32, edge: f32) {
@@ -954,6 +949,13 @@ impl Renderer {
             let scale = edge / a.width.max(a.height) as f32;
             let dx = (edge - scale * a.width as f32) / 2.0;
             let dy = (edge - scale * a.height as f32) / 2.0;
+            // Show the whole picture. A plain square keeps the cover's place when it is wider.
+            let radius = if dx.max(dy) >= 1.0 {
+                self.card_alpha([x, y, x + edge, y + edge], radius, CARD, shown);
+                0.0
+            } else {
+                radius
+            };
             let bounds = D2D1_ROUNDED_RECT {
                 rect: rect([x + dx, y + dy, x + edge - dx, y + edge - dy]),
                 radiusX: radius,

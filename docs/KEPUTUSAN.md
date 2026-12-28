@@ -62,3 +62,4 @@ Catat perubahan keputusan dengan tanggal, pilihan, alasan, dampak, bukti dan per
 | --- | --- | --- |
 | K22 | Arah pemilik | `zenlid-settings.exe` memakai kontrol Win32 native lewat crate `windows`, tanpa toolkit atau dependensi baru. Bentuk halusnya digambar dengan GDI+ bawaan Windows. Ukuran build rilis 528.384 byte. Konsekuensinya, tata letak, DPI dan kontras tinggi dirawat sendiri. Waktu buka dan aksesibilitas belum diukur |
 | K23 | Arah pemilik | Sembilan jam pengukuran B01–B03 tidak akan dijalankan. Batasnya tetap belum terbukti dan penggantinya belum diputuskan |
+| K24 | Arah pemilik | Animasi disamakan dengan prototipe. Transisi mengikuti refresh monitor, menggantikan batas 75 fps. Cincin dan equalizer berjalan di compositor pada refresh monitor, menggantikan 30 fps. B02 tidak lagi mengukur cincin 30 fps |

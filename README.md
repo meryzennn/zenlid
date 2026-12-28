@@ -37,7 +37,7 @@ Click the Zenlid icon in the system tray to open **Settings**. Right-click the t
 
 Claude is opt-in. **Connect** edits the active Claude Code profile, creates backups and enables local hooks, transcript totals and periodic `/usage` checks. For an isolated profile set `CLAUDE_CONFIG_DIR` before launching all three programs. **Disconnect** removes matching Zenlid handlers only. The optional status line fallback will not replace another command. The equivalent CLI commands are `zenlid-hook.exe connect` and `zenlid-hook.exe disconnect`.
 
-Answer requests in Claude. Select or pin a session to see its usage. Hover over token counts for the breakdown. API-price estimates are not subscription charges; `+` means incomplete pricing. Missing data is not zero. Project names are hidden by default.
+Answer requests in Claude. With one session, Agents opens its usage. With several, select a session and click the front card for its usage. Hover over a column for details. API-price estimates are not subscription charges; `+` means incomplete pricing. Missing data is not zero. Project names are hidden by default.
 
 ## Run the native demo
 

@@ -11,6 +11,10 @@ pub(super) struct Icons {
 }
 
 impl Icons {
+    pub(super) fn round(&self) -> &ID2D1StrokeStyle {
+        &self.round
+    }
+
     pub(super) fn new(target: &ID2D1DeviceContext) -> Result<Self> {
         let point = |x, y| {
             let mut p = D2D1_ELLIPSE::default().point;

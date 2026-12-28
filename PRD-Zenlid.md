@@ -244,9 +244,9 @@ Gunakan `Review in Codex` atau `Review in Claude` sesuai sumber yang terverifika
 
 - Bentuk memakai pegas teredam: response 0,38 detik, damping 0,82. Hitung dengan solusi eksak supaya sama di semua refresh rate.
 - Target boleh berubah di tengah jalan. Kecepatan saat itu diteruskan, tidak mulai dari nol.
-- Transisi bentuk dan kartu memakai laju adaptif paling tinggi 75 fps. Jadwalkan pada kelipatan periode refresh monitor; 165 Hz adalah kondisi uji, bukan target 165 fps.
+- Transisi bentuk dan kartu mengikuti refresh monitor sampai 240 Hz ([K24](docs/KEPUTUSAN.md)). Tiap transisi selesai dalam kurang dari setengah detik.
 - Isi lama memudar di 25% pertama, isi baru muncul mulai 40%.
-- Cincin berputar satu putaran per 1,6 detik, digambar 30 fps. Hanya cincinnya yang digambar ulang.
+- Cincin berputar satu putaran per 1,6 detik dan digerakkan compositor Windows ([K24](docs/KEPUTUSAN.md)). Panel tidak digambar ulang untuk cincin atau equalizer.
 - Kalau tidak ada yang bergerak, tidak ada frame yang digambar.
 - Kalau animasi Windows dimatikan, bentuk langsung pindah dan isi hanya memudar 150 ms.
 

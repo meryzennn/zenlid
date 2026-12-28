@@ -216,7 +216,7 @@ function Invoke-NotchRun {
         $compactWidth = [Math]::Floor(440 * $dpi / 96 + 0.5)
         $compactHeight = [Math]::Floor(32 * $dpi / 96 + 0.5)
         $width = if ($Scenario -eq 'B03') { [Math]::Floor(540 * $dpi / 96 + 0.5) } else { $compactWidth }
-        $height = if ($Scenario -eq 'B03') { [Math]::Floor(420 * $dpi / 96 + 0.5) } else { $compactHeight }
+        $height = if ($Scenario -eq 'B03') { [Math]::Floor(390 * $dpi / 96 + 0.5) } else { $compactHeight }
         $instance = (Get-Counter '\Process(zenlid*)\ID Process').CounterSamples |
             Where-Object { $_.CookedValue -eq $process.Id } | Select-Object -First 1 -ExpandProperty InstanceName
         if (!$instance) { throw 'The preview performance counter was not found.' }

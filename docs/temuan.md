@@ -604,6 +604,10 @@ Diperiksa pada build rilis lewat cuplikan: akun asli dengan Rustify, enam sesi s
 
 Diperiksa pada build rilis di desktop Windows terpisah dengan profil terisolasi, 96 DPI. Tujuh halaman dibuka. Sakelar bergeser sekitar 120 ms, spasi mengubah sakelar, panah kanan memindahkan segmen, dan Tab berpindah kontrol. Angka di luar batas ditolak tanpa menulis berkas; nilai sah tersimpan. Objek GDI tetap 25 setelah 180 pergantian halaman. Belum diperiksa: DPI lain, kontras tinggi, pembaca layar dan animasi Windows mati.
 
+**A5 · Kesamaan dengan desain, 29 Desember 2026.** Tata letak live kini memakai koordinat, warna dan bobot font dari frame 01–05 dan 12. Teks memakai sumbu bobot Segoe UI Variable, bukan bobot terdekat. Agents terbagi menjadi daftar dan detail; satu sesi langsung membuka detail. Batang limit dan panah tepi yang tidak ada di desain dihapus; panah hanya muncul saat pointer mendekat. Tab versi lanjutan dan ikon lirik tetap tidak ditampilkan karena fiturnya belum ada. Rincian token, jam reset dan limit per model tampil saat kolom disorot.
+
+Cincin dan equalizer digerakkan DirectComposition. Selama transisi, keduanya dilukis di dalam frame dengan fase yang sama. Pergantian kartu memindahkan posisi dan warna setiap lapisan secara menerus. Tangkapan layar berturut-turut pada monitor 165 Hz menunjukkan perubahan pada hampir tiap sampel, dengan jarak sampel sekitar 6 ms. Ini bukan pengukuran present. CPU 0,16% selama 8 detik dengan tiga sesi yang berotasi dan musik berjalan. Kontras tinggi, skala selain 100% dan animasi Windows mati belum diperiksa pada tampilan ini.
+
 ### Checklist menunggu pemilik
 
 - [ ] P0-02: catat angka dan waktu reset CLI serta Claude Desktop berdampingan. Pemilik sudah melaporkan cocok pada profil asli.

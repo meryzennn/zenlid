@@ -57,7 +57,8 @@ const CARD_TIMER: usize = usize::MAX - 1;
 const RENDER_TIMER: usize = usize::MAX - 2;
 const RENDER_RETRY_MS: u32 = 250;
 const CARD_DWELL_MS: u32 = 4_000;
-const MAX_MOTION_FPS: u32 = 75;
+// Transitions last under half a second, so they follow the display instead of saving frames.
+const MAX_MOTION_FPS: u32 = 240;
 const FALLBACK_REFRESH_HZ: u32 = 60;
 // Suppression flags for Measure-NotchIdle.ps1 and the native smoke check.
 const IDLE_HIDDEN: PCWSTR = w!("Zenlid.Idle.Hidden");
@@ -570,7 +571,7 @@ impl Notch {
                     d.restore_front(Instant::now());
                 }
                 if std::mem::discriminant(&previous) != std::mem::discriminant(&mode) {
-                    d.fx.enter(Instant::now(), self.animate.get(), mode.is_panel());
+                    d.fx.enter(Instant::now(), self.animate.get());
                 }
                 d.rotation = None;
                 d.update(
@@ -753,8 +754,15 @@ impl Notch {
         let now = Instant::now();
         let mut motion = self.motion.get();
         motion.advance(now.saturating_duration_since(self.motion_time.replace(now)));
-        self.motion.set(motion);
+        let arrived = self.motion.replace(motion).moving() && !motion.moving();
         self.resize(hwnd)?;
+        if arrived {
+            // The last step can be too small to change a pixel. Hand the rings back anyway.
+            // SAFETY: Repaint the live window owned by this thread.
+            unsafe {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+        }
         self.live_frame(hwnd, now)?;
         if let Some(rotation) = self.rotation.get() {
             if now.saturating_duration_since(rotation.since).as_millis()
@@ -859,6 +867,7 @@ impl Notch {
                     Some((Target::Live(action), _)) => Some(action),
                     _ => None,
                 },
+                moving: self.motion.get().moving(),
                 now,
             },
         );
@@ -2454,10 +2463,11 @@ mod tests {
             (30, 30),
             (60, 60),
             (75, 75),
-            (100, 50),
-            (144, 72),
-            (165, 55),
-            (240, 60),
+            (100, 100),
+            (144, 144),
+            (165, 165),
+            (240, 240),
+            (360, 180),
         ] {
             let interval = motion_interval(refresh_hz);
             assert!(
