@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    dashboard::{LIST_TOP, ROW, SLIDE, TIMELINE},
+    dashboard::{SLIDE, TIMELINE},
     media::MediaCommand,
     quota::QuotaCommand,
 };
@@ -61,6 +61,8 @@ impl Notch {
         };
         if target != self.mode.get() {
             self.change_mode(hwnd, target)?;
+            // The new height can leave the pointer outside, and no message follows for that.
+            self.refresh_hover(hwnd, pointer_inside(hwnd));
         }
         if layout {
             self.refresh_layout(hwnd)?;
@@ -76,7 +78,7 @@ impl Notch {
     pub(super) fn live_animation(&self) -> bool {
         self.dashboard.as_ref().is_some_and(|cell| {
             let d = cell.borrow();
-            d.rotation.is_some() || d.slide.is_some()
+            d.rotation.is_some() || d.slide.is_some() || d.fx.active()
         })
     }
     pub(super) fn live_frame(&self, hwnd: HWND, now: Instant) -> Result<()> {
@@ -85,6 +87,7 @@ impl Notch {
         }
         if let Some(cell) = &self.dashboard {
             let mut d = cell.borrow_mut();
+            d.fx.settle(now);
             if d.slide
                 .is_some_and(|(_, start)| now.duration_since(start) >= SLIDE)
             {
@@ -117,7 +120,7 @@ impl Notch {
         let id = match (self.preview, self.mode.get(), active, ring) {
             (Preview::BenchmarkIdle, NotchMode::Compact, false, false) => 1,
             (Preview::BenchmarkWorking, NotchMode::Compact, true, true) => 2,
-            (Preview::BenchmarkPanel, NotchMode::Agents, _, _) => 3,
+            (Preview::BenchmarkPanel, NotchMode::Panel(_), _, _) => 3,
             _ => 0,
         };
         // SAFETY: Property data is a numeric workload code, never a dereferenced pointer.
@@ -139,7 +142,9 @@ impl Notch {
             let mut d = cell.borrow_mut();
             let old = self.page.replace(d.page(page));
             if old != self.page.get() && self.mode.get().is_panel() && self.animate.get() {
-                d.slide = Some((old, Instant::now()));
+                let now = Instant::now();
+                d.slide = Some((old, now));
+                d.fx.reveal_meters(now);
             }
             d.hover = None;
         }
@@ -205,7 +210,8 @@ impl Notch {
             }
             return self.live_pointer(hwnd, l);
         }
-        Ok(())
+        // Show the pressed control.
+        self.update_live(hwnd, false)
     }
     pub(super) fn release_seek(&self, hwnd: HWND, l: LPARAM) -> Result<()> {
         self.live_pointer(hwnd, l)?;
@@ -235,11 +241,18 @@ impl Notch {
         let mut d = cell.borrow_mut();
         let hover = (self.mode.get().is_panel()
             && self.page.get() == Page::Agents
-            && (83.0..174.0).contains(&y)
+            && (122.0..216.0).contains(&(y - d.top()))
             && (18.0..522.0).contains(&x))
         .then_some(((x - 18.0) / 126.0) as usize);
         let mut repaint = d.hover != hover;
         d.hover = hover;
+        let hot = self
+            .mode
+            .get()
+            .is_panel()
+            .then(|| d.target(self.mode.get(), self.page.get(), x, y))
+            .flatten();
+        repaint |= d.fx.point_at(hot, Instant::now());
         if self.seeking()
             && let Some(end) = d.audio.duration
         {
@@ -268,9 +281,9 @@ impl Notch {
             return Ok(());
         };
         let mode = self.mode.get();
-        let target = if mode == NotchMode::Music && x >= 416.0 && (78.0..116.0).contains(&y) {
+        let target = if mode.is_panel() && cell.borrow().over_volume(self.page.get(), x, y) {
             WheelTarget::Volume
-        } else if mode == NotchMode::Agents && (LIST_TOP..LIST_TOP + 5.0 * ROW).contains(&y) {
+        } else if mode.is_panel() && cell.borrow().over_list(self.page.get(), y) {
             WheelTarget::ClaudePages
         } else if mode == NotchMode::Compact && x >= 246.0 {
             WheelTarget::Sessions

@@ -62,322 +62,151 @@ const IGNORE: i32 = 62;
 pub const LOGS: i32 = 63;
 pub const RELEASES: i32 = 64;
 
-const METERS: [(&str, &str); 3] = [
-    ("five_hour", "Five-hour limit"),
-    ("weekly", "Weekly limit"),
-    ("status", "Session status"),
+/// Supporting text on a card, and a note directly on the page.
+pub const HINT: i32 = -1;
+pub const NOTE: i32 = -2;
+
+const METERS: [(&str, i32); 3] = [
+    ("five_hour", METER),
+    ("weekly", METER + 100),
+    ("status", METER + 101),
 ];
+
+pub const SIZE: (i32, i32) = (720, 600);
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
     Label,
+    /// Right-aligned text.
+    Value,
     Button,
+    /// A checkbox drawn as a card with a switch. A second line is its hint.
     Toggle,
+    /// One option of a radio group.
+    Segment,
     Edit,
     List,
     Readout,
-    Choice,
 }
 use Kind::*;
 
 type Spec = (i32, i32, Kind, [i32; 4], &'static str);
 // Order is also the native tab order. A zero page denotes persistent window chrome.
+#[rustfmt::skip]
 const CONTROLS: &[Spec] = &[
-    (0, BRAND, Label, [24, 18, 130, 34], "Zenlid"),
-    (0, GENERAL, Button, [12, 68, 140, 36], "General"),
-    (0, AGENTS, Button, [12, 110, 140, 36], "Agents"),
-    (0, CLAUDE, Button, [12, 152, 140, 36], "    Claude Code"),
-    (0, ALERTS, Button, [12, 194, 140, 36], "    Alerts"),
-    (0, DISPLAY, Button, [12, 236, 140, 36], "Display"),
-    (0, MUSIC, Button, [12, 278, 140, 36], "Music"),
-    (0, ABOUT, Button, [12, 320, 140, 36], "About"),
-    (0, HEADING, Label, [188, 16, 460, 36], "General"),
-    (
-        GENERAL,
-        STARTUP,
-        Toggle,
-        [204, 78, 446, 32],
-        "Start Zenlid when I sign in to Windows",
-    ),
-    (
-        GENERAL,
-        0,
-        Label,
-        [222, 112, 416, 42],
-        "Applies to this Windows account only.",
-    ),
-    (
-        GENERAL,
-        FULLSCREEN,
-        Toggle,
-        [204, 160, 446, 32],
-        "Hide in full screen",
-    ),
-    (
-        GENERAL,
-        0,
-        Label,
-        [222, 194, 416, 42],
-        "Only when an app fills the primary monitor.",
-    ),
-    (
-        GENERAL,
-        SOUNDS,
-        Toggle,
-        [204, 244, 446, 32],
-        "Play notification sounds",
-    ),
-    (GENERAL, 0, Label, [204, 322, 440, 40], "Language: English"),
-    (
-        AGENTS,
-        SHOW_AGENTS,
-        Toggle,
-        [204, 70, 438, 28],
-        "Show Agents in the notch",
-    ),
-    (
-        AGENTS,
-        MODULE,
-        Toggle,
-        [204, 104, 438, 28],
-        "Enable Claude Code sessions, usage and limits",
-    ),
-    (
-        AGENTS,
-        0,
-        Label,
-        [222, 135, 414, 44],
-        "Use Claude Code in the sidebar to connect. Pin a session in the notch to keep its card visible.",
-    ),
-    (
-        AGENTS,
-        PROJECTS,
-        Toggle,
-        [204, 181, 438, 28],
-        "Show project names instead of aliases",
-    ),
-    (
-        AGENTS,
-        COST,
-        Toggle,
-        [204, 215, 438, 28],
-        "Show estimated API cost",
-    ),
-    (
-        AGENTS,
-        ROTATE,
-        Toggle,
-        [204, 249, 438, 28],
-        "Rotate active cards when Windows animations are on",
-    ),
-    (
-        AGENTS,
-        0,
-        Label,
-        [204, 292, 292, 24],
-        "Time on each card (2000–10000 ms)",
-    ),
-    (AGENTS, DWELL, Edit, [508, 288, 130, 27], ""),
-    (
-        AGENTS,
-        0,
-        Label,
-        [204, 329, 292, 24],
-        "Transition (150–600 ms)",
-    ),
-    (AGENTS, TRANSITION, Edit, [508, 325, 130, 27], ""),
-    (
-        AGENTS,
-        0,
-        Label,
-        [204, 366, 218, 24],
-        "Right side of the notch",
-    ),
-    (AGENTS, METER, Choice, [446, 362, 192, 128], ""),
-    (
-        CLAUDE,
-        0,
-        Label,
-        [204, 70, 436, 24],
-        "Path to claude.exe (blank for automatic detection)",
-    ),
-    (CLAUDE, CLI, Edit, [204, 94, 434, 27], ""),
-    (
-        CLAUDE,
-        FALLBACK,
-        Toggle,
-        [204, 127, 438, 28],
-        "Use the status line as a fallback on Connect",
-    ),
-    (CLAUDE, CONNECT, Button, [204, 163, 122, 34], "Connect"),
-    (
-        CLAUDE,
-        DISCONNECT,
-        Button,
-        [334, 163, 140, 34],
-        "Disconnect",
-    ),
-    (CLAUDE, GUIDE, Button, [482, 163, 156, 34], "Install guide"),
-    (
-        CLAUDE,
-        HOOKS,
-        Label,
-        [204, 210, 436, 24],
-        "Hooks not checked",
-    ),
-    (CLAUDE, 0, Label, [204, 242, 88, 22], "Detected"),
-    (CLAUDE, PATH, Readout, [298, 238, 340, 26], ""),
-    (
-        CLAUDE,
-        VERSION,
-        Label,
-        [204, 277, 260, 44],
-        "Version not checked",
-    ),
-    (CLAUDE, CHECK, Button, [474, 272, 164, 34], "Check version"),
-    (CLAUDE, RECENT, Label, [204, 324, 438, 68], ""),
-    (
-        ALERTS,
-        PERMISSION,
-        Toggle,
-        [204, 74, 438, 30],
-        "Permission requested (respond in Claude Code)",
-    ),
-    (ALERTS, DONE, Toggle, [204, 116, 438, 30], "Work completed"),
-    (
-        ALERTS,
-        0,
-        Label,
-        [222, 163, 278, 24],
-        "Minimum work time (seconds)",
-    ),
-    (ALERTS, MINIMUM, Edit, [508, 159, 130, 27], ""),
-    (ALERTS, FAILED, Toggle, [204, 199, 438, 30], "Work failed"),
-    (
-        ALERTS,
-        LIMIT,
-        Toggle,
-        [204, 241, 438, 30],
-        "Limit threshold reached",
-    ),
-    (
-        ALERTS,
-        0,
-        Label,
-        [222, 288, 214, 24],
-        "Percent used (1–100)",
-    ),
-    (ALERTS, THRESHOLDS, Edit, [446, 284, 192, 27], ""),
-    (
-        ALERTS,
-        0,
-        Label,
-        [222, 316, 416, 24],
-        "Use increasing percentages, for example 70, 90.",
-    ),
-    (
-        ALERTS,
-        RESET,
-        Toggle,
-        [204, 352, 438, 30],
-        "Limit reset confirmed",
-    ),
-    (
-        DISPLAY,
-        0,
-        Label,
-        [204, 82, 434, 25],
-        "Monitor: Windows primary display",
-    ),
-    (
-        DISPLAY,
-        0,
-        Label,
-        [204, 118, 432, 56],
-        "The notch follows your primary display when it changes. It stays centered at the top.",
-    ),
-    (
-        DISPLAY,
-        0,
-        Label,
-        [204, 192, 292, 24],
-        "Notch size (100–150%)",
-    ),
-    (DISPLAY, SCALE, Edit, [508, 188, 130, 27], ""),
-    (
-        DISPLAY,
-        0,
-        Label,
-        [204, 248, 292, 24],
-        "Distance from the top (0–120 DIP)",
-    ),
-    (DISPLAY, OFFSET, Edit, [508, 244, 130, 27], ""),
-    (
-        DISPLAY,
-        0,
-        Label,
-        [204, 324, 432, 54],
-        "Save to apply the new position immediately. Set the distance to 0 to return to the top edge.",
-    ),
-    (
-        MUSIC,
-        AUDIO,
-        Toggle,
-        [204, 76, 438, 32],
-        "Show Music and enable playback controls",
-    ),
-    (
-        MUSIC,
-        ARTWORK,
-        Toggle,
-        [204, 122, 438, 32],
-        "Show album artwork from the current player",
-    ),
-    (
-        MUSIC,
-        0,
-        Label,
-        [204, 180, 434, 26],
-        "Ignored apps (one app name or ID per line)",
-    ),
-    (MUSIC, IGNORE, List, [204, 209, 434, 166], ""),
-    (
-        ABOUT,
-        0,
-        Label,
-        [204, 80, 432, 54],
-        concat!(
-            "Zenlid for Windows   ·   ",
-            env!("CARGO_PKG_VERSION"),
-            "\r\nLicense not yet selected."
-        ),
-    ),
-    (
-        ABOUT,
-        0,
-        Label,
-        [204, 153, 432, 78],
-        "Claude Code supplies session events and usage limits. Token counts come from local logs. API cost estimates use Anthropic's published rates.",
-    ),
-    (
-        ABOUT,
-        0,
-        Label,
-        [204, 245, 432, 60],
-        "Windows supplies media controls and artwork. Zenlid does not send diagnostics automatically.",
-    ),
-    (
-        ABOUT,
-        RELEASES,
-        Button,
-        [204, 327, 208, 36],
-        "Updates on GitHub",
-    ),
-    (ABOUT, LOGS, Button, [426, 327, 212, 36], "Open logs folder"),
-    (0, MESSAGE, Label, [188, 414, 464, 48], "Loading settings…"),
-    (0, RELOAD, Button, [390, 468, 122, 34], "Reload"),
-    (0, SAVE, Button, [522, 468, 132, 34], "Save"),
+    (0, BRAND, Label, [52, 17, 100, 30], "Zenlid"),
+    (0, GENERAL, Button, [10, 66, 148, 36], "General"),
+    (0, AGENTS, Button, [10, 106, 148, 36], "Agents"),
+    (0, CLAUDE, Button, [10, 146, 148, 32], "Claude Code"),
+    (0, ALERTS, Button, [10, 180, 148, 32], "Alerts"),
+    (0, DISPLAY, Button, [10, 216, 148, 36], "Display"),
+    (0, MUSIC, Button, [10, 256, 148, 36], "Music"),
+    (0, ABOUT, Button, [10, 296, 148, 36], "About"),
+    (0, HEADING, Label, [190, 17, 500, 30], "General"),
+
+    (GENERAL, STARTUP, Toggle, [188, 64, 508, 58], "Start with Windows\nThis Windows account only"),
+    (GENERAL, FULLSCREEN, Toggle, [188, 128, 508, 58], "Hide in full screen\nOnly when an app fills the primary monitor"),
+    (GENERAL, SOUNDS, Toggle, [188, 192, 508, 58], "Notification sounds\nPlays with each alert that is turned on"),
+    (GENERAL, 0, Label, [204, 269, 200, 20], "Language"),
+    (GENERAL, 0, Value, [480, 269, 200, 20], "English"),
+
+    (AGENTS, SHOW_AGENTS, Toggle, [188, 64, 508, 46], "Show Agents in the notch"),
+    (AGENTS, MODULE, Toggle, [188, 115, 508, 46], "Claude Code sessions, usage and limits"),
+    (AGENTS, PROJECTS, Toggle, [188, 166, 508, 46], "Show project names instead of aliases"),
+    (AGENTS, COST, Toggle, [188, 217, 508, 46], "Show estimated API cost"),
+    (AGENTS, ROTATE, Toggle, [188, 268, 508, 46], "Rotate active cards"),
+    (AGENTS, 0, Label, [204, 332, 340, 20], "Time on each card (2000–10000 ms)"),
+    (AGENTS, DWELL, Edit, [588, 326, 92, 32], ""),
+    (AGENTS, 0, Label, [204, 383, 340, 20], "Transition (150–600 ms)"),
+    (AGENTS, TRANSITION, Edit, [588, 377, 92, 32], ""),
+    (AGENTS, 0, Label, [204, 434, 190, 20], "Right side of the notch"),
+    (AGENTS, METER, Segment, [421, 431, 84, 26], "5-hour"),
+    (AGENTS, METER + 100, Segment, [507, 431, 84, 26], "Weekly"),
+    (AGENTS, METER + 101, Segment, [593, 431, 84, 26], "Status"),
+
+    (CLAUDE, HOOKS, Label, [204, 77, 476, 20], "Hooks not checked"),
+    (CLAUDE, RECENT, Label, [204, 99, 476, 36], ""),
+    (CLAUDE, CONNECT, Button, [204, 143, 112, 32], "Connect"),
+    (CLAUDE, DISCONNECT, Button, [324, 143, 112, 32], "Disconnect"),
+    (CLAUDE, GUIDE, Button, [444, 143, 112, 32], "Install guide"),
+    (CLAUDE, 0, Label, [204, 206, 130, 20], "Path to claude.exe"),
+    (CLAUDE, HINT, Value, [360, 207, 320, 18], "Leave blank to find it automatically"),
+    (CLAUDE, CLI, Edit, [204, 232, 476, 32], ""),
+    (CLAUDE, HINT, Label, [204, 277, 62, 18], "Detected"),
+    (CLAUDE, PATH, Readout, [270, 277, 410, 18], ""),
+    (CLAUDE, VERSION, Label, [204, 311, 340, 20], "Version not checked"),
+    (CLAUDE, CHECK, Button, [556, 305, 124, 32], "Check version"),
+    (CLAUDE, FALLBACK, Toggle, [188, 358, 508, 58], "Status line fallback\nInstalled on the next Connect, unless you already have a status line"),
+
+    (ALERTS, PERMISSION, Toggle, [188, 64, 508, 58], "Permission requested\nAnswer in Claude Code"),
+    (ALERTS, DONE, Toggle, [188, 127, 508, 46], "Work completed"),
+    (ALERTS, 0, Label, [204, 191, 340, 20], "Minimum work time (seconds)"),
+    (ALERTS, MINIMUM, Edit, [588, 185, 92, 32], ""),
+    (ALERTS, FAILED, Toggle, [188, 229, 508, 46], "Work failed"),
+    (ALERTS, LIMIT, Toggle, [188, 280, 508, 46], "Limit threshold reached"),
+    (ALERTS, 0, Label, [204, 344, 328, 20], "Percent used, increasing, for example 70, 90"),
+    (ALERTS, THRESHOLDS, Edit, [540, 338, 140, 32], ""),
+    (ALERTS, RESET, Toggle, [188, 382, 508, 46], "Limit reset confirmed"),
+
+    (DISPLAY, 0, Label, [204, 77, 200, 20], "Monitor"),
+    (DISPLAY, 0, Value, [440, 77, 240, 20], "Windows primary display"),
+    (DISPLAY, 0, Label, [204, 128, 340, 20], "Notch size (100–150%)"),
+    (DISPLAY, SCALE, Edit, [588, 122, 92, 32], ""),
+    (DISPLAY, 0, Label, [204, 179, 340, 20], "Distance from the top (0–120 DIP)"),
+    (DISPLAY, OFFSET, Edit, [588, 173, 92, 32], ""),
+    (DISPLAY, NOTE, Label, [204, 224, 476, 40], "The notch stays centered and follows your primary display when it changes. A distance of 0 attaches it to the top edge."),
+
+    (MUSIC, AUDIO, Toggle, [188, 64, 508, 58], "Show Music\nSee and control what Windows is playing"),
+    (MUSIC, ARTWORK, Toggle, [188, 128, 508, 58], "Album artwork\nUses the cover from the current player"),
+    (MUSIC, 0, Label, [204, 204, 130, 20], "Ignored apps"),
+    (MUSIC, HINT, Value, [360, 205, 320, 18], "One app name or ID per line"),
+    (MUSIC, IGNORE, List, [204, 232, 476, 172], ""),
+
+    (ABOUT, 0, Label, [204, 77, 240, 20], "Zenlid for Windows"),
+    (ABOUT, 0, Value, [480, 77, 200, 20], env!("CARGO_PKG_VERSION")),
+    (ABOUT, HINT, Label, [204, 99, 476, 18], "License not yet selected"),
+    (ABOUT, RELEASES, Button, [204, 129, 152, 32], "Updates on GitHub"),
+    (ABOUT, LOGS, Button, [364, 129, 152, 32], "Open logs folder"),
+    (ABOUT, 0, Label, [204, 192, 476, 20], "Where the numbers come from"),
+    (ABOUT, HINT, Label, [204, 216, 476, 54], "Claude Code supplies session events and usage limits. Token counts come from local logs. API cost estimates use Anthropic's published rates."),
+    (ABOUT, HINT, Label, [204, 258, 476, 38], "Windows supplies media controls and artwork. Zenlid does not send diagnostics automatically."),
+
+    (0, MESSAGE, Label, [190, 500, 506, 38], "Loading settings…"),
+    (0, RELOAD, Button, [474, 550, 104, 34], "Reload"),
+    (0, SAVE, Button, [588, 550, 108, 34], "Save"),
 ];
+
+/// Cards behind rows that are not a single control, and the radio group's field.
+const CARDS: &[(i32, [i32; 4])] = &[
+    (GENERAL, [188, 256, 508, 46]),
+    (AGENTS, [188, 319, 508, 46]),
+    (AGENTS, [188, 370, 508, 46]),
+    (AGENTS, [188, 421, 508, 46]),
+    (CLAUDE, [188, 64, 508, 124]),
+    (CLAUDE, [188, 194, 508, 158]),
+    (ALERTS, [188, 178, 508, 46]),
+    (ALERTS, [188, 331, 508, 46]),
+    (DISPLAY, [188, 64, 508, 46]),
+    (DISPLAY, [188, 115, 508, 46]),
+    (DISPLAY, [188, 166, 508, 46]),
+    (MUSIC, [188, 192, 508, 228]),
+    (ABOUT, [188, 64, 508, 110]),
+    (ABOUT, [188, 180, 508, 132]),
+];
+const SEGMENTS: (i32, [i32; 4]) = (AGENTS, [418, 428, 262, 32]);
+
+pub fn cards(page: i32) -> impl Iterator<Item = [i32; 4]> {
+    CARDS.iter().filter(move |c| c.0 == page).map(|c| c.1)
+}
+
+/// Rounded fields drawn behind borderless edit controls, with the control's ID.
+pub fn fields(page: i32) -> impl Iterator<Item = (i32, [i32; 4])> {
+    CONTROLS
+        .iter()
+        .filter(move |c| c.0 == page && matches!(c.2, Edit | List))
+        .map(|c| (c.1, c.3))
+        .chain((SEGMENTS.0 == page).then_some((0, SEGMENTS.1)))
+}
 
 pub struct Form {
     controls: Vec<HWND>,
@@ -392,29 +221,36 @@ impl Form {
             let (class, flags) = match kind {
                 // SS_NOPREFIX keeps ampersands in diagnostic strings literal.
                 Label => (w!("STATIC"), WINDOW_STYLE(0x80)),
-                Button => (w!("BUTTON"), WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32)),
+                Value => (w!("STATIC"), WINDOW_STYLE(0x82)),
+                Button => (
+                    w!("BUTTON"),
+                    WS_TABSTOP | WS_GROUP | WINDOW_STYLE(BS_OWNERDRAW as u32),
+                ),
                 Toggle => (
                     w!("BUTTON"),
-                    WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
+                    WS_TABSTOP | WS_GROUP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
                 ),
-                Choice => (
-                    w!("COMBOBOX"),
-                    WS_TABSTOP | WS_VSCROLL | WINDOW_STYLE(CBS_DROPDOWNLIST as u32),
-                ),
+                Segment => {
+                    // The first option starts the group that arrow keys move within.
+                    let first = if id == METER {
+                        WS_GROUP | WS_TABSTOP
+                    } else {
+                        WINDOW_STYLE::default()
+                    };
+                    (
+                        w!("BUTTON"),
+                        first | WINDOW_STYLE(BS_AUTORADIOBUTTON as u32),
+                    )
+                }
                 Edit | Readout | List => {
                     let flags = match kind {
                         List => ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN,
                         Readout => ES_AUTOHSCROLL | ES_READONLY,
                         _ => ES_AUTOHSCROLL,
                     };
-                    let scroll = if kind == List {
-                        WS_VSCROLL
-                    } else {
-                        WINDOW_STYLE::default()
-                    };
                     (
                         w!("EDIT"),
-                        WS_TABSTOP | WS_BORDER | scroll | WINDOW_STYLE(flags as u32),
+                        WS_TABSTOP | WS_GROUP | WINDOW_STYLE(flags as u32),
                     )
                 }
             };
@@ -435,11 +271,8 @@ impl Form {
                     None,
                 )?
             };
-            if kind == Choice {
-                for (_, label) in METERS {
-                    let item = HSTRING::from(label);
-                    send(hwnd, CB_ADDSTRING, 0, item.as_ptr() as isize);
-                }
+            if matches!(kind, Button | Toggle | Segment) {
+                super::skin::adopt(hwnd)?;
             } else if kind == List {
                 send(hwnd, EM_SETLIMITTEXT, 2 * 1024 * 1024, 0);
             }
@@ -463,6 +296,7 @@ impl Form {
     }
 
     pub fn page(&self, selected: i32) {
+        super::skin::show_page(self.controls[0], selected);
         for (hwnd, page, id, _, _) in self.widgets() {
             // SAFETY: Each control belongs to this UI thread. USERDATA holds only a selection flag.
             unsafe {
@@ -481,8 +315,8 @@ impl Form {
             }
         }
         let title = match selected {
-            CLAUDE => "Agents  /  Claude Code".into(),
-            ALERTS => "Claude Code  /  Alerts".into(),
+            CLAUDE => "Agents › Claude Code".into(),
+            ALERTS => "Agents › Alerts".into(),
             _ => self.text(selected),
         };
         self.set(HEADING, &title);
@@ -491,7 +325,7 @@ impl Form {
     pub fn enable(&self, writable: bool, startup_known: bool, busy: bool) {
         for (hwnd, _, id, kind, _) in self.widgets() {
             let enabled = match kind {
-                Label | Readout => continue,
+                Label | Value | Readout => continue,
                 Button if (GENERAL..=ABOUT).contains(&id) => true,
                 Button if matches!(id, LOGS | RELEASES | GUIDE | RELOAD) => !busy,
                 _ => !busy && writable && (id != STARTUP || startup_known),
@@ -577,8 +411,9 @@ impl Form {
         );
         self.set(IGNORE, &cfg.audio.ignored_apps.join("\r\n"));
         self.set(CLI, cfg.claude.cli_path.as_deref().unwrap_or_default());
-        if let Some(index) = METERS.iter().position(|m| m.0 == cfg.claude.right_side) {
-            send(self.handle(METER), CB_SETCURSEL, index, 0);
+        for (name, id) in METERS {
+            let checked = usize::from(name == cfg.claude.right_side);
+            send(self.handle(id), BM_SETCHECK, checked, 0);
         }
     }
 
@@ -640,9 +475,9 @@ impl Form {
         cfg.claude.show_cost = self.checked(COST);
         cfg.claude.statusline_fallback = self.checked(FALLBACK);
         cfg.claude.cli_path = self.cli()?;
-        let index = send(self.handle(METER), CB_GETCURSEL, 0, 0) as usize;
         cfg.claude.right_side = METERS
-            .get(index)
+            .iter()
+            .find(|(_, id)| self.checked(*id))
             .ok_or_else(|| (METER, "Choose a meter or status.".into()))?
             .0
             .into();

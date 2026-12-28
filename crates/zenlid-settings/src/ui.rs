@@ -1,3 +1,4 @@
+mod canvas;
 mod form;
 mod skin;
 
@@ -296,6 +297,9 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                 }
                 let _ = PostMessageW(Some(hwnd), LAYOUT, WPARAM(0), LPARAM(0));
             }
+            WM_COMMAND if matches!((w.0 >> 16) as u32, EN_SETFOCUS | EN_KILLFOCUS) => {
+                skin::field_focus(hwnd);
+            }
             WM_COMMAND if w.0 >> 16 != BN_CLICKED as usize => return LRESULT(0),
             WM_COMMAND | WM_CLOSE | COMPLETED | LAYOUT => {
                 UI.with(|slot| {
@@ -334,6 +338,7 @@ pub fn run() -> Result<()> {
             let _ = SetForegroundWindow(existing);
             return Ok(());
         }
+        let _graphics = canvas::Session::start()?;
         let instance = HINSTANCE(GetModuleHandleW(None)?.0);
         let class = WNDCLASSW {
             hInstance: instance,
@@ -352,13 +357,14 @@ pub fn run() -> Result<()> {
             skin::style(),
             CW_USEDEFAULT,
             CW_USEDEFAULT,
-            680,
-            520,
+            form::SIZE.0,
+            form::SIZE.1,
             None,
             None,
             Some(instance),
             None,
         )?;
+        skin::window_icon(hwnd);
         let form = Form::new(hwnd)?;
         let mut fonts = skin::Fonts::default();
         fonts.layout(hwnd, &form, true)?;
@@ -376,6 +382,13 @@ pub fn run() -> Result<()> {
         ui.start(Action::Load, "Loading settings…");
         UI.with(|slot| slot.replace(Some(ui)));
         let _ = ShowWindow(hwnd, SW_SHOW);
+        // Show focus outlines from the start only when the keyboard opened this window.
+        SendMessageW(
+            hwnd,
+            WM_CHANGEUISTATE,
+            Some(WPARAM(UIS_INITIALIZE as usize)),
+            None,
+        );
         let _ = SetFocus(Some(first));
         let mut msg = MSG::default();
         loop {

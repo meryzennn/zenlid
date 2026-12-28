@@ -33,7 +33,7 @@ Keep `zenlid.exe`, `zenlid-settings.exe`, and `zenlid-hook.exe` together in `tar
 .\target\x86_64-pc-windows-msvc\release\zenlid.exe
 ```
 
-Click the Zenlid icon in the system tray to open **Settings**. Right-click the tray icon or the notch for **Settings**, **Pause for 1 hour**, or **Quit**. Windows may place the tray icon in the hidden icons menu (`^`). Click the left side for Windows media and the right side for Agents. Music uses Windows media controls and local artwork. Click the app name to switch players. Drag the timeline to seek. Click **Mute** or roll the wheel over it for per-app volume. Unsupported or ambiguous controls stay disabled.
+Click the Zenlid icon in the system tray to open **Settings**. Right-click the tray icon or the notch for **Settings**, **Pause for 1 hour**, or **Quit**. Windows may place the tray icon in the hidden icons menu (`^`). Click the left side for Windows media and the right side for Agents. Music uses Windows media controls and local artwork. Click the app name to switch players. Drag the timeline to seek. Click the speaker icon to mute, or roll the wheel over it for per-app volume. Unsupported controls are hidden or dimmed.
 
 Claude is opt-in. **Connect** edits the active Claude Code profile, creates backups and enables local hooks, transcript totals and periodic `/usage` checks. For an isolated profile set `CLAUDE_CONFIG_DIR` before launching all three programs. **Disconnect** removes matching Zenlid handlers only. The optional status line fallback will not replace another command. The equivalent CLI commands are `zenlid-hook.exe connect` and `zenlid-hook.exe disconnect`.
 

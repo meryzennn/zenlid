@@ -5,7 +5,10 @@ use crate::{
     runtime::{Change, Command, Diagnostics, Runtime, unix_now},
     transcripts::UsageSnapshot,
 };
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use zenlid_core::{
     CARD_TRANSITION_MS, ClaudeRow, ClaudeSessions, ClaudeSnapshot, ClaudeStatus, LimitAlertKind,
     LimitWindow, Meter, NotchMode, Notice, NoticeQueue, SessionNotice, card_frame, config::Config,
@@ -36,17 +39,126 @@ pub enum Control {
     Seek,
 }
 
-pub const CONTROLS: [Control; 5] = [
-    Control::Shuffle,
-    Control::Previous,
-    Control::Toggle,
-    Control::Next,
-    Control::Repeat,
+/// Transport buttons with their horizontal centers.
+pub const TRANSPORT: [(Control, f32); 5] = [
+    (Control::Shuffle, 134.0),
+    (Control::Previous, 202.0),
+    (Control::Toggle, 270.0),
+    (Control::Next, 338.0),
+    (Control::Repeat, 406.0),
 ];
-pub const TIMELINE: std::ops::Range<f32> = 24.0..516.0;
-pub const LIST_TOP: f32 = 202.0;
-pub const ROW: f32 = 28.0;
+const TRANSPORT_Y: std::ops::Range<f32> = 171.0..215.0;
+pub const TIMELINE: std::ops::Range<f32> = 74.0..458.0;
+pub const LIST_TOP: f32 = 221.0;
+pub const ROW: f32 = 29.0;
+pub const BANNER: f32 = 40.0;
 pub const SLIDE: Duration = Duration::from_millis(200);
+const ENTER: Duration = Duration::from_millis(180);
+const REVEAL: Duration = Duration::from_millis(500);
+const HOVER: Duration = Duration::from_millis(120);
+
+/// Short transitions in the live view. Each start is cleared once its time is over, so
+/// nothing keeps the frame clock running afterwards.
+#[derive(Default)]
+pub struct Effects {
+    enabled: bool,
+    enter: Option<Instant>,
+    reveal: Option<Instant>,
+    track: Option<Instant>,
+    cover: Option<Instant>,
+    banner: Option<Instant>,
+    hot: Option<Action>,
+    heating: Option<Instant>,
+    cooling: Option<(Action, Instant)>,
+}
+
+/// Decelerating progress, or 1 when nothing is running.
+fn eased(start: Option<Instant>, length: Duration, now: Instant) -> f32 {
+    start.map_or(1.0, |start| {
+        let t = now.saturating_duration_since(start).as_secs_f32() / length.as_secs_f32();
+        1.0 - (1.0 - t.min(1.0)).powi(3)
+    })
+}
+
+impl Effects {
+    fn begin(&self, now: Instant) -> Option<Instant> {
+        self.enabled.then_some(now)
+    }
+    /// Fade in the content of a new shape, and fill the meters of a panel.
+    pub fn enter(&mut self, now: Instant, animate: bool, panel: bool) {
+        self.enabled = animate;
+        self.enter = self.begin(now);
+        self.reveal = self.enter.filter(|_| panel);
+    }
+    pub fn reveal_meters(&mut self, now: Instant) {
+        self.reveal = self.begin(now);
+    }
+    /// Returns whether the control under the pointer changed.
+    pub fn point_at(&mut self, target: Option<Action>, now: Instant) -> bool {
+        if self.hot == target {
+            return false;
+        }
+        self.cooling = self.hot.take().zip(self.begin(now));
+        self.hot = target;
+        self.heating = target.and(self.begin(now));
+        true
+    }
+    fn stop(&mut self) {
+        *self = Self {
+            enabled: self.enabled,
+            ..Self::default()
+        };
+    }
+    pub fn active(&self) -> bool {
+        [
+            self.enter,
+            self.reveal,
+            self.track,
+            self.cover,
+            self.banner,
+            self.heating,
+            self.cooling.map(|(_, at)| at),
+        ]
+        .iter()
+        .any(Option::is_some)
+    }
+    pub fn settle(&mut self, now: Instant) {
+        for (start, length) in [
+            (&mut self.enter, ENTER),
+            (&mut self.reveal, REVEAL),
+            (&mut self.track, ENTER),
+            (&mut self.cover, ENTER),
+            (&mut self.banner, SLIDE),
+            (&mut self.heating, HOVER),
+        ] {
+            start.take_if(|at| now.saturating_duration_since(*at) >= length);
+        }
+        self.cooling
+            .take_if(|(_, at)| now.saturating_duration_since(*at) >= HOVER);
+    }
+    pub fn entered(&self, now: Instant) -> f32 {
+        eased(self.enter, ENTER, now)
+    }
+    pub fn revealed(&self, now: Instant) -> f32 {
+        eased(self.reveal, REVEAL, now)
+    }
+    pub fn track(&self, now: Instant) -> f32 {
+        eased(self.track, ENTER, now)
+    }
+    pub fn cover(&self, now: Instant) -> f32 {
+        eased(self.cover, ENTER, now)
+    }
+    /// How strongly a control is highlighted, from 0 to 1.
+    pub fn hover(&self, action: Action, now: Instant) -> f32 {
+        if self.hot == Some(action) {
+            eased(self.heating, HOVER, now)
+        } else if let Some((_, at)) = self.cooling.filter(|(old, _)| *old == action) {
+            1.0 - eased(Some(at), HOVER, now)
+        } else {
+            0.0
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct Dashboard {
@@ -66,11 +178,14 @@ pub struct Dashboard {
     pub usage: UsageSnapshot,
     pub limits: QuotaUpdate,
     pub audio: MediaSnapshot,
+    /// Recent loudness, newest first.
+    pub levels: [f32; 3],
     pub seek: Option<f64>,
     pub paused: Option<Instant>,
     pub slide: Option<(Page, Instant)>,
     pub rotation: Option<(u64, Instant)>,
     pub readable: Option<u64>,
+    pub fx: Effects,
     queue: NoticeQueue,
     diagnostics: Diagnostics,
     selection: (Option<u64>, Option<i64>),
@@ -152,12 +267,40 @@ impl Dashboard {
         if !self.page_enabled(page) {
             return NotchMode::ExpandedEmpty;
         }
-        match page {
-            Page::Music => NotchMode::Music,
-            Page::Agents if !self.connected => NotchMode::ExpandedEmpty,
-            Page::Agents if self.list_count() == 0 => NotchMode::Expanded,
-            Page::Agents => NotchMode::Agents,
-        }
+        let height = match page {
+            Page::Agents if !self.connected => return NotchMode::ExpandedEmpty,
+            Page::Agents => 304.0 + self.visible_rows() as f32 * ROW,
+            Page::Music if self.audio.app.is_empty() => 234.0,
+            Page::Music => 280.0,
+        };
+        NotchMode::Panel((height + self.top()) as u16)
+    }
+    pub fn banner(&self) -> bool {
+        self.notice.is_some() && self.paused.is_none()
+    }
+    /// Space that a waiting notice takes above the page.
+    pub fn top(&self) -> f32 {
+        if self.banner() { BANNER } else { 0.0 }
+    }
+    pub fn moving_top(&self, now: Instant) -> f32 {
+        let t = eased(self.fx.banner, SLIDE, now);
+        BANNER * if self.banner() { t } else { 1.0 - t }
+    }
+    /// Rows that fit below the meters without exceeding the tallest panel.
+    pub fn visible_rows(&self) -> usize {
+        self.list_count().min(if self.banner() { 2 } else { 4 })
+    }
+    /// Left edge and width of the tab bar.
+    pub fn nav(&self) -> (f32, f32) {
+        let width = 54.0 + 40.0 * self.tabs().count() as f32;
+        (270.0 - width / 2.0, width)
+    }
+    pub fn over_volume(&self, page: Page, x: f32, y: f32) -> bool {
+        page == Page::Music && x >= 456.0 && TRANSPORT_Y.contains(&(y - self.top()))
+    }
+    pub fn over_list(&self, page: Page, y: f32) -> bool {
+        page == Page::Agents
+            && (LIST_TOP..LIST_TOP + self.visible_rows() as f32 * ROW).contains(&(y - self.top()))
     }
     pub fn meter(&self, window: &LimitWindow) -> Option<&Meter> {
         self.limits.meters.iter().find(|m| m.window == *window)
@@ -192,7 +335,7 @@ impl Dashboard {
         self.offset = self
             .offset
             .saturating_add_signed(steps as isize)
-            .min(self.list_count().saturating_sub(5));
+            .min(self.list_count() - self.visible_rows());
     }
     pub fn working_rows(&self) -> impl Iterator<Item = &ClaudeRow> {
         self.rows
@@ -323,6 +466,7 @@ impl Dashboard {
                         diagnostics = true;
                     }
                     if self.config.audio != config.audio {
+                        self.levels = [0.0; 3];
                         self.audio = MediaSnapshot::default();
                         self.seek = None;
                     }
@@ -378,6 +522,22 @@ impl Dashboard {
                     if self.audio.generation != m.generation {
                         self.seek = None;
                     }
+                    let now = Instant::now();
+                    if self.audio.title != m.title {
+                        self.fx.track = self.fx.begin(now);
+                    }
+                    if self.audio.artwork.as_ref().map(Arc::as_ptr)
+                        != m.artwork.as_ref().map(Arc::as_ptr)
+                    {
+                        self.fx.cover = self.fx.begin(now);
+                    }
+                    // Quiet players still move the bars: 0 to 1 covers the top 60 dB.
+                    let level = (m.peak.max(0.001).log10() / 3.0 + 1.0).min(1.0);
+                    self.levels = if level > 0.0 {
+                        [level, self.levels[0], self.levels[1]]
+                    } else {
+                        [0.0; 3]
+                    };
                     self.audio = m;
                 }
                 Change::Error(e) => self.status = e,
@@ -394,6 +554,7 @@ impl Dashboard {
         self.rotation = None;
         self.slide = None;
         self.next_rotation = None;
+        self.fx.stop();
     }
     pub fn restore_front(&mut self, now: Instant) {
         self.project(now);
@@ -403,6 +564,8 @@ impl Dashboard {
             .retain(|n| matches!(n, Notice::Session(SessionNotice::Permission { .. })));
     }
     pub fn update(&mut self, now: Instant, mode: NotchMode, hover: bool, animate: bool) {
+        self.fx.enabled = animate;
+        let banner = self.banner();
         if self.paused.is_some_and(|at| now >= at) {
             self.paused = None;
         }
@@ -448,13 +611,17 @@ impl Dashboard {
             self.banner_id += 1;
             self.notice = current;
         }
+        if self.banner() != banner {
+            self.fx.banner = self.fx.begin(now).filter(|_| mode.is_panel());
+            self.list_step(0);
+        }
         let active = self.working_rows().next().is_some();
         if active != self.working {
             self.working = active;
             self.send(Command::Quota(QuotaCommand::Activity(active)));
         }
         if (active && (mode == NotchMode::Compact || mode.is_panel()))
-            || (mode == NotchMode::Music && self.audio.playing && self.audio.duration.is_some())
+            || (mode.is_panel() && self.audio.playing && self.audio.duration.is_some())
         {
             self.next_tick.get_or_insert(now + Duration::from_secs(1));
         } else {
@@ -553,15 +720,17 @@ impl Dashboard {
         }
         let footer = crate::render::panel_footer_top(mode);
         if (footer..footer + 36.0).contains(&y) {
-            if (392.0..=478.0).contains(&x) {
-                return Some(Action::Settings);
-            }
             if !(54.0..486.0).contains(&x) {
                 return self.tabs().find(|p| *p != page).map(Action::Page);
             }
+            let (left, width) = self.nav();
+            let x = x - left;
+            if (width - 46.0..width).contains(&x) {
+                return Some(Action::Settings);
+            }
             return self.tabs().enumerate().find_map(|(i, p)| {
-                let left = 182.0 + i as f32 * 88.0;
-                (left..left + 88.0).contains(&x).then_some(Action::Page(p))
+                let left = 4.0 + i as f32 * 40.0;
+                (left..left + 40.0).contains(&x).then_some(Action::Page(p))
             });
         }
         if self.slide.is_some() {
@@ -570,44 +739,57 @@ impl Dashboard {
         if y < 47.0 && x >= 478.0 && self.page_enabled(Page::Music) && !self.audio.app.is_empty() {
             return Some(Action::Page(Page::Music));
         }
-        if (46.0..78.0).contains(&y) && self.paused.is_none() && self.notice.is_some() {
+        if (46.0..78.0).contains(&y) && self.banner() {
             return Some(Action::Banner(self.banner_id));
         }
         if mode == NotchMode::ExpandedEmpty {
             return ((184.0..356.0).contains(&x) && (112.0..151.0).contains(&y))
                 .then_some(Action::Settings);
         }
+        let y = y - self.top();
         if page == Page::Agents {
-            if (46.0..78.0).contains(&y) && x >= 450.0 {
+            if (60.0..100.0).contains(&y) && x >= 478.0 {
                 return self.front.map(Action::Pin);
             }
-            if y >= footer - 29.0 && y < footer && x >= 445.0 {
-                return Some(Action::Refresh);
+            let rows = self.visible_rows();
+            let status = LIST_TOP + rows as f32 * ROW;
+            if (status..status + 32.0).contains(&y) {
+                if x >= 486.0 {
+                    return Some(Action::Refresh);
+                }
+                if self.list_count() > rows {
+                    if (208.0..240.0).contains(&x) {
+                        return Some(Action::List(-(rows as i32)));
+                    }
+                    if (316.0..348.0).contains(&x) {
+                        return Some(Action::List(rows as i32));
+                    }
+                }
             }
-            if mode == NotchMode::Agents {
-                if (174.0..LIST_TOP).contains(&y) && x >= 426.0 && self.list_count() > 5 {
-                    return Some(Action::List(if x < 474.0 { -5 } else { 5 }));
-                }
-                if (LIST_TOP..LIST_TOP + 5.0 * ROW).contains(&y) {
-                    let index = self.offset + ((y - LIST_TOP) / ROW) as usize;
-                    let row = self
-                        .others()
-                        .nth(index.checked_sub(self.scopes().count())?)?;
-                    return Some(if x >= 450.0 {
-                        Action::Pin(row.number)
-                    } else {
-                        Action::Select(row.number)
-                    });
-                }
+            if (LIST_TOP..status).contains(&y) {
+                let index = self.offset + ((y - LIST_TOP) / ROW) as usize;
+                let row = self
+                    .others()
+                    .nth(index.checked_sub(self.scopes().count())?)?;
+                return Some(if x >= 478.0 {
+                    Action::Pin(row.number)
+                } else {
+                    Action::Select(row.number)
+                });
             }
         } else {
-            let control = if (116.0..147.0).contains(&y) && TIMELINE.contains(&x) {
+            let control = if (134.0..162.0).contains(&y)
+                && (TIMELINE.start - 6.0..TIMELINE.end + 6.0).contains(&x)
+            {
                 Control::Seek
-            } else if (165.0..214.0).contains(&y) && (74.0..464.0).contains(&x) {
-                CONTROLS[((x - 74.0) / 78.0) as usize]
-            } else if (78.0..116.0).contains(&y) && x >= 416.0 {
+            } else if TRANSPORT_Y.contains(&y) && x >= 456.0 {
                 Control::Mute
-            } else if (78.0..116.0).contains(&y) {
+            } else if TRANSPORT_Y.contains(&y) {
+                TRANSPORT
+                    .into_iter()
+                    .find(|(_, center)| (x - center).abs() < 26.0)?
+                    .0
+            } else if (96.0..121.0).contains(&y) && (108.0..411.0).contains(&x) {
                 Control::Cycle
             } else {
                 return None;
@@ -715,15 +897,58 @@ mod tests {
     }
 
     #[test]
+    fn effects_stop_by_themselves_and_never_start_without_animation() {
+        let start = Instant::now();
+        let action = Some(Action::Refresh);
+        let mut fx = Effects::default();
+        fx.enter(start, false, true);
+        assert!(fx.point_at(action, start));
+        assert!(!fx.active());
+        assert_eq!(fx.hover(Action::Refresh, start), 1.0);
+
+        fx.point_at(None, start);
+        fx.enter(start, true, true);
+        fx.point_at(action, start);
+        assert!(fx.active());
+        assert_eq!(fx.entered(start), 0.0);
+        fx.settle(start + REVEAL);
+        assert!(!fx.active());
+        assert_eq!(fx.revealed(start), 1.0);
+        fx.point_at(None, start);
+        assert_eq!(fx.hover(Action::Refresh, start), 1.0);
+        assert_eq!(fx.hover(Action::Refresh, start + HOVER), 0.0);
+    }
+
+    #[test]
+    fn a_banner_moves_the_controls_with_the_page() {
+        let mut d = Dashboard::default();
+        d.audio.can_toggle = true;
+        d.audio.app = "Player".into();
+        assert_eq!(d.panel(Page::Music), NotchMode::Panel(280));
+        d.notice = Some(Notice::Session(SessionNotice::Failed { session: 1 }));
+        let mode = d.panel(Page::Music);
+        assert_eq!(mode, NotchMode::Panel(320));
+        assert!(matches!(
+            d.target(mode, Page::Music, 270.0, 62.0),
+            Some(Action::Banner(_))
+        ));
+        assert!(d.target(mode, Page::Music, 270.0, 175.0).is_none());
+        assert!(matches!(
+            d.target(mode, Page::Music, 270.0, 233.0),
+            Some(Action::Player(_, Control::Toggle))
+        ));
+    }
+
+    #[test]
     fn no_invisible_controls_when_pages_or_transport_are_disabled() {
         let mut d = Dashboard::default();
         assert!(
-            d.target(NotchMode::Music, Page::Music, 270.0, 185.0)
+            d.target(NotchMode::Panel(280), Page::Music, 270.0, 185.0)
                 .is_none()
         );
         d.audio.can_toggle = true;
         assert!(matches!(
-            d.target(NotchMode::Music, Page::Music, 270.0, 185.0),
+            d.target(NotchMode::Panel(280), Page::Music, 270.0, 185.0),
             Some(Action::Player(_, Control::Toggle))
         ));
         d.config.audio.enabled = false;

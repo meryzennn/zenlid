@@ -546,7 +546,10 @@ impl Notch {
 
     fn change_mode(&self, hwnd: HWND, mode: NotchMode) -> Result<()> {
         self.cancel_timer(hwnd);
-        self.pressed.set(None);
+        // A notice can resize the panel in the middle of a drag.
+        if !self.seeking() {
+            self.pressed.set(None);
+        }
         self.wheel.set(None);
         if !mode.is_panel() {
             self.list_only.set(false);
@@ -557,13 +560,17 @@ impl Notch {
             self.motion.set(NotchMotion::new(mode));
             return Ok(());
         }
-        if self.mode.replace(mode) != mode {
+        let previous = self.mode.replace(mode);
+        if previous != mode {
             if let Some(cell) = &self.dashboard {
                 let mut d = cell.borrow_mut();
                 if !mode.is_panel() {
                     d.cancel_motion();
                     d.hover = None;
                     d.restore_front(Instant::now());
+                }
+                if std::mem::discriminant(&previous) != std::mem::discriminant(&mode) {
+                    d.fx.enter(Instant::now(), self.animate.get(), mode.is_panel());
                 }
                 d.rotation = None;
                 d.update(
@@ -848,6 +855,10 @@ impl Notch {
                 demo_pipe_online: self.demo_pipe_online.get(),
                 empty_preview: self.preview == Preview::EmptyPanel,
                 dashboard: dashboard.as_deref(),
+                down: match self.pressed.get() {
+                    Some((Target::Live(action), _)) => Some(action),
+                    _ => None,
+                },
                 now,
             },
         );
@@ -1051,6 +1062,10 @@ impl Notch {
         let Some((target, readable)) = self.pressed.take() else {
             return Ok(());
         };
+        // SAFETY: Repaint this live window without the pressed control.
+        unsafe {
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
         let released = self.target(position);
         if released != Some(target)
             && !matches!(
@@ -1374,7 +1389,9 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
         WM_MOUSELEAVE => {
             state.tracking_mouse.set(false);
             if let Some(cell) = &state.dashboard {
-                cell.borrow_mut().hover = None;
+                let mut d = cell.borrow_mut();
+                d.hover = None;
+                d.fx.point_at(None, Instant::now());
             }
             state.pressed.set(None);
             state.wheel.set(None);
@@ -1499,7 +1516,7 @@ pub fn run(preview: Preview) -> Result<()> {
         return Err(Error::from_thread());
     }
     let initial_mode = if preview == Preview::BenchmarkPanel {
-        NotchMode::Agents
+        NotchMode::Panel(zenlid_core::MAX_PANEL_HEIGHT)
     } else if preview == Preview::EmptyPanel {
         NotchMode::ExpandedEmpty
     } else {

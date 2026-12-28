@@ -20,10 +20,11 @@ use windows::Win32::{
 use windows::core::{Error, Interface, Result, w};
 use zenlid_core::{
     CARD_TRANSITION_MS, ClaudeSnapshot, ClaudeStatus, ClaudeTool, DEMO_SESSIONS, DemoSession,
-    DemoSessions, NotchMode, card_frame, notch_dimensions,
+    DemoSessions, MAX_PANEL_HEIGHT, NotchMode, card_frame, notch_dimensions,
 };
 
 use crate::clock::Clock;
+mod icons;
 mod live;
 
 const WHITE: u32 = 0xffffff;
@@ -200,7 +201,8 @@ pub struct Renderer {
     composition: IDCompositionDevice,
     root: IDCompositionVisual,
     ring: Option<ActivityRing>,
-    artwork: Option<(std::sync::Arc<crate::media::Artwork>, ID2D1Bitmap1)>,
+    artwork: Option<(std::sync::Arc<crate::media::Artwork>, ID2D1BitmapBrush1)>,
+    icons: icons::Icons,
     contrast: Option<Contrast>,
     brush: ID2D1SolidColorBrush,
     body: IDWriteTextFormat,
@@ -210,6 +212,8 @@ pub struct Renderer {
     notice_heading: IDWriteTextFormat,
     notice_subtitle: IDWriteTextFormat,
     notice_action: IDWriteTextFormat,
+    small_right: IDWriteTextFormat,
+    number: IDWriteTextFormat,
     dpi: u32,
 }
 
@@ -233,6 +237,7 @@ pub struct View<'a> {
     pub demo_pipe_online: bool,
     pub empty_preview: bool,
     pub dashboard: Option<&'a crate::dashboard::Dashboard>,
+    pub down: Option<crate::dashboard::Action>,
     pub now: std::time::Instant,
 }
 
@@ -260,10 +265,9 @@ impl View<'_> {
         };
         match self.mode {
             NotchMode::Compact => Some(compact),
-            NotchMode::Expanded
-            | NotchMode::ExpandedEmpty
-            | NotchMode::Agents
-            | NotchMode::Music => Some(RingPosition::Header),
+            NotchMode::Expanded | NotchMode::ExpandedEmpty | NotchMode::Panel(_) => {
+                Some(RingPosition::Header)
+            }
             NotchMode::Notice => None,
         }
     }
@@ -321,6 +325,7 @@ impl Renderer {
             let brush = target.CreateSolidColorBrush(&color(WHITE), None)?;
             let text: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             Ok(Self {
+                icons: icons::Icons::new(&target)?,
                 target,
                 swap_chain,
                 _composition_target: composition_target,
@@ -341,6 +346,8 @@ impl Renderer {
                     13.0,
                     DWRITE_FONT_WEIGHT_SEMI_BOLD,
                 )?,
+                small_right: right_centered_label_format(&text, 12.0, DWRITE_FONT_WEIGHT_NORMAL)?,
+                number: label_format(&text, 18.0, DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
                 dpi,
             })
         }
@@ -1416,7 +1423,11 @@ fn label_format(
     // options are valid for the calls. The format retains the trimming sign.
     unsafe {
         let format = factory.CreateTextFormat(
-            w!("Segoe UI"),
+            if size < 18.0 {
+                w!("Segoe UI Variable Text")
+            } else {
+                w!("Segoe UI Variable Display")
+            },
             None,
             weight,
             DWRITE_FONT_STYLE_NORMAL,
@@ -1474,18 +1485,27 @@ fn long_labels_trim_without_wrapping_and_short_labels_fit() -> Result<()> {
 }
 
 fn claude_status(row: zenlid_core::ClaudeRow) -> (std::borrow::Cow<'static, str>, u32) {
-    let (label, color) = match row.status {
+    let (label, color) = claude_state(row);
+    let text = match elapsed(row) {
+        Some(time) => format!("{label} · {time}").into(),
+        None => label.into(),
+    };
+    (text, color)
+}
+
+fn elapsed(row: zenlid_core::ClaudeRow) -> Option<String> {
+    row.elapsed_seconds
+        .map(|seconds| format!("{}m {:02}s", seconds / 60, seconds % 60))
+}
+
+fn claude_state(row: zenlid_core::ClaudeRow) -> (&'static str, u32) {
+    match row.status {
         ClaudeStatus::Working => ("Working", WHITE),
         ClaudeStatus::Waiting => (request_label(row.tool), ACCENT),
         ClaudeStatus::Done => ("Done", 0x5fd38a),
         ClaudeStatus::Failed => ("Failed", 0xff5a4f),
         ClaudeStatus::Idle => ("Idle", MUTED),
-    };
-    let text = match row.elapsed_seconds {
-        Some(seconds) => format!("{label} · {}m {:02}s", seconds / 60, seconds % 60).into(),
-        None => label.into(),
-    };
-    (text, color)
+    }
 }
 
 fn request_label(tool: Option<ClaudeTool>) -> &'static str {
@@ -1642,15 +1662,14 @@ pub(crate) const PANEL_TABS: [(Page, &str, f32, f32); 2] = [
 pub(crate) fn panel_footer_top(mode: NotchMode) -> f32 {
     match mode {
         NotchMode::ExpandedEmpty => 184.0,
-        NotchMode::Agents => 373.0,
-        NotchMode::Music => 233.0,
+        NotchMode::Panel(height) => f32::from(height) - 50.0,
         _ => 257.0,
     }
 }
 
 /// Fixed window and buffer size, with room for the spring to overshoot.
 pub fn canvas_size(dpi: u32) -> (i32, i32) {
-    let (width, height, margin) = notch_dimensions(NotchMode::Agents, dpi);
+    let (width, height, margin) = notch_dimensions(NotchMode::Panel(MAX_PANEL_HEIGHT), dpi);
     (width + margin, height + margin)
 }
 

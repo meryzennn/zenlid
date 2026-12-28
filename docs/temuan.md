@@ -596,6 +596,14 @@ Helper memenuhi target 50 ms dan ukurannya 456.192 byte. Baris terakhir mengamat
 
 **Konfirmasi pemilik, 29 Desember 2026.** Setelah diminta memeriksa klik fisik ikon tray, tombol Music dan kecocokan limit dengan Claude Desktop, pemilik melaporkan semuanya aman. Laporan tidak memuat angka, versi atau rincian per langkah, dan memakai profil asli.
 
+**A5 · Tampilan dan gerak notch, 29 Desember 2026.** Mode live kini mengikuti frame 02–05. Navigasi memakai pill ikon, Music memakai ikon transport dan sampul bersudut bulat, dan Agents memakai kartu sesi serta batang limit. Tinggi panel mengikuti isi sampai 420 DIP. Kabar mendorong isi halaman turun dan tidak lagi menutupinya. Gerak baru: isi memudar masuk 180 ms, batang limit mengisi 500 ms, sorot kontrol 120 ms, dan lagu atau sampul baru memudar masuk. Semuanya berhenti sendiri dan tidak berjalan saat animasi Windows mati. Indikator suara memakai skala desibel, sebab pemutar bervolume rendah sebelumnya tampak diam.
+
+Diperiksa pada build rilis lewat cuplikan: akun asli dengan Rustify, enam sesi sintetis, kabar izin di dalam dan di luar panel, serta skala aplikasi 100% dan 150%. Klik sintetis pada tab, halaman daftar, pilih sesi dan pin mengenai sasaran. CPU 0,22% selama 10 detik dengan panel terbuka, enam sesi dan musik berjalan. Belum diperiksa: sorot dengan pointer nyata, geser garis waktu, kontras tinggi, animasi Windows mati dan interval present.
+
+**A6 · Tampilan Settings, 29 Desember 2026.** Jendela Settings mengikuti frame 11: satu kartu per setelan, sakelar geser, ikon di sidebar dan kolom isian bersudut bulat. Kontrolnya tetap checkbox, radio dan edit bawaan Windows; hanya gambarnya yang diganti lewat GDI+. Pilihan meter berubah dari daftar menjadi tiga segmen. Data ikon dipakai bersama notch dari `zenlid-core`.
+
+Diperiksa pada build rilis di desktop Windows terpisah dengan profil terisolasi, 96 DPI. Tujuh halaman dibuka. Sakelar bergeser sekitar 120 ms, spasi mengubah sakelar, panah kanan memindahkan segmen, dan Tab berpindah kontrol. Angka di luar batas ditolak tanpa menulis berkas; nilai sah tersimpan. Objek GDI tetap 25 setelah 180 pergantian halaman. Belum diperiksa: DPI lain, kontras tinggi, pembaca layar dan animasi Windows mati.
+
 ### Checklist menunggu pemilik
 
 - [ ] P0-02: catat angka dan waktu reset CLI serta Claude Desktop berdampingan. Pemilik sudah melaporkan cocok pada profil asli.
@@ -603,7 +611,7 @@ Helper memenuhi target 50 ms dan ukurannya 456.192 byte. Baris terakhir mengamat
 - [ ] P0-04, U02/U05 dan W01–W03: `tools/Test-NotchClickThrough.ps1`, tukar dan cabut monitor, ubah DPI, uji layar penuh, kontras tinggi serta pemulihan setelah sleep.
 - [x] A6: klik kiri dan kanan ikon tray secara fisik; Settings harus tampil di depan dan menu tertutup saat klik di luar. Dilaporkan aman oleh pemilik.
 - [ ] P0-05: monitor 60/100 Hz dan penilaian visual.
-- [ ] P0-06 dan A7: tiga run satu jam per skenario B01–B03 pada binary baru. Dua run B01 lama memakai binary sebelum perbaikan classifier.
+- [ ] P0-06 dan A7: tentukan pengganti run satu jam B01–B03, yang tidak akan dijalankan sesuai [K23](KEPUTUSAN.md). Dua run B01 lama memakai binary sebelum perbaikan classifier.
 - [ ] H04: kabar izin dari host nyata sampai frame pertama serta koeksistensi terminal dan Desktop lokal.
 - [ ] M01–M02: pergantian sumber, latensi dan kontrol di Spotify desktop, YouTube Music dan aplikasi tanpa metadata.
 - [ ] A7: catat pemakaian harian 14 hari tanpa crash. Build dan simulasi tidak menggantikan pemakaian nyata. Pemakaian dengan akun asli dimulai 29 Desember 2026, jadi paling cepat selesai 12 Januari 2027.

@@ -31,18 +31,7 @@ fn data(hwnd: HWND) -> NOTIFYICONDATAW {
 fn icon(dpi: u32) -> Result<HICON> {
     // SAFETY: This only reads a system metric.
     let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) }.max(16);
-    let scale = size as f32 / 16.0;
-    let center = (size - 1) as f32 / 2.0;
-    let mut color = Vec::with_capacity((size * size * 4) as usize);
-    for y in 0..size {
-        for x in 0..size {
-            let distance = (x as f32 - center).hypot(y as f32 - center);
-            let ring = scale - (distance - 6.0 * scale).abs();
-            let dot = 2.25 * scale - distance;
-            let alpha = (ring.max(dot) + 0.5).clamp(0.0, 1.0) * 255.0;
-            color.extend_from_slice(&[0x45, 0x9f, 0xff, alpha as u8]);
-        }
-    }
+    let color = zenlid_core::icons::mark(size as u32);
     // Mask rows are padded to 16 bits. The color alpha decides transparency.
     let mask = vec![0u8; ((size + 15) / 16 * 2 * size) as usize];
     // SAFETY: Both buffers match the requested size and depth and outlive the call.

@@ -7,6 +7,7 @@ pub mod claude_settings;
 pub mod config;
 mod demo_event;
 mod demo_sessions;
+pub mod icons;
 mod limits;
 mod motion;
 mod notices;
@@ -34,21 +35,20 @@ pub enum NotchMode {
     Expanded,
     /// The shorter panel used for empty pages.
     ExpandedEmpty,
-    /// Live panel with space for the selected session, meters and session list.
-    Agents,
-    Music,
+    /// Live panel sized to its content, in DIP up to `MAX_PANEL_HEIGHT`.
+    Panel(u16),
 }
 
 impl NotchMode {
     /// Returns whether this mode shows an interactive panel.
     #[must_use]
     pub const fn is_panel(self) -> bool {
-        matches!(
-            self,
-            Self::Expanded | Self::ExpandedEmpty | Self::Agents | Self::Music
-        )
+        matches!(self, Self::Expanded | Self::ExpandedEmpty | Self::Panel(_))
     }
 }
+
+/// Tallest panel in DIP.
+pub const MAX_PANEL_HEIGHT: u16 = 420;
 
 /// Returns width, height and bottom corner radius in physical pixels.
 pub fn notch_dimensions(mode: NotchMode, dpi: u32) -> (i32, i32, i32) {
@@ -56,14 +56,13 @@ pub fn notch_dimensions(mode: NotchMode, dpi: u32) -> (i32, i32, i32) {
 }
 
 impl NotchMode {
-    const fn shape(self) -> [f64; 3] {
+    fn shape(self) -> [f64; 3] {
         match self {
             Self::Compact => [440.0, 32.0, 14.0],
             Self::Notice => [480.0, 72.0, 22.0],
             Self::Expanded => [540.0, 304.0, 22.0],
             Self::ExpandedEmpty => [540.0, 234.0, 22.0],
-            Self::Agents => [540.0, 420.0, 22.0],
-            Self::Music => [540.0, 280.0, 22.0],
+            Self::Panel(height) => [540.0, f64::from(height), 22.0],
         }
     }
 }
