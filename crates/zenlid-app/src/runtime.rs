@@ -1,0 +1,341 @@
+//! The window never waits for files, child processes, COM or named pipes.
+use crate::{
+    media::{Media, MediaCommand, MediaSnapshot},
+    quota::{Quota, QuotaCommand, QuotaUpdate},
+    transcripts::{Transcripts, UsageSnapshot},
+};
+use std::{
+    fs,
+    sync::mpsc::{self, Receiver, SyncSender},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use windows::{
+    Win32::{
+        Foundation::{HWND, LPARAM, WPARAM},
+        Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC, SND_NODEFAULT},
+        UI::WindowsAndMessaging::{PostMessageW, WM_APP},
+    },
+    core::w,
+};
+use zenlid_core::config::Config;
+use zenlid_hook::{
+    config, connection,
+    pipe::{Listener, LiveEvent},
+};
+
+pub const DATA: u32 = WM_APP + 19;
+
+pub enum Command {
+    Reload,
+    Resume,
+    ClockChanged,
+    Settings,
+    Sound,
+    Visible(bool),
+    Artwork(u32),
+    Select(Option<String>, Option<i64>),
+    Quota(QuotaCommand),
+    Media(u64, MediaCommand),
+    Diagnostics(Diagnostics),
+}
+
+#[derive(Default, Clone, PartialEq, serde::Serialize)]
+pub struct Diagnostics {
+    pub last_event_source: &'static str,
+    pub last_event_at: Option<i64>,
+    pub last_limits_at: Option<i64>,
+    pub limits_status: String,
+}
+
+pub fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+
+pub enum Change {
+    Config(Box<Config>, bool, &'static str),
+    Hook(LiveEvent, Instant),
+    Limits(QuotaUpdate),
+    Usage(UsageSnapshot),
+    Audio(MediaSnapshot),
+    Error(&'static str),
+}
+
+#[derive(Clone)]
+struct Publisher {
+    hwnd: usize,
+    tx: SyncSender<Change>,
+}
+impl Publisher {
+    fn post(&self, change: Change) {
+        // Only workers may block on this bounded queue. Dropping the receiver releases them.
+        if self.tx.send(change).is_ok() {
+            // SAFETY: No borrowed data crosses the window boundary; DATA only wakes the receiver.
+            unsafe {
+                let _ = PostMessageW(Some(HWND(self.hwnd as *mut _)), DATA, WPARAM(0), LPARAM(0));
+            }
+        }
+    }
+}
+
+pub struct Runtime {
+    pub changes: Receiver<Change>,
+    commands: SyncSender<Command>,
+    worker: Option<thread::JoinHandle<()>>,
+}
+
+impl Runtime {
+    pub fn start(hwnd: HWND) -> std::io::Result<Self> {
+        let (tx, changes) = mpsc::sync_channel(128);
+        let (commands, rx) = mpsc::sync_channel(128);
+        let publish = Publisher {
+            hwnd: hwnd.0 as usize,
+            tx,
+        };
+        let worker = thread::Builder::new()
+            .name("zenlid-services".into())
+            .spawn(move || run(rx, publish))?;
+        Ok(Self {
+            changes,
+            commands,
+            worker: Some(worker),
+        })
+    }
+    pub fn send(&self, cmd: Command) {
+        let _ = self.commands.try_send(cmd);
+    }
+    // Only after the last HWND has been destroyed.
+    pub fn shutdown(mut self) {
+        drop(self.commands);
+        drop(self.changes);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+fn settings() -> std::io::Result<()> {
+    let exe = std::env::current_exe()?.with_file_name("zenlid-settings.exe");
+    std::process::Command::new(exe).spawn()?;
+    Ok(())
+}
+
+fn run(rx: Receiver<Command>, out: Publisher) {
+    let mut previous: Option<Config> = None;
+    let mut connected = false;
+    let mut fallback = false;
+    let mut visible = true;
+    let mut art = 144;
+    let mut listener = None;
+    let mut quota: Option<Quota> = None;
+    let mut scanner: Option<Transcripts> = None;
+    let mut media: Option<Media> = None;
+    let mut active = false;
+    let mut selection = (None::<String>, None);
+    let path = config::path().ok();
+    let local = std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .map(|p| p.join("Zenlid"));
+    let profile_settings = connection::profile_dir().map(|p| p.join("settings.json"));
+    let stamp = || {
+        let modified = |p: &std::path::PathBuf| fs::metadata(p).ok()?.modified().ok();
+        (
+            path.as_ref().and_then(modified),
+            profile_settings.as_ref().and_then(modified),
+        )
+    };
+    let mut modified = None;
+    let mut check = Instant::now();
+    let mut reload = true;
+    loop {
+        if reload || Instant::now() >= check {
+            let next = stamp();
+            reload |= modified != Some(next);
+            modified = Some(next);
+            check = Instant::now() + Duration::from_secs(3);
+        }
+        if reload {
+            reload = false;
+            let (cfg, mut status) = match config::load() {
+                Ok(c) => (c, ""),
+                Err(_) => (Config::default(), "Settings unavailable"),
+            };
+            let enabled =
+                cfg.agents.enabled && cfg.claude.enabled && status.is_empty() && !cfg.read_only();
+            let profile = connection::profile_dir();
+            let online = enabled && profile.is_some() && connection::is_connected();
+            fallback =
+                online && cfg.claude.statusline_fallback && connection::statusline_installed();
+            let restart = online != connected;
+            let restart_limits = restart
+                || previous.as_ref().is_none_or(|old| {
+                    old.claude.cli_path != cfg.claude.cli_path
+                        || old.claude.thresholds != cfg.claude.thresholds
+                        || old.claude.statusline_fallback != cfg.claude.statusline_fallback
+                });
+            let restart_audio = previous.as_ref().is_none_or(|old| {
+                old.audio.enabled != cfg.audio.enabled
+                    || old.audio.ignored_apps != cfg.audio.ignored_apps
+                    || old.audio.show_artwork != cfg.audio.show_artwork
+            });
+            // Join old producers before publishing the configuration boundary. All earlier
+            // messages are consumed before the UI clears profile-specific state.
+            if restart {
+                drop(listener.take());
+                drop(scanner.take());
+                selection = (None, None);
+                active = false;
+            }
+            if restart_limits {
+                drop(quota.take());
+            }
+            if restart_audio {
+                drop(media.take());
+            }
+            connected = online;
+            if cfg.recovered {
+                status = "Damaged settings archived. Defaults restored.";
+            }
+            if cfg.read_only() {
+                status = "Newer settings version. Read only.";
+            }
+            out.post(Change::Config(Box::new(cfg.clone()), connected, status));
+            if let Some(profile) = profile.filter(|_| online) {
+                if listener.is_none() {
+                    let p = out.clone();
+                    listener = Listener::start_live(move |event| {
+                        p.post(Change::Hook(event, Instant::now()))
+                    })
+                    .ok();
+                    if listener.is_none() {
+                        out.post(Change::Error("Claude event listener unavailable"));
+                    }
+                }
+                if scanner.is_none() {
+                    let p = out.clone();
+                    scanner =
+                        Transcripts::start(profile.clone(), move |u| p.post(Change::Usage(u))).ok();
+                    if let Some(s) = &scanner {
+                        s.select(selection.0.as_deref(), selection.1);
+                    } else {
+                        out.post(Change::Error("Token history unavailable"));
+                    }
+                }
+                if quota.is_none() {
+                    let cli = connection::find_cli(cfg.claude.cli_path.as_deref());
+                    let p = out.clone();
+                    quota = Quota::start(profile, cli, cfg.claude.thresholds.clone(), move |q| {
+                        p.post(Change::Limits(q))
+                    })
+                    .ok();
+                    if let Some(q) = &quota {
+                        q.send(QuotaCommand::Activity(active));
+                    } else {
+                        out.post(Change::Error("Limit updates unavailable"));
+                    }
+                }
+            }
+            if cfg.audio.enabled && media.is_none() {
+                let p = out.clone();
+                media = Media::start(
+                    cfg.audio.ignored_apps.clone(),
+                    cfg.audio.show_artwork,
+                    move |m| p.post(Change::Audio(m)),
+                )
+                .ok();
+                if let Some(m) = &media {
+                    m.send(MediaCommand::ArtworkSize(art));
+                    m.send(MediaCommand::Visible(visible));
+                }
+            }
+            previous = Some(cfg);
+        }
+        let cmd = match rx.recv_timeout(check.saturating_duration_since(Instant::now())) {
+            Ok(cmd) => cmd,
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(_) => break,
+        };
+        match cmd {
+            Command::Reload => reload = true,
+            Command::Settings => {
+                if settings().is_err() {
+                    out.post(Change::Error("Cannot open Zenlid Settings"));
+                }
+            }
+            Command::Sound => {
+                // SAFETY: This system sound alias is static and needs no caller-owned audio buffer.
+                unsafe {
+                    let _ = PlaySoundW(
+                        w!("SystemNotification"),
+                        None,
+                        SND_ALIAS | SND_ASYNC | SND_NODEFAULT,
+                    );
+                }
+            }
+            Command::ClockChanged => {
+                if let Some(s) = &scanner {
+                    s.refresh();
+                }
+            }
+            Command::Resume => {
+                if let Some(m) = &media {
+                    m.send(MediaCommand::Resume);
+                }
+                if let Some(s) = &scanner {
+                    s.refresh();
+                }
+                if let Some(q) = &quota {
+                    q.send(QuotaCommand::Resume);
+                }
+            }
+            Command::Visible(v) => {
+                visible = v;
+                if let Some(m) = &media {
+                    m.send(MediaCommand::Visible(v));
+                }
+            }
+            Command::Artwork(edge) => {
+                art = edge;
+                if let Some(m) = &media {
+                    m.send(MediaCommand::ArtworkSize(edge));
+                }
+            }
+            Command::Media(generation, cmd) => {
+                if let Some(m) = &media {
+                    m.send_for(generation, cmd);
+                }
+            }
+            Command::Quota(cmd) => {
+                if matches!(cmd, QuotaCommand::StatusLine(_)) && !fallback {
+                    continue;
+                }
+                if let QuotaCommand::Activity(v) = &cmd {
+                    active = *v;
+                }
+                if let Some(q) = &quota {
+                    q.send(cmd);
+                }
+            }
+            Command::Select(id, reset) => {
+                selection = (id, reset);
+                if let Some(s) = &scanner {
+                    s.select(selection.0.as_deref(), reset);
+                }
+            }
+            Command::Diagnostics(d) => {
+                if let Some(dir) = &local
+                    && let Ok(bytes) = serde_json::to_vec(&d)
+                {
+                    let tmp = dir.join("status.json.tmp");
+                    if fs::create_dir_all(dir).is_ok() && fs::write(&tmp, bytes).is_ok() {
+                        let _ = fs::rename(tmp, dir.join("status.json"));
+                    }
+                }
+            }
+        }
+    }
+}

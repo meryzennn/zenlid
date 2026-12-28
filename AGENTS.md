@@ -4,8 +4,11 @@ Berlaku di seluruh repo. Gunakan [PRD](PRD-Zenlid.md) untuk tujuan dan aturan pr
 
 ## Sebelum mengubah kode
 
+- Pada setiap prompt dan sesi Zenlid, jalankan perintah terminal lewat RTK untuk menghemat token. Gunakan `rtk <perintah>` jika didukung, atau `rtk proxy <perintah>` untuk perintah lain dan keluaran yang harus utuh. Alat baca, edit dan navigasi kode bawaan tetap digunakan langsung.
+
 - Periksa status kerja dan instruksi yang berlaku pada folder sasaran. Pertahankan perubahan pengguna.
-- Pilih tugas dari fase aktif. Awalnya Fase 0. Ikuti [urutan pembuktian](docs/FASE-0.md). Selesaikan lingkup yang diminta, tanpa memulai fase berikutnya sampai syarat keluar terbukti dan pemilik menyetujuinya.
+- Pemilik membuka pengembangan seluruh v0.1 (A1–A7) sambil [pembuktian Fase 0](docs/FASE-0.md) berjalan. Ini bukan kelulusan Fase 0, izin rilis, atau izin memulai v0.5.
+- Untuk permintaan melanjutkan pengembangan, kerjakan tugas siap berikutnya di [roadmap](docs/ROADMAP.md) tanpa meminta konfirmasi per patch. Jika satu tugas terhambat, lanjutkan bagian independen. Satukan bukti yang menunggu pemilik dalam [checklist](docs/temuan.md#checklist-menunggu-pemilik). Hormati permintaan yang lingkupnya lebih sempit atau dihentikan.
 - Baca bagian terkait saja. Keputusan berlabel **usulan** harus tetap dapat ditinjau. Jangan mengubah default produk yang belum disetujui secara diam-diam.
 - Gunakan Rust stable MSVC x64. Teks UI, identifier, dan komentar kode menggunakan bahasa Inggris. Dokumentasi proyek memakai bahasa Indonesia.
 

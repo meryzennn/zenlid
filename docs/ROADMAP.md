@@ -2,13 +2,13 @@
 
 [Beranda](../README.md) · [PRD](../PRD-Zenlid.md) · [Daftar pengujian](PENGUJIAN.md)
 
-Status awal seluruh pekerjaan implementasi adalah **belum dimulai**. Nomor 1.6 menunjuk revisi dokumen. Versi rilis aplikasi pertama yang direncanakan adalah v0.1.
+Pengembangan v0.1 (A1–A7) berjalan bersamaan dengan pembuktian Fase 0 sesuai [K21](KEPUTUSAN.md). Kerjakan bagian yang siap sambil menunggu bukti pengguna. Nomor 1.6 menunjuk revisi dokumen, bukan versi aplikasi.
 
 ## Fase 0 · Buktikan risiko utama
 
 Urutan lengkap dan kriteria per tugas ada di [panduan Fase 0](FASE-0.md). Sesudah P0-01, jalur data P0-02/03 dan visual P0-04/05 dapat diuji terpisah. Keduanya bertemu di P0-06.
 
-**Syarat lanjut** mencakup kuota yang terbaca tanpa mengakses kredensial, hook terminal dan Desktop lokal yang terbukti, animasi mulus pada 165 Hz, dan private working set di bawah 30 MB setelah satu jam diam. Catat CPU, selisih terhadap [O01](PERFORMA.md) dan kelayakan sumber data. Pemilik meninjau hasil sebelum v0.1.
+**Syarat keluar Fase 0** mencakup kuota yang terbaca tanpa mengakses kredensial, hook terminal dan Desktop lokal yang terbukti, animasi adaptif mulus pada monitor 165 Hz, dan private working set di bawah 30 MB setelah satu jam diam. Catat CPU, selisih terhadap [O01](PERFORMA.md) dan kelayakan sumber data. Pemilik meninjau hasil sebelum rilis.
 
 ## Riset 1.5 · Penilaian per host
 

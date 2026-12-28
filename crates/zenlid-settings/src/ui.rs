@@ -1,0 +1,415 @@
+mod form;
+mod skin;
+
+use crate::actions::{self, Action, Outcome};
+use form::Form;
+use std::{
+    cell::RefCell,
+    io,
+    sync::mpsc::{self, Receiver},
+    thread,
+};
+use windows::{
+    Win32::{
+        Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM},
+        Graphics::Gdi::HDC,
+        System::LibraryLoader::GetModuleHandleW,
+        UI::{
+            Controls::DRAWITEMSTRUCT,
+            HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext},
+            Input::KeyboardAndMouse::{GetFocus, SetFocus, VK_RETURN},
+            WindowsAndMessaging::*,
+        },
+    },
+    core::{Error, HSTRING, PCWSTR, Result, w},
+};
+use zenlid_core::config::Config;
+
+const CLASS: PCWSTR = w!("Zenlid.Settings");
+const TITLE: PCWSTR = w!("Zenlid Settings");
+const COMPLETED: u32 = WM_APP + 1;
+const LAYOUT: u32 = WM_APP + 2;
+
+// State never leaves the owning GUI thread. Native control callbacks can be reentrant.
+thread_local! { static UI: RefCell<Option<Settings>> = const { RefCell::new(None) }; }
+
+struct Settings {
+    hwnd: HWND,
+    form: Form,
+    fonts: skin::Fonts,
+    page: i32,
+    current: Option<Box<Config>>,
+    startup: Option<bool>,
+    pending: Option<Receiver<io::Result<Outcome>>>,
+}
+
+impl Settings {
+    fn writable(&self) -> bool {
+        self.current.as_ref().is_some_and(|cfg| !cfg.read_only())
+    }
+
+    fn start(&mut self, action: Action, progress: &str) {
+        let (tx, rx) = mpsc::sync_channel(1);
+        let window = self.hwnd.0 as usize;
+        let worker = thread::Builder::new()
+            .name("settings-io".into())
+            .spawn(move || {
+                if tx.send(action.execute()).is_ok() {
+                    // SAFETY: No data or pointers cross this message. Close waits for the pending reply.
+                    unsafe {
+                        let _ =
+                            PostMessageW(Some(HWND(window as _)), COMPLETED, WPARAM(0), LPARAM(0));
+                    }
+                }
+            });
+        match worker {
+            Ok(_) => {
+                self.pending = Some(rx);
+                self.form
+                    .enable(self.writable(), self.startup.is_some(), true);
+                self.form.set(form::MESSAGE, progress);
+            }
+            Err(error) => self.error(&error),
+        }
+    }
+
+    fn error(&self, error: &io::Error) {
+        let reason = actions::clean(&error.to_string());
+        self.form.set(form::MESSAGE, &reason);
+        if reason.chars().count() > 96 {
+            // SAFETY: The window owns this modal dialog, and the error is plain text.
+            unsafe {
+                MessageBoxW(Some(self.hwnd), &HSTRING::from(reason), TITLE, MB_ICONERROR);
+            }
+        }
+    }
+
+    fn inspect(&mut self, check_version: bool) {
+        match self.form.cli() {
+            Ok(cli) => self.start(
+                Action::Inspect { cli, check_version },
+                "Checking Claude Code…",
+            ),
+            Err(invalid) => self.page = self.form.invalid(invalid),
+        }
+    }
+
+    fn completed(&mut self) {
+        let Some(rx) = &self.pending else { return };
+        let Ok(result) = rx.try_recv() else { return };
+        self.pending = None;
+        match result {
+            Err(error) => self.error(&error),
+            Ok(Outcome::Loaded(cfg, startup)) => {
+                self.startup = startup.as_ref().ok().copied();
+                self.form.load(&cfg, self.startup);
+                if cfg.read_only() {
+                    self.form.set(
+                        form::MESSAGE,
+                        "Newer settings version. Read only; update Zenlid to view its values.",
+                    );
+                } else if cfg.recovered {
+                    self.form.set(
+                        form::MESSAGE,
+                        "Damaged settings archived as config.broken*.json. Defaults restored.",
+                    );
+                } else if let Err(error) = startup {
+                    self.error(&error);
+                } else {
+                    self.form.set(
+                        form::MESSAGE,
+                        "Save applies changes to the notch without restarting.",
+                    );
+                }
+                self.current = Some(cfg);
+                if self.page == form::CLAUDE && self.writable() {
+                    self.inspect(false);
+                }
+            }
+            Ok(Outcome::Saved(cfg, startup)) => {
+                self.startup = startup.or(self.startup);
+                let reconnect = self.current.as_ref().is_some_and(|old| {
+                    old.claude.statusline_fallback != cfg.claude.statusline_fallback
+                });
+                self.current = Some(cfg);
+                if reconnect {
+                    self.form.set(
+                        form::MESSAGE,
+                        "Saved. Use Disconnect, then Connect to change the installed status line.",
+                    );
+                } else if self.page == form::CLAUDE {
+                    self.inspect(false);
+                } else {
+                    self.form.set(form::MESSAGE, "Settings saved.");
+                }
+            }
+            Ok(Outcome::Inspected(info)) => {
+                self.form.set(form::PATH, &info.path);
+                self.form
+                    .set(form::VERSION, &format!("Version: {}", info.version));
+                self.form.set(form::HOOKS, &info.hooks);
+                self.form.set(form::RECENT, &info.recent);
+                self.form.set(
+                    form::MESSAGE,
+                    if info.found {
+                        "Check version runs claude.exe --version. Save changes before connecting."
+                    } else {
+                        "Claude Code not found. Set its path or open the install guide."
+                    },
+                );
+            }
+            Ok(Outcome::HooksChanged) => {
+                let cli = self
+                    .current
+                    .as_ref()
+                    .and_then(|cfg| cfg.claude.cli_path.clone());
+                self.start(
+                    Action::Inspect {
+                        cli,
+                        check_version: false,
+                    },
+                    "Refreshing hook status…",
+                );
+            }
+            Ok(Outcome::Opened) => self.form.set(form::MESSAGE, "Opened in Windows."),
+        }
+        self.form.enable(
+            self.writable(),
+            self.startup.is_some(),
+            self.pending.is_some(),
+        );
+    }
+
+    fn confirm(&self, question: &str) -> bool {
+        // SAFETY: This owner and both strings remain valid for the synchronous dialog.
+        unsafe {
+            MessageBoxW(
+                Some(self.hwnd),
+                &HSTRING::from(question),
+                TITLE,
+                MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION,
+            ) == IDYES
+        }
+    }
+
+    fn discard(&self) -> bool {
+        let Some(original) = self.current.as_deref().filter(|cfg| !cfg.read_only()) else {
+            return true;
+        };
+        (self.form.startup_change(self.startup).is_none()
+            && self
+                .form
+                .draft(original, self.startup)
+                .is_ok_and(|draft| &draft == original))
+            || self.confirm("Discard unsaved changes?")
+    }
+
+    fn command(&mut self, id: i32) {
+        if self.pending.is_some() {
+            return;
+        }
+        match id {
+            id if id == IDCANCEL.0 => {
+                if self.discard() {
+                    // SAFETY: This is our top-level window on its creating thread, with no operation pending.
+                    unsafe { let _ = DestroyWindow(self.hwnd); }
+                }
+            }
+            form::GENERAL..=form::ABOUT => {
+                let leaving_claude = self.page == form::CLAUDE && id != form::CLAUDE;
+                self.page = id;
+                self.form.page(id);
+                if self.writable() {
+                    if id == form::CLAUDE {
+                        self.inspect(false);
+                    } else if leaving_claude {
+                        self.form.set(form::MESSAGE, "Save applies changes to the notch without restarting.");
+                    }
+                }
+            }
+            form::RELOAD if self.discard() => self.start(Action::Load, "Reloading settings…"),
+            form::LOGS => self.start(Action::OpenLogs, "Opening logs…"),
+            form::RELEASES => self.start(Action::Releases, "Opening GitHub…"),
+            form::GUIDE => self.start(Action::InstallGuide, "Opening the Claude Code guide…"),
+            form::CHECK if self.writable() => self.inspect(true),
+            form::SAVE | form::CONNECT if self.writable() => {
+                let Some(original) = self.current.as_deref() else { return };
+                let draft = match self.form.draft(original, self.startup) {
+                    Ok(draft) => draft,
+                    Err(invalid) => { self.page = self.form.invalid(invalid); return }
+                };
+                let startup_change = self.form.startup_change(self.startup);
+                if id == form::SAVE {
+                    self.start(Action::Save { previous: Box::new(original.clone()), draft: Box::new(draft), startup_change }, "Saving settings…");
+                } else if &draft != original || startup_change.is_some() {
+                    self.form.set(form::MESSAGE, "Save changes before connecting Claude Code.");
+                } else if !draft.agents.enabled || !draft.claude.enabled {
+                    self.form.set(form::MESSAGE, "Enable Agents and Claude Code, then save before connecting.");
+                } else {
+                    let extra = if draft.claude.statusline_fallback { " and the status line fallback" } else { "" };
+                    if self.confirm(&format!("Install Zenlid’s passive hooks{extra} in the current Claude Code profile?\n\nZenlid reads local token statistics. Checking usage can cause the Claude CLI to contact Claude services. Permissions stay in Claude Code.")) {
+                        self.start(Action::Connect { cli: draft.claude.cli_path, fallback: draft.claude.statusline_fallback }, "Connecting Claude Code…");
+                    }
+                }
+            }
+            form::DISCONNECT if self.writable() && self.confirm("Remove Zenlid’s hooks and status line from the current Claude Code profile?") => {
+                self.start(Action::Disconnect, "Disconnecting Claude Code…");
+            }
+            _ => {}
+        }
+    }
+}
+
+unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    // SAFETY: Win32 supplies the documented handles and temporary data for each message.
+    // Pointer parameters are used only within this call and never stored or sent to workers.
+    unsafe {
+        match msg {
+            WM_ERASEBKGND => {
+                skin::background(HDC(w.0 as _));
+                return LRESULT(1);
+            }
+            WM_CTLCOLORSTATIC | WM_CTLCOLORBTN | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
+                let brush = skin::control(
+                    HDC(w.0 as _),
+                    HWND(l.0 as _),
+                    matches!(msg, WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX),
+                );
+                return LRESULT(brush.0 as isize);
+            }
+            WM_DRAWITEM if l.0 != 0 => {
+                skin::button(&*(l.0 as *const DRAWITEMSTRUCT));
+                return LRESULT(1);
+            }
+            WM_DPICHANGED | WM_SETTINGCHANGE | WM_DISPLAYCHANGE => {
+                if msg == WM_DPICHANGED && l.0 != 0 {
+                    let rect = &*(l.0 as *const RECT);
+                    let _ = SetWindowPos(
+                        hwnd,
+                        None,
+                        rect.left,
+                        rect.top,
+                        rect.right - rect.left,
+                        rect.bottom - rect.top,
+                        SWP_NOACTIVATE | SWP_NOZORDER,
+                    );
+                }
+                let _ = PostMessageW(Some(hwnd), LAYOUT, WPARAM(0), LPARAM(0));
+            }
+            WM_COMMAND if w.0 >> 16 != BN_CLICKED as usize => return LRESULT(0),
+            WM_COMMAND | WM_CLOSE | COMPLETED | LAYOUT => {
+                UI.with(|slot| {
+                    let Ok(mut state) = slot.try_borrow_mut() else {
+                        return;
+                    };
+                    let Some(ui) = state.as_mut() else { return };
+                    match msg {
+                        COMPLETED => ui.completed(),
+                        LAYOUT => {
+                            if let Err(error) = ui.fonts.layout(hwnd, &ui.form, false) {
+                                ui.form.set(form::MESSAGE, &error.to_string());
+                            }
+                        }
+                        WM_CLOSE => ui.command(IDCANCEL.0),
+                        _ => ui.command((w.0 & 0xffff) as i32),
+                    }
+                });
+            }
+            WM_DESTROY => PostQuitMessage(0),
+            _ => return DefWindowProcW(hwnd, msg, w, l),
+        }
+        LRESULT(0)
+    }
+}
+
+pub fn run() -> Result<()> {
+    // SAFETY: DPI mode is selected before any HWND is created. The registered procedure stays
+    // live for the process, and this thread owns the window, controls and message queue.
+    unsafe {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)?;
+        if let Ok(existing) = FindWindowW(CLASS, TITLE) {
+            if IsIconic(existing).as_bool() {
+                let _ = ShowWindow(existing, SW_RESTORE);
+            }
+            let _ = SetForegroundWindow(existing);
+            return Ok(());
+        }
+        let instance = HINSTANCE(GetModuleHandleW(None)?.0);
+        let class = WNDCLASSW {
+            hInstance: instance,
+            hCursor: LoadCursorW(None, IDC_ARROW)?,
+            lpfnWndProc: Some(window_proc),
+            lpszClassName: CLASS,
+            ..Default::default()
+        };
+        if RegisterClassW(&class) == 0 {
+            return Err(Error::from_thread());
+        }
+        let hwnd = CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            CLASS,
+            TITLE,
+            skin::style(),
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            680,
+            520,
+            None,
+            None,
+            Some(instance),
+            None,
+        )?;
+        let form = Form::new(hwnd)?;
+        let mut fonts = skin::Fonts::default();
+        fonts.layout(hwnd, &form, true)?;
+        form.page(form::GENERAL);
+        let first = form.handle(form::GENERAL);
+        let mut ui = Settings {
+            hwnd,
+            form,
+            fonts,
+            page: form::GENERAL,
+            current: None,
+            startup: None,
+            pending: None,
+        };
+        ui.start(Action::Load, "Loading settings…");
+        UI.with(|slot| slot.replace(Some(ui)));
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = SetFocus(Some(first));
+        let mut msg = MSG::default();
+        loop {
+            match GetMessageW(&mut msg, None, 0, 0).0 {
+                -1 => return Err(Error::from_thread()),
+                0 => break,
+                _ => {}
+            }
+            if msg.message == WM_KEYDOWN && msg.wParam.0 == VK_RETURN.0 as usize {
+                let focus = GetFocus();
+                let id = GetDlgCtrlID(focus);
+                if matches!(
+                    id,
+                    form::GENERAL
+                        ..=form::ABOUT
+                            | form::SAVE
+                            | form::RELOAD
+                            | form::CONNECT
+                            | form::DISCONNECT
+                            | form::CHECK
+                            | form::GUIDE
+                            | form::LOGS
+                            | form::RELEASES
+                ) {
+                    SendMessageW(focus, BM_CLICK, None, None);
+                    continue;
+                }
+            }
+            if !IsDialogMessageW(hwnd, &msg).as_bool() {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        UI.with(|slot| slot.take());
+    }
+    Ok(())
+}

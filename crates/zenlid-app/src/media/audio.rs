@@ -1,0 +1,252 @@
+use std::ffi::OsString;
+use std::os::windows::ffi::OsStringExt;
+use std::path::PathBuf;
+use std::ptr;
+
+use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, S_FALSE, S_OK};
+use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
+use windows::Win32::Media::Audio::{
+    AudioSessionStateActive, AudioSessionStateExpired, DEVICE_STATE_ACTIVE, IAudioSessionControl2,
+    IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, eRender,
+};
+use windows::Win32::Storage::Packaging::Appx::{
+    APPLICATION_USER_MODEL_ID_MAX_LENGTH, GetApplicationUserModelId,
+};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
+use windows::Win32::System::Threading::{
+    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+};
+use windows::core::{Interface, PWSTR, Result};
+
+use super::MediaCommand;
+
+pub(super) struct Stream {
+    pub key: u64,
+    pub id: String,
+    pub path: PathBuf,
+    pub app_id: String,
+    pub active: bool,
+    pub peak: f32,
+    meter: Option<IAudioMeterInformation>,
+    volume: Option<ISimpleAudioVolume>,
+}
+
+impl Stream {
+    pub fn name(&self) -> &str {
+        self.path.file_stem().and_then(|s| s.to_str()).unwrap_or("")
+    }
+
+    pub fn matches(&self, source: &str) -> bool {
+        !source.is_empty()
+            && (source.eq_ignore_ascii_case(&self.app_id)
+                || self
+                    .path
+                    .to_str()
+                    .is_some_and(|p| p.eq_ignore_ascii_case(source))
+                || same_executable(self.name(), source))
+    }
+
+    pub fn sample(&mut self) {
+        self.peak = self
+            .meter
+            .as_ref()
+            .and_then(|meter| {
+                // SAFETY: The meter is queried from this session and stays on its MTA thread.
+                unsafe { meter.GetPeakValue().ok() }
+            })
+            .filter(|p| p.is_finite())
+            .unwrap_or(0.0)
+            .clamp(0.0, 1.0);
+    }
+
+    pub fn levels(&self) -> Option<(f32, bool)> {
+        let volume = self.volume.as_ref()?;
+        // SAFETY: Only ISimpleAudioVolume from this audio session, never an endpoint.
+        unsafe {
+            Some((
+                volume.GetMasterVolume().ok()?,
+                volume.GetMute().ok()?.as_bool(),
+            ))
+        }
+    }
+
+    pub fn adjust(&self, command: MediaCommand) {
+        let Some((level, muted)) = self.levels() else {
+            return;
+        };
+        let Some(volume) = &self.volume else { return };
+        // SAFETY: The caller revalidated the session instance. Null means no event context.
+        unsafe {
+            match command {
+                MediaCommand::Mute => {
+                    let _ = volume.SetMute(!muted, ptr::null());
+                }
+                MediaCommand::Volume(delta) if delta.is_finite() => {
+                    let _ = volume.SetMasterVolume((level + delta).clamp(0.0, 1.0), ptr::null());
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+pub(super) fn same_executable(name: &str, source: &str) -> bool {
+    fn stem(value: &str) -> &str {
+        match value.rsplit_once('.') {
+            Some((name, ext)) if ext.eq_ignore_ascii_case("exe") => name,
+            _ => value,
+        }
+    }
+    !name.is_empty() && stem(name).eq_ignore_ascii_case(stem(source))
+}
+
+fn process(pid: u32) -> Option<(PathBuf, String)> {
+    let mut path = [0u16; 32_768];
+    let mut path_len = path.len() as u32;
+    let mut app = [0u16; APPLICATION_USER_MODEL_ID_MAX_LENGTH as usize + 1];
+    let mut app_len = app.len() as u32;
+    // SAFETY: Both capacities are in UTF-16 units. The handle stays live for both queries
+    // and is closed before checking the results, including on query failure.
+    let (image, packaged) = unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let image = QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            PWSTR(path.as_mut_ptr()),
+            &mut path_len,
+        );
+        let packaged =
+            GetApplicationUserModelId(handle, &mut app_len, Some(PWSTR(app.as_mut_ptr())));
+        let _ = CloseHandle(handle);
+        (image, packaged)
+    };
+    image.ok()?;
+    let path = PathBuf::from(OsString::from_wide(&path[..path_len as usize]));
+    let id = if packaged == ERROR_SUCCESS {
+        String::from_utf16_lossy(&app[..app_len.saturating_sub(1) as usize])
+    } else {
+        String::new()
+    };
+    Some((path, id))
+}
+
+fn identify(control: &IAudioSessionControl2) -> Result<Option<Stream>> {
+    let mut pid = 0;
+    // SAFETY: The vtable belongs to this live interface; pid is writable. The generated
+    // GetProcessId wrapper loses AUDCLNT_S_NO_SINGLE_PROCESS, which must forbid writes.
+    let (state, single, id) = unsafe {
+        let state = control.GetState()?;
+        if state == AudioSessionStateExpired || control.IsSystemSoundsSession() != S_FALSE {
+            return Ok(None);
+        }
+        let status = (control.vtable().GetProcessId)(control.as_raw(), &mut pid);
+        status.ok()?;
+        let raw = control.GetSessionInstanceIdentifier()?;
+        let id = raw.to_string();
+        CoTaskMemFree(Some(raw.0.cast()));
+        (state, status == S_OK, id?)
+    };
+    let Some((path, app_id)) = process(pid) else {
+        return Ok(None);
+    };
+    let active = state == AudioSessionStateActive;
+    let mut stream = Stream {
+        key: 0,
+        id,
+        path,
+        app_id,
+        active,
+        peak: 0.0,
+        meter: active.then(|| control.cast().ok()).flatten(),
+        volume: single.then(|| control.cast().ok()).flatten(),
+    };
+    stream.sample();
+    Ok(Some(stream))
+}
+
+pub(super) fn enumerate(ignored: &[String]) -> Result<Vec<Stream>> {
+    let mut streams = Vec::new();
+    // SAFETY: The worker has initialized the MTA. Every index is bounded by its own
+    // collection; no Core Audio object is transferred to callbacks or the UI.
+    unsafe {
+        let devices: IMMDeviceEnumerator =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_INPROC_SERVER)?;
+        let outputs = devices.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+        for i in 0..outputs.GetCount()? {
+            let manager: IAudioSessionManager2 =
+                outputs.Item(i)?.Activate(CLSCTX_INPROC_SERVER, None)?;
+            let sessions = manager.GetSessionEnumerator()?;
+            for j in 0..sessions.GetCount()? {
+                let control = sessions.GetSession(j)?.cast()?;
+                if let Some(stream) = identify(&control)?
+                    && !ignored.iter().any(|app| stream.matches(app))
+                {
+                    streams.push(stream);
+                }
+            }
+        }
+    }
+    Ok(streams)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn peak_fallback_honors_manual_selection_but_never_guesses_a_volume_target() {
+        let stream = |key, name: &str, peak| Stream {
+            key,
+            id: key.to_string(),
+            path: name.into(),
+            app_id: String::new(),
+            active: true,
+            peak,
+            meter: None,
+            volume: None,
+        };
+        let mut sources = super::super::Sources::default();
+        sources
+            .streams
+            .extend([stream(1, "One.exe", 0.2), stream(2, "Two.exe", 0.8)]);
+        assert_eq!(sources.choose(0), Some(2));
+        sources.cycle(2);
+        assert_eq!(sources.choose(2), Some(1));
+        sources.streams.remove(0);
+        assert_eq!(sources.choose(1), Some(2));
+        assert!(sources.volume_target(2).is_some());
+        sources.streams.push(stream(3, "two.exe", 0.1));
+        assert!(sources.volume_target(2).is_none());
+    }
+
+    #[test]
+    fn only_exact_process_identities_match() {
+        let stream = Stream {
+            key: 1,
+            id: "s1".into(),
+            path: r"C:\Player\Player.exe".into(),
+            app_id: "Store_1!Player".into(),
+            active: true,
+            peak: 0.7,
+            meter: None,
+            volume: None,
+        };
+        for id in [
+            "player",
+            "Player.EXE",
+            "Store_1!Player",
+            r"C:\Player\Player.exe",
+        ] {
+            assert!(stream.matches(id), "{id}");
+        }
+        for id in [
+            "",
+            "play",
+            "NotPlayer",
+            "Store_2!Player",
+            r"D:\Other\Player.exe",
+        ] {
+            assert!(!stream.matches(id), "{id}");
+        }
+    }
+}

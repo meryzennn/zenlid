@@ -1,0 +1,326 @@
+//! Blocking operations run only on the worker, never inside the window procedure.
+
+use serde::Deserialize;
+use std::{
+    env, fs,
+    io::{self, Read},
+    path::PathBuf,
+    time::{SystemTime, UNIX_EPOCH},
+};
+use windows::{
+    Win32::{
+        Foundation::{ERROR_FILE_NOT_FOUND, LPARAM, WPARAM},
+        System::Registry::{
+            HKEY_CURRENT_USER, REG_SZ, RRF_NOEXPAND, RRF_RT_REG_SZ, RegDeleteKeyValueW,
+            RegGetValueW, RegSetKeyValueW,
+        },
+        UI::{
+            Shell::ShellExecuteW,
+            WindowsAndMessaging::{
+                FindWindowW, PostMessageW, RegisterWindowMessageW, SW_SHOWNORMAL,
+            },
+        },
+    },
+    core::{HSTRING, PCWSTR, w},
+};
+use zenlid_core::config::Config;
+use zenlid_hook::{config, connection};
+
+pub enum Action {
+    Load,
+    Save {
+        previous: Box<Config>,
+        draft: Box<Config>,
+        startup_change: Option<bool>,
+    },
+    Inspect {
+        cli: Option<String>,
+        check_version: bool,
+    },
+    Connect {
+        cli: Option<String>,
+        fallback: bool,
+    },
+    Disconnect,
+    OpenLogs,
+    InstallGuide,
+    Releases,
+}
+
+pub enum Outcome {
+    Loaded(Box<Config>, io::Result<bool>),
+    Saved(Box<Config>, Option<bool>),
+    Inspected(Diagnostics),
+    HooksChanged,
+    Opened,
+}
+
+impl Action {
+    pub fn execute(self) -> io::Result<Outcome> {
+        match self {
+            Self::Load => Ok(Outcome::Loaded(Box::new(config::load()?), startup(None))),
+            Self::Save {
+                previous,
+                mut draft,
+                startup_change,
+            } => {
+                draft.validate()?;
+                let restore = if let Some(enable) = startup_change {
+                    let was_enabled = startup(Some(enable))?;
+                    (was_enabled != enable).then_some(was_enabled)
+                } else {
+                    None
+                };
+                if let Err(error) = config::save_if_unchanged(&previous, &draft) {
+                    if let Some(was_enabled) = restore
+                        && startup(Some(was_enabled)).is_err()
+                    {
+                        return Err(io::Error::other(format!(
+                            "{error} Check Windows startup: the previous entry could not be restored."
+                        )));
+                    }
+                    return Err(error);
+                }
+                draft.recovered = false;
+                notify();
+                Ok(Outcome::Saved(draft, startup_change))
+            }
+            Self::Inspect { cli, check_version } => Ok(Outcome::Inspected(Diagnostics::read(
+                cli.as_deref(),
+                check_version,
+            ))),
+            Self::Connect { cli, fallback } => {
+                let exe = connection::find_cli(cli.as_deref()).ok_or_else(|| {
+                    io::Error::other(
+                        "Claude Code was not found. Install it or set the path to claude.exe.",
+                    )
+                })?;
+                connection::connect(&exe, fallback)?;
+                notify();
+                Ok(Outcome::HooksChanged)
+            }
+            Self::Disconnect => {
+                connection::disconnect()?;
+                notify();
+                Ok(Outcome::HooksChanged)
+            }
+            Self::OpenLogs => {
+                let logs = local()?.join("logs");
+                fs::create_dir_all(&logs)?;
+                open(&HSTRING::from(logs.as_path()))
+            }
+            Self::InstallGuide => open(w!("https://code.claude.com/docs/en/setup")),
+            Self::Releases => open(w!("https://github.com/meryzennn/zenlid/releases")),
+        }
+    }
+}
+
+fn notify() {
+    // SAFETY: Static class, title and registered-message strings; no pointers cross processes.
+    unsafe {
+        let message = RegisterWindowMessageW(w!("Zenlid.Config.Changed"));
+        if message != 0
+            && let Ok(hwnd) = FindWindowW(w!("Zenlid.Preview"), w!("Zenlid Preview"))
+        {
+            let _ = PostMessageW(Some(hwnd), message, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+fn local() -> io::Result<PathBuf> {
+    env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .map(|p| p.join("Zenlid"))
+        .ok_or_else(|| io::Error::other("Windows Local AppData is unavailable."))
+}
+
+fn open(target: impl windows::core::Param<PCWSTR>) -> io::Result<Outcome> {
+    // SAFETY: Callers supply only fixed HTTPS destinations or the local logs directory, with no arguments.
+    let result = unsafe { ShellExecuteW(None, w!("open"), target, None, None, SW_SHOWNORMAL) };
+    if result.0 as isize <= 32 {
+        return Err(io::Error::other("Windows could not open this location."));
+    }
+    Ok(Outcome::Opened)
+}
+
+// Writes only after an explicit change. Never change another installation's Run command.
+fn startup(change: Option<bool>) -> io::Result<bool> {
+    const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+    const NAME: PCWSTR = w!("Zenlid");
+    let app = env::current_exe()?.with_file_name("zenlid.exe");
+    let app_path = app
+        .to_str()
+        .ok_or_else(|| io::Error::other("Invalid Zenlid path."))?;
+    let command = HSTRING::from(format!("\"{app_path}\""));
+    let size = ((command.len() + 1) * 2) as u32;
+    let mut data = [0u16; 261];
+    let mut bytes = size_of_val(&data) as u32;
+    // SAFETY: HKCU is predefined. The read buffer has `bytes` bytes, and the write includes the trailing NUL.
+    unsafe {
+        let result = RegGetValueW(
+            HKEY_CURRENT_USER,
+            RUN,
+            NAME,
+            RRF_RT_REG_SZ | RRF_NOEXPAND,
+            None,
+            Some(data.as_mut_ptr().cast()),
+            Some(&mut bytes),
+        );
+        let installed = result != ERROR_FILE_NOT_FOUND;
+        if installed {
+            result.ok().map_err(io::Error::other)?;
+            if bytes != size || data.get(..command.len()) != Some(&command[..]) {
+                return Err(io::Error::other(
+                    "A different startup command uses the name Zenlid. Nothing changed.",
+                ));
+            }
+        }
+        match change {
+            Some(true) if !installed => {
+                if !app.is_file() || command.len() > 260 {
+                    return Err(io::Error::other(
+                        "Windows startup needs zenlid.exe beside Settings and a path under 260 characters.",
+                    ));
+                }
+                RegSetKeyValueW(
+                    HKEY_CURRENT_USER,
+                    RUN,
+                    NAME,
+                    REG_SZ.0,
+                    Some(command.as_ptr().cast()),
+                    size,
+                )
+                .ok()
+                .map_err(io::Error::other)?;
+            }
+            Some(false) if installed => RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, NAME)
+                .ok()
+                .map_err(io::Error::other)?,
+            _ => {}
+        }
+        Ok(installed)
+    }
+}
+
+pub struct Diagnostics {
+    pub path: String,
+    pub version: String,
+    pub hooks: String,
+    pub recent: String,
+    pub found: bool,
+}
+
+impl Diagnostics {
+    fn read(configured: Option<&str>, check_version: bool) -> Self {
+        let cli = connection::find_cli(configured);
+        let connected = connection::is_connected();
+        let hooks = if connected {
+            "Connected"
+        } else {
+            "Not connected"
+        };
+        let fallback = if connection::statusline_installed() {
+            "installed"
+        } else {
+            "off"
+        };
+        let version = match cli.as_deref() {
+            Some(exe) if check_version => match connection::version(exe) {
+                Ok(version) => clean(&version),
+                Err(error) => format!("Check failed: {}", clean(&error.to_string())),
+            },
+            Some(_) => "Not checked".into(),
+            None => "Unavailable".into(),
+        };
+        Self {
+            path: cli
+                .as_ref()
+                .map(|p| clean(&p.to_string_lossy()))
+                .unwrap_or_else(|| "Claude Code not found".into()),
+            found: cli.is_some(),
+            version,
+            hooks: format!("Hooks: {hooks}   ·   Status line: {fallback}"),
+            recent: recent_status().unwrap_or_else(|| {
+                "Last event: —\r\nLast limits: —  ·  No local diagnostics".into()
+            }),
+        }
+    }
+}
+
+pub fn clean(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control() && !matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')).collect()
+}
+
+#[derive(Deserialize)]
+struct Status {
+    last_event_source: Option<String>,
+    last_event_at: Option<i64>,
+    last_limits_at: Option<i64>,
+    limits_status: Option<String>,
+}
+
+fn recent_status() -> Option<String> {
+    let file = fs::File::open(local().ok()?.join("status.json")).ok()?;
+    let status: Status = serde_json::from_reader((&file).take(16 * 1024)).ok()?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
+    let limits = status.limits_status.as_deref().filter(|s| !s.is_empty());
+    let last_limits = if status.last_limits_at.is_none() {
+        let modified = file
+            .metadata()
+            .ok()?
+            .modified()
+            .ok()?
+            .duration_since(UNIX_EPOCH)
+            .ok()?;
+        match limits.filter(|_| (0..=900).contains(&(now - modified.as_secs() as i64))) {
+            Some(reason) => format!("—  ·  {}", clean(reason)),
+            None => "—".into(),
+        }
+    } else {
+        age(now, status.last_limits_at, Some(limits.unwrap_or("Read")))
+    };
+    Some(format!(
+        "Last event: {}\r\nLast limits: {last_limits}",
+        age(
+            now,
+            status.last_event_at,
+            status.last_event_source.as_deref()
+        )
+    ))
+}
+
+fn age(now: i64, time: Option<i64>, label: Option<&str>) -> String {
+    let Some(time) = time.filter(|t| (1..=now).contains(t)) else {
+        return "—".into();
+    };
+    let seconds = now - time;
+    let age = match seconds {
+        0..60 => format!("{seconds}s ago"),
+        60..3600 => format!("{}m ago", seconds / 60),
+        _ => format!("{}h ago", seconds / 3600),
+    };
+    if seconds > 6 * 3600 {
+        return format!("—  ·  {age} (expired)");
+    }
+    let stale = if seconds > 900 { " (stale)" } else { "" };
+    format!("{}  ·  {age}{stale}", clean(label.unwrap_or("Unknown")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn diagnostics_do_not_imply_freshness_for_expired_or_future_data() {
+        assert_eq!(age(30000, Some(30001), Some("Online")), "—");
+        assert_eq!(
+            age(30000, Some(1), Some("Online")),
+            "—  ·  8h ago (expired)"
+        );
+        assert_eq!(
+            age(30000, Some(29000), Some("C\u{202e}LI\r\n")),
+            "CLI  ·  16m ago (stale)"
+        );
+    }
+}

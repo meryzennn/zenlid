@@ -98,7 +98,7 @@ mod tests {
     fn shape_at_identical_times_agrees_across_refresh_rates() {
         let time = Duration::from_millis(213);
         let reference = simulate(60, time);
-        for hz in [100, 165] {
+        for hz in [30, 50, 55, 72, 75] {
             let other = simulate(hz, time);
             for (reference, other) in reference.position.into_iter().zip(other.position) {
                 assert!((reference - other).abs() < 0.1);
@@ -108,7 +108,7 @@ mod tests {
 
     #[test]
     fn retarget_keeps_position_and_velocity_then_settles() {
-        let mut motion = simulate(165, Duration::from_millis(120));
+        let mut motion = simulate(55, Duration::from_millis(120));
         let before = (motion.position, motion.velocity);
         motion.retarget(NotchMode::Notice);
         assert_eq!((motion.position, motion.velocity), before);

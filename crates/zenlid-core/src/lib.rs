@@ -3,22 +3,51 @@
 #![forbid(unsafe_code)]
 
 mod claude;
+pub mod claude_settings;
+pub mod config;
 mod demo_event;
 mod demo_sessions;
+mod limits;
 mod motion;
+mod notices;
+pub mod tokens;
 
 pub use claude::{
-    ClaudeRow, ClaudeSessions, ClaudeSnapshot, ClaudeStatus, ClaudeTool, encode_claude_hook,
+    ClaudeRow, ClaudeSessions, ClaudeSnapshot, ClaudeStatus, ClaudeTool, SessionNotice,
+    encode_claude_hook, valid_claude_message,
 };
 pub use demo_event::{DemoEvent, MAX_EVENT_BYTES};
-pub use demo_sessions::{CARD_TRANSITION_MS, DEMO_SESSIONS, DemoSession, DemoSessions, card_frame};
+pub use demo_sessions::{
+    CARD_TRANSITION_MS, CardFrame, DEMO_SESSIONS, DemoSession, DemoSessions, card_frame,
+};
+pub use limits::{
+    Freshness, LimitAlert, LimitAlertKind, LimitReport, LimitSource, LimitWindow, Limits, Meter,
+    Reading, parse_status_line, parse_usage_line,
+};
 pub use motion::NotchMotion;
+pub use notices::{Notice, NoticeQueue};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotchMode {
     Compact,
     Notice,
     Expanded,
+    /// The shorter panel used for empty pages.
+    ExpandedEmpty,
+    /// Live panel with space for the selected session, meters and session list.
+    Agents,
+    Music,
+}
+
+impl NotchMode {
+    /// Returns whether this mode shows an interactive panel.
+    #[must_use]
+    pub const fn is_panel(self) -> bool {
+        matches!(
+            self,
+            Self::Expanded | Self::ExpandedEmpty | Self::Agents | Self::Music
+        )
+    }
 }
 
 /// Returns width, height and bottom corner radius in physical pixels.
@@ -32,6 +61,9 @@ impl NotchMode {
             Self::Compact => [440.0, 32.0, 14.0],
             Self::Notice => [480.0, 72.0, 22.0],
             Self::Expanded => [540.0, 304.0, 22.0],
+            Self::ExpandedEmpty => [540.0, 234.0, 22.0],
+            Self::Agents => [540.0, 420.0, 22.0],
+            Self::Music => [540.0, 280.0, 22.0],
         }
     }
 }
@@ -46,10 +78,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn notch_dimensions_scale_all_three_shapes() {
+    fn notch_dimensions_scale_all_shapes() {
         assert_eq!(notch_dimensions(NotchMode::Compact, 96), (440, 32, 14));
         assert_eq!(notch_dimensions(NotchMode::Compact, 120), (550, 40, 18));
         assert_eq!(notch_dimensions(NotchMode::Notice, 144), (720, 108, 33));
         assert_eq!(notch_dimensions(NotchMode::Expanded, 144), (810, 456, 33));
+        assert_eq!(
+            notch_dimensions(NotchMode::ExpandedEmpty, 144),
+            (810, 351, 33)
+        );
     }
 }

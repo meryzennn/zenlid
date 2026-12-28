@@ -80,10 +80,18 @@ impl Watcher {
                 GetWindowThreadProcessId(active, None)
             };
             self.watch_geometry(thread);
-            if thread == 0
-                || active == hwnd
+            thread != 0 && Self::is_fullscreen(active, hwnd, bounds)
+        }
+    }
+
+    fn is_fullscreen(active: HWND, hwnd: HWND, bounds: RECT) -> bool {
+        // SAFETY: Both HWNDs are queried, not retained. All output buffers are
+        // local and a disappearing foreground window fails the visibility checks.
+        unsafe {
+            if active == hwnd
                 || active == GetDesktopWindow()
                 || active == GetShellWindow()
+                || is_desktop_worker(active)
                 || !IsWindowVisible(active).as_bool()
                 || IsIconic(active).as_bool()
                 || MonitorFromWindow(active, MONITOR_DEFAULTTONULL)
@@ -202,6 +210,17 @@ unsafe extern "system" fn window_event(
     }
 }
 
+/// Focus on the desktop can land on a captionless `WorkerW` spanning every monitor.
+fn is_desktop_worker(window: HWND) -> bool {
+    let mut class = [0u16; 16];
+    // SAFETY: Windows writes at most the buffer length and tolerates a dead HWND.
+    let length = unsafe { GetClassNameW(window, &mut class) };
+    class[..length.unsigned_abs() as usize]
+        .iter()
+        .copied()
+        .eq("WorkerW".encode_utf16())
+}
+
 fn covers_monitor(frame: RECT, monitor: RECT) -> bool {
     frame.left <= monitor.left
         && frame.top <= monitor.top
@@ -268,6 +287,118 @@ mod tests {
             },
             screen
         ));
+    }
+
+    #[test]
+    fn borderless_window_only_suppresses_the_notch_on_its_own_monitor() {
+        use windows::{
+            Win32::Foundation::LRESULT,
+            Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR},
+            core::{BOOL, w},
+        };
+
+        unsafe extern "system" fn collect(
+            _: HMONITOR,
+            _: HDC,
+            rect: *mut RECT,
+            data: LPARAM,
+        ) -> BOOL {
+            // SAFETY: Enumeration is synchronous. The pointer comes from the
+            // exclusive vector below, and Windows supplies one valid monitor rect.
+            unsafe { (*(data.0 as *mut Vec<RECT>)).push(*rect) };
+            BOOL(1)
+        }
+
+        let mut monitors = Vec::<RECT>::new();
+        // SAFETY: The callback borrows the vector only during enumeration. Both
+        // test windows live on this thread and are never activated or made opaque.
+        unsafe {
+            EnumDisplayMonitors(
+                None,
+                None,
+                Some(collect),
+                LPARAM((&raw mut monitors) as isize),
+            )
+            .ok()
+            .unwrap();
+            let primary = *monitors.iter().find(|m| m.left == 0 && m.top == 0).unwrap();
+            let create = || {
+                CreateWindowExW(
+                    WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED,
+                    w!("STATIC"),
+                    w!("Zenlid visibility test"),
+                    WS_POPUP,
+                    0,
+                    0,
+                    1,
+                    1,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap()
+            };
+            let notch = create();
+            let app = create();
+            SetLayeredWindowAttributes(app, Default::default(), 0, LWA_ALPHA).unwrap();
+            let check = |screen: RECT, expected| {
+                SetWindowPos(
+                    app,
+                    None,
+                    screen.left,
+                    screen.top,
+                    screen.right - screen.left,
+                    screen.bottom - screen.top,
+                    SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW,
+                )
+                .unwrap();
+                assert_eq!(
+                    Watcher::is_fullscreen(app, notch, primary),
+                    expected,
+                    "{screen:?}"
+                );
+            };
+            for monitor in monitors {
+                check(monitor, monitor == primary);
+            }
+            check(
+                RECT {
+                    bottom: primary.bottom - 1,
+                    ..primary
+                },
+                false,
+            );
+
+            unsafe extern "system" fn plain(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+                // SAFETY: Forwards the arguments Windows supplied, unchanged.
+                unsafe { DefWindowProcW(h, m, w, l) }
+            }
+            RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(plain),
+                lpszClassName: w!("WorkerW"),
+                ..Default::default()
+            });
+            let desktop = CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED,
+                w!("WorkerW"),
+                w!(""),
+                WS_POPUP | WS_VISIBLE,
+                primary.left,
+                primary.top,
+                primary.right - primary.left,
+                primary.bottom - primary.top,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            assert!(!Watcher::is_fullscreen(desktop, notch, primary));
+            DestroyWindow(desktop).unwrap();
+            DestroyWindow(app).unwrap();
+            DestroyWindow(notch).unwrap();
+        }
     }
 
     #[test]

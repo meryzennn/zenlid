@@ -40,7 +40,8 @@ use windows::{
 };
 use zenlid_core::{ClaudeSessions, ClaudeSnapshot, DemoEvent, MAX_EVENT_BYTES, encode_claude_hook};
 
-use crate::user::user_sid;
+use crate::{connection::profile_dir, user::user_sid};
+use zenlid_core::{LimitReport, LimitWindow, Reading, parse_status_line};
 
 const READ_TIMEOUT_MS: u32 = 200;
 const WRITE_TIMEOUT_MS: u32 = 50;
@@ -54,9 +55,36 @@ pub enum Update {
     Claude(ClaudeSnapshot),
 }
 
+pub enum LiveEvent {
+    Hook(Vec<u8>),
+    StatusLine(Vec<Reading>),
+}
+
+const STATUS_PREFIX: &[u8] = b"limits-v1:";
+
+fn live_event(bytes: &[u8]) -> Option<LiveEvent> {
+    if let Some(json) = bytes.strip_prefix(STATUS_PREFIX) {
+        let readings: Vec<Reading> = serde_json::from_slice(json).ok()?;
+        if !(1..=2).contains(&readings.len())
+            || readings.iter().any(|r| {
+                !matches!(r.window, LimitWindow::FiveHour | LimitWindow::Weekly)
+                    || !(0.0..=100.0).contains(&r.used_percent)
+                    || r.resets_at
+                        .is_some_and(|t| !(1..=253402300799).contains(&t))
+            })
+            || (readings.len() == 2 && readings[0].window == readings[1].window)
+        {
+            return None;
+        }
+        return Some(LiveEvent::StatusLine(readings));
+    }
+    zenlid_core::valid_claude_message(bytes).then(|| LiveEvent::Hook(bytes.to_vec()))
+}
+
 enum Inbox {
     Demo(Option<DemoEvent>),
     Claude(ClaudeSessions),
+    Live(Box<dyn Fn(LiveEvent) + Send>),
 }
 
 impl Inbox {
@@ -70,6 +98,12 @@ impl Inbox {
                 true
             }
             Self::Claude(sessions) => sessions.receive(bytes, Instant::now()),
+            Self::Live(publish) => {
+                if let Some(event) = live_event(bytes) {
+                    publish(event);
+                }
+                false
+            }
         }
     }
 }
@@ -93,6 +127,15 @@ impl Listener {
             &claude_pipe_name(&sid)?,
             &sid,
             Inbox::Claude(ClaudeSessions::default()),
+        )
+    }
+
+    pub fn start_live(publish: impl Fn(LiveEvent) + Send + 'static) -> Result<Self> {
+        let sid = user_sid()?;
+        Self::start_named(
+            &active_pipe_name(&sid)?,
+            &sid,
+            Inbox::Live(Box::new(publish)),
         )
     }
 
@@ -136,6 +179,7 @@ impl Listener {
     pub fn take_event(&self, page: u8) -> Option<Update> {
         match &mut *self.inbox.lock().unwrap() {
             Inbox::Demo(latest) => latest.take().map(Update::Demo),
+            Inbox::Live(_) => None,
             Inbox::Claude(sessions) => {
                 Some(Update::Claude(sessions.snapshot(Instant::now(), page)))
             }
@@ -189,11 +233,43 @@ fn claude_pipe_name(sid: &str) -> Result<HSTRING> {
     pipe_name(sid, &format!("claude-{id}"))
 }
 
-pub fn send_claude(unix_ms: u64) -> Result<()> {
+fn active_pipe_name(sid: &str) -> Result<HSTRING> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    if let Ok(name) = claude_pipe_name(sid) {
+        return Ok(name);
+    }
+    let profile = profile_dir().ok_or_else(|| Error::new(E_FAIL, "No active Claude profile"))?;
+    // The hash separates profiles, not users. The pipe's DACL enforces ownership.
+    let mut hasher = DefaultHasher::new();
+    profile.to_string_lossy().to_lowercase().hash(&mut hasher);
+    pipe_name(sid, &format!("live-{:016x}", hasher.finish()))
+}
+
+pub fn send_statusline(input: &[u8]) -> Result<()> {
+    let Ok(text) = std::str::from_utf8(input) else {
+        return Ok(());
+    };
+    let LimitReport::Meters { readings, .. } = parse_status_line(text) else {
+        return Ok(());
+    };
+    if readings.is_empty() {
+        return Ok(());
+    }
+    let mut packet = STATUS_PREFIX.to_vec();
+    serde_json::to_writer(&mut packet, &readings)
+        .map_err(|_| Error::new(E_FAIL, "Invalid usage data"))?;
+    deliver_claude(
+        &active_pipe_name(&user_sid()?)?,
+        Instant::now() + HOOK_BUDGET,
+        move || Some(packet),
+    )
+}
+
+pub fn send_claude(event_counter: u64) -> Result<()> {
     use std::io::{self, IsTerminal, Read};
 
     let deadline = Instant::now() + HOOK_BUDGET;
-    let name = claude_pipe_name(&user_sid()?)?;
+    let name = active_pipe_name(&user_sid()?)?;
     let stdin = io::stdin();
     if stdin.is_terminal() {
         return Ok(());
@@ -209,7 +285,7 @@ pub fn send_claude(unix_ms: u64) -> Result<()> {
         if input.len() > MAX_INPUT {
             return None;
         }
-        encode_claude_hook(&input, unix_ms)
+        encode_claude_hook(&input, event_counter)
     })
 }
 
@@ -436,6 +512,20 @@ mod tests {
     use super::*;
 
     const TEST_TIMEOUT_MS: u32 = 2000;
+
+    #[test]
+    fn live_channel_rejects_free_form_data_and_invalid_limits() {
+        assert!(live_event(b"{\"prompt\":\"private\"}\n").is_none());
+        let packet = |percent| {
+            format!(
+                "limits-v1:[{{\"window\":\"five_hour\",\"used_percent\":{percent},\"resets_at\":null}}]"
+            )
+        };
+        assert!(live_event(packet(101).as_bytes()).is_none());
+        assert!(
+            matches!(live_event(packet(80).as_bytes()), Some(LiveEvent::StatusLine(r)) if r[0].used_percent==80.0)
+        );
+    }
 
     fn test_listener(scenario: &str, inbox: Inbox) -> (Listener, HSTRING) {
         let sid = user_sid().unwrap();

@@ -57,6 +57,7 @@ Fullscreen menjadi kondisi terpisah yang menyembunyikan seluruh keadaan di atas 
 
 1. Hover mulai ketika pointer masuk bentuk tertutup. Keluar sebelum 200 ms membatalkan pembukaan. Klik langsung membatalkan timer hover dan membuka tujuan klik.
 2. Keluar dari panel memulai penundaan 400 ms. Masuk kembali, drag slider atau menu aktif membatalkan hitung mundur. Setelah drag selesai, periksa kembali posisi pointer.
+   Perubahan skala atau tata letak layar tidak mengulang hitung mundur selama posisi pointer terhadap bentuk notch masih sama.
 3. Kabar biasa kedaluwarsa setelah 6 detik di luar area hover. Kabar izin tidak hilang karena timer biasa. Jangan mempertahankan tombol keputusan setelah permintaan tidak valid.
 4. Jendela tidak mengambil fokus. Esc hanya bila ada jalur input lokal yang sah. Uji klik di luar tanpa mencegat klik aplikasi lain. Bila belum andal, gunakan perilaku keluar 400 ms dan catat batasannya.
 5. Klik menu sekunder menampilkan `Settings`, `Pause for 1 hour` dan `Quit`. Usulan untuk Pause adalah menghentikan tampilan dan bunyi sementara. Jangan menahan permintaan pada host. Sediakan tindakan Resume yang bisa ditemukan sebelum menerapkannya.

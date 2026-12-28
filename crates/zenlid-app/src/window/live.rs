@@ -1,0 +1,377 @@
+use super::*;
+use crate::{
+    dashboard::{LIST_TOP, ROW, SLIDE, TIMELINE},
+    media::MediaCommand,
+    quota::QuotaCommand,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
+
+const BENCHMARK: PCWSTR = w!("Zenlid.Benchmark");
+
+impl Preview {
+    pub(super) fn benchmark(self) -> bool {
+        matches!(
+            self,
+            Self::BenchmarkIdle | Self::BenchmarkWorking | Self::BenchmarkPanel
+        )
+    }
+    pub(super) fn fixed(self) -> bool {
+        self == Self::Idle || self.benchmark()
+    }
+}
+impl Notch {
+    pub(super) fn send(&self, cmd: Command) {
+        if let Some(d) = &self.dashboard {
+            d.borrow().send(cmd);
+        }
+    }
+    pub(super) fn update_live(&self, hwnd: HWND, drain: bool) -> Result<()> {
+        let Some(cell) = &self.dashboard else {
+            return Ok(());
+        };
+        let layout = {
+            let mut d = cell.borrow_mut();
+            let old = (
+                d.config.display.scale,
+                d.config.display.offset_top,
+                d.pill(),
+                d.config.general.hide_in_fullscreen,
+            );
+            if drain && !d.drain(!self.hidden.get()) {
+                return Ok(());
+            }
+            self.page.set(d.page(self.page.get()));
+            d.update(
+                Instant::now(),
+                self.mode.get(),
+                self.tracking_mouse.get(),
+                self.animate.get() && !self.hidden.get(),
+            );
+            old != (
+                d.config.display.scale,
+                d.config.display.offset_top,
+                d.pill(),
+                d.config.general.hide_in_fullscreen,
+            )
+        };
+        let target = if self.mode.get().is_panel() {
+            self.panel_mode()
+        } else {
+            self.resting_mode()
+        };
+        if target != self.mode.get() {
+            self.change_mode(hwnd, target)?;
+        }
+        if layout {
+            self.refresh_layout(hwnd)?;
+        }
+        if !self.hidden.get() {
+            // SAFETY: The live window is owned by the current message loop.
+            unsafe {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+        }
+        Ok(())
+    }
+    pub(super) fn live_animation(&self) -> bool {
+        self.dashboard.as_ref().is_some_and(|cell| {
+            let d = cell.borrow();
+            d.rotation.is_some() || d.slide.is_some()
+        })
+    }
+    pub(super) fn live_frame(&self, hwnd: HWND, now: Instant) -> Result<()> {
+        if !self.live_animation() {
+            return Ok(());
+        }
+        if let Some(cell) = &self.dashboard {
+            let mut d = cell.borrow_mut();
+            if d.slide
+                .is_some_and(|(_, start)| now.duration_since(start) >= SLIDE)
+            {
+                d.slide = None;
+            }
+            if d.rotation.is_some_and(|(_, start)| {
+                now.duration_since(start)
+                    >= Duration::from_millis(d.config.agents.transition_ms.into())
+            }) {
+                d.rotation = None;
+            }
+        }
+        self.update_live(hwnd, false)
+    }
+    pub(super) fn mark_workload(&self, hwnd: HWND, ring: bool) -> Result<()> {
+        if !self.preview.benchmark() {
+            return Ok(());
+        }
+        if self.hidden.get() {
+            // SAFETY: This is the numeric workload property on our live window.
+            unsafe {
+                let _ = RemovePropW(hwnd, BENCHMARK);
+            }
+            return Ok(());
+        }
+        let active = self
+            .dashboard
+            .as_ref()
+            .is_some_and(|d| d.borrow().working());
+        let id = match (self.preview, self.mode.get(), active, ring) {
+            (Preview::BenchmarkIdle, NotchMode::Compact, false, false) => 1,
+            (Preview::BenchmarkWorking, NotchMode::Compact, true, true) => 2,
+            (Preview::BenchmarkPanel, NotchMode::Agents, _, _) => 3,
+            _ => 0,
+        };
+        // SAFETY: Property data is a numeric workload code, never a dereferenced pointer.
+        unsafe {
+            if id == 0 {
+                let _ = RemovePropW(hwnd, BENCHMARK);
+            } else {
+                SetPropW(
+                    hwnd,
+                    BENCHMARK,
+                    Some(HANDLE(std::ptr::without_provenance_mut(id))),
+                )?;
+            }
+        }
+        Ok(())
+    }
+    fn navigate(&self, hwnd: HWND, page: Page) -> Result<()> {
+        if let Some(cell) = &self.dashboard {
+            let mut d = cell.borrow_mut();
+            let old = self.page.replace(d.page(page));
+            if old != self.page.get() && self.mode.get().is_panel() && self.animate.get() {
+                d.slide = Some((old, Instant::now()));
+            }
+            d.hover = None;
+        }
+        self.change_mode(hwnd, self.panel_mode())?;
+        self.update_live(hwnd, false)
+    }
+    pub(super) fn live_action(&self, hwnd: HWND, action: Action) -> Result<()> {
+        let Some(cell) = &self.dashboard else {
+            return Ok(());
+        };
+        match action {
+            Action::Page(page) => return self.navigate(hwnd, page),
+            Action::Open(id) => {
+                if let Some(id) = id {
+                    let mut d = cell.borrow_mut();
+                    if d.row(id).is_none() {
+                        return Ok(());
+                    }
+                    d.front = Some(id);
+                }
+                return self.navigate(hwnd, Page::Agents);
+            }
+            Action::Banner(id) => {
+                {
+                    let mut d = cell.borrow_mut();
+                    if id != d.banner_id {
+                        return Ok(());
+                    }
+                    d.offset = 0;
+                    if let Some(zenlid_core::Notice::Session(n)) = d.notice.as_ref() {
+                        let session = match *n {
+                            zenlid_core::SessionNotice::Permission { session, .. }
+                            | zenlid_core::SessionNotice::Done { session, .. }
+                            | zenlid_core::SessionNotice::Failed { session } => session,
+                        };
+                        if d.row(session).is_some() {
+                            d.front = Some(session);
+                        }
+                    }
+                }
+                return self.navigate(hwnd, Page::Agents);
+            }
+            Action::Select(id) => cell.borrow_mut().select(id, false),
+            Action::Pin(id) => cell.borrow_mut().select(id, true),
+            Action::List(steps) => cell.borrow_mut().list_step(steps),
+            Action::Refresh => self.send(Command::Quota(QuotaCommand::Manual)),
+            Action::Settings => self.send(Command::Settings),
+            Action::Player(g, c) => cell.borrow().player(g, c),
+        }
+        self.update_live(hwnd, false)
+    }
+    pub(super) fn seeking(&self) -> bool {
+        matches!(
+            self.pressed.get(),
+            Some((Target::Live(Action::Player(_, Control::Seek)), _))
+        )
+    }
+    pub(super) fn press_live(&self, hwnd: HWND, l: LPARAM) -> Result<()> {
+        if self.seeking() {
+            // SAFETY: Capture is scoped to a pointer drag on our own live window.
+            unsafe {
+                let _ = SetCapture(hwnd);
+            }
+            return self.live_pointer(hwnd, l);
+        }
+        Ok(())
+    }
+    pub(super) fn release_seek(&self, hwnd: HWND, l: LPARAM) -> Result<()> {
+        self.live_pointer(hwnd, l)?;
+        if let Some((Target::Live(Action::Player(g, Control::Seek)), _)) = self.pressed.take()
+            && let Some(cell) = &self.dashboard
+        {
+            let mut d = cell.borrow_mut();
+            if let Some(seconds) = d.seek.take()
+                && d.audio.generation == g
+                && d.audio.can_seek
+            {
+                d.send(Command::Media(g, MediaCommand::Seek(seconds)));
+            }
+        }
+        // SAFETY: The press has ended and no state is borrowed across capture notifications.
+        unsafe {
+            let _ = ReleaseCapture();
+        }
+        self.refresh_hover(hwnd, pointer_inside(hwnd));
+        self.update_live(hwnd, false)
+    }
+    pub(super) fn live_pointer(&self, hwnd: HWND, l: LPARAM) -> Result<()> {
+        let Some(cell) = &self.dashboard else {
+            return Ok(());
+        };
+        let (x, y) = self.content_point(l.0 as i16 as i32, (l.0 >> 16) as i16 as i32);
+        let mut d = cell.borrow_mut();
+        let hover = (self.mode.get().is_panel()
+            && self.page.get() == Page::Agents
+            && (83.0..174.0).contains(&y)
+            && (18.0..522.0).contains(&x))
+        .then_some(((x - 18.0) / 126.0) as usize);
+        let mut repaint = d.hover != hover;
+        d.hover = hover;
+        if self.seeking()
+            && let Some(end) = d.audio.duration
+        {
+            d.seek = Some(
+                f64::from(((x - TIMELINE.start) / (TIMELINE.end - TIMELINE.start)).clamp(0.0, 1.0))
+                    * end,
+            );
+            repaint = true;
+        }
+        drop(d);
+        if repaint {
+            self.update_live(hwnd, false)?;
+        }
+        Ok(())
+    }
+    pub(super) fn live_scroll(
+        &self,
+        hwnd: HWND,
+        x: f32,
+        y: f32,
+        delta: i32,
+        previous: Option<WheelGesture>,
+        now: Instant,
+    ) -> Result<()> {
+        let Some(cell) = &self.dashboard else {
+            return Ok(());
+        };
+        let mode = self.mode.get();
+        let target = if mode == NotchMode::Music && x >= 416.0 && (78.0..116.0).contains(&y) {
+            WheelTarget::Volume
+        } else if mode == NotchMode::Agents && (LIST_TOP..LIST_TOP + 5.0 * ROW).contains(&y) {
+            WheelTarget::ClaudePages
+        } else if mode == NotchMode::Compact && x >= 246.0 {
+            WheelTarget::Sessions
+        } else if mode.is_panel() {
+            WheelTarget::Tabs
+        } else {
+            return Ok(());
+        };
+        let (gesture, steps) = WheelGesture::advance(previous, target, delta, now);
+        self.wheel.set(Some(gesture));
+        if steps == 0 {
+            return Ok(());
+        }
+        match target {
+            WheelTarget::Volume => {
+                let d = cell.borrow();
+                if d.audio.volume.is_some() {
+                    d.send(Command::Media(
+                        d.audio.generation,
+                        MediaCommand::Volume(-0.05 * steps as f32),
+                    ));
+                }
+            }
+            WheelTarget::ClaudePages => cell.borrow_mut().list_step(steps),
+            WheelTarget::Sessions => cell.borrow_mut().step(steps, now, false),
+            WheelTarget::Tabs if steps % 2 != 0 => {
+                let next = cell.borrow().tabs().find(|p| *p != self.page.get());
+                if let Some(page) = next {
+                    return self.navigate(hwnd, page);
+                }
+            }
+            _ => {}
+        }
+        self.update_live(hwnd, false)
+    }
+    pub(super) fn tray(&self, hwnd: HWND, event: u32) -> Result<()> {
+        if !matches!(event, WM_LBUTTONUP | WM_RBUTTONUP) {
+            return Ok(());
+        }
+        // SAFETY: The user clicked our tray icon. Foreground lets the menu close on an
+        // outside click and lets Settings come to the front.
+        unsafe {
+            let _ = SetForegroundWindow(hwnd);
+        }
+        if event == WM_RBUTTONUP {
+            return self.menu(hwnd);
+        }
+        self.send(Command::Settings);
+        Ok(())
+    }
+    pub(super) fn menu(&self, hwnd: HWND) -> Result<()> {
+        self.cancel_timer(hwnd);
+        let Some(cell) = &self.dashboard else {
+            return Ok(());
+        };
+        let paused = cell.borrow().paused.is_some();
+        let mut point = POINT::default();
+        // SAFETY: All labels are static. TrackPopupMenu returns an integer command; the
+        // menu remains owned here until the modal operation has ended.
+        let choice = unsafe {
+            GetCursorPos(&mut point)?;
+            let menu = CreatePopupMenu()?;
+            let selected = (|| -> Result<i32> {
+                AppendMenuW(menu, MF_STRING, 1, w!("Settings"))?;
+                AppendMenuW(
+                    menu,
+                    MF_STRING,
+                    2,
+                    if paused {
+                        w!("Resume")
+                    } else {
+                        w!("Pause for 1 hour")
+                    },
+                )?;
+                AppendMenuW(menu, MF_STRING, 3, w!("Quit"))?;
+                Ok(TrackPopupMenu(
+                    menu,
+                    TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+                    point.x,
+                    point.y,
+                    None,
+                    hwnd,
+                    None,
+                )
+                .0)
+            })();
+            let _ = DestroyMenu(menu);
+            selected?
+        };
+        match choice {
+            1 => self.send(Command::Settings),
+            2 => {
+                let mut d = cell.borrow_mut();
+                d.paused = (!paused).then(|| Instant::now() + Duration::from_secs(3600));
+                d.cancel_motion();
+            }
+            // SAFETY: This menu belongs to the window on this thread; state borrows ended above.
+            3 => return unsafe { DestroyWindow(hwnd) },
+            _ => {}
+        }
+        self.refresh_hover(hwnd, pointer_inside(hwnd));
+        self.update_live(hwnd, false)
+    }
+}

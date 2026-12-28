@@ -1,15 +1,15 @@
 [workspace]
-members = ["crates/zenlid-core", "crates/zenlid-app", "crates/zenlid-hook"]
+members = ["crates/zenlid-core", "crates/zenlid-app", "crates/zenlid-hook", "crates/zenlid-settings"]
 resolver = "3"
 
 [workspace.package]
 edition = "2024"
-version = "0.0.0"
+version = "0.1.0-dev"
 publish = false
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
 windows = "0.62.2"
 zenlid-core = { path = "crates/zenlid-core" }
 zenlid-hook = { path = "crates/zenlid-hook" }
@@ -22,3 +22,13 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# The hook runs on each Claude event. Keep its startup image under 500 KB.
+[profile.release.package.zenlid-hook]
+opt-level = "z"
+
+[profile.release.package.zenlid-core]
+opt-level = "z"
+
+[profile.release.package.serde_json]
+opt-level = "z"

@@ -55,3 +55,4 @@ Catat perubahan keputusan dengan tanggal, pilihan, alasan, dampak, bukti dan per
 | ID | Status | Dampak |
 | --- | --- | --- |
 | K20 | Arah pemilik | Notch hanya muncul di monitor utama Windows. Pilihan ikut kursor pada PRD dihapus |
+| K21 | Arah pemilik | Seluruh pengembangan v0.1 boleh berjalan tanpa menunggu uji manual Fase 0. Ini menggantikan pengecualian A1/A2 murni agar tugas independen tidak terhenti. Syarat keluar, persetujuan rilis dan isolasi profil uji tetap berlaku |

@@ -35,8 +35,20 @@
 1. Catat commit, build Windows, CPU, thread logis, GPU dan driver, RAM, skala, resolusi, refresh dan mode daya. Gunakan release x64, tanpa debugger. Catat juga host, versi adapter, penggunaan data sintetis atau nyata dan kebijakan refresh. Tutup alat pratinjau HTML saat menguji native.
 2. Jalankan kondisi pembanding dan ukur. Mulai ulang build untuk setiap run independen. Nyalakan hanya komponen yang ditetapkan skenario. Gunakan fixture dulu lalu ulangi dengan host yang telah disetujui. Ulangi O01 setelah buka-tutup panel agar cache yang tertinggal terlihat.
 3. Rekam minimal 60 menit dengan interval 1 detik per run. Ambil tiga run per skenario. Jika tiga run memenuhi kedua angka maka tandai lulus. Catat batas yang terlewati pada satu run sekalipun. Yang tidak terukur tetap berstatus belum diuji.
-4. Untuk refresh dan perubahan ukuran, ulangi buka-tutup 30 kali pada 60, 100 dan 165 Hz. Catat present interval p50, p95, p99 selama gerakan, jumlah frame tersendat dan apakah judul bergeser. Satu interval pada 165 Hz ≈ 6,06 ms. Render indikator 30 fps terpisah dari transisi yang mengikuti refresh.
+4. Untuk refresh dan perubahan ukuran, ulangi buka-tutup 30 kali pada monitor 60, 100 dan 165 Hz. Target adaptif masing-masing 60, 50 dan 55 fps. Catat present interval p50, p95, p99 selama gerakan, jumlah frame tersendat terhadap interval target dan apakah judul bergeser. Render indikator 30 fps terpisah dari transisi.
 5. Simpan hasil ringkas per run ke [benchmark.csv](benchmark.csv), satu baris untuk masing-masing cakupan `main` dan `total` bila diperlukan. Lampirkan lingkungan dan keputusan ke [temuan](temuan.md). Setelah kandidat rilis tersedia, periksa pertumbuhan memori, handle dan jumlah worker sesudah 24 jam.
+
+### Menjalankan beban sintetis v0.1
+
+Tutup Zenlid lebih dulu. Dari root repo, gunakan PowerShell setelah membangun rilis MSVC. Setiap direktori keluaran harus baru.
+
+```powershell
+foreach ($id in 'B01','B02','B03') {
+    .\tools\Measure-NotchIdle.ps1 -Scenario $id -Seconds 5 -OutputDirectory "$env:TEMP\zenlid-$id-$([guid]::NewGuid())"
+}
+```
+
+Lima detik hanya memeriksa jalur pengukuran. Untuk pengukuran penuh ganti `-Seconds 5` dengan `-Seconds 3600 -Runs 3`. `B01` menampilkan jam tanpa sesi aktif, `B02` satu sesi bekerja dengan cincin animasi Windows aktif, `B03` panel Agents dengan enam sesi. Ketiganya memakai renderer native tanpa akun, pemutar musik atau proses CLI. Jangan menyamakan hasilnya dengan beban host nyata. `workload_mismatch` berarti aplikasi tidak mengonfirmasi beban yang diminta. `primary_fullscreen` merupakan label classifier, bukan verifikasi mode aplikasi lain.
 
 ## 4. Jika O01 meleset
 

@@ -1,0 +1,21 @@
+{
+  "checked": "2026-12-29",
+  "source": "https://platform.claude.com/docs/en/about-claude/pricing#model-pricing",
+  "model_ids": "https://platform.claude.com/docs/en/about-claude/model-deprecations#model-status",
+  "cache_default": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching",
+  "unit": "milli-USD per million tokens (nano-USD per token), standard Claude API",
+  "rates": [
+    {"models":["claude-fable-5-2","claude-mythos-5-2"], "input":8000, "output":40000, "write_5m":10000, "write_1h":16000, "read":200},
+    {"models":["claude-fable-5-1","claude-mythos-5-1"], "input":10000, "output":50000, "write_5m":12500, "write_1h":20000, "read":250},
+    {"models":["claude-fable-5","claude-mythos-5"], "input":10000, "output":50000, "write_5m":12500, "write_1h":20000, "read":1000},
+    {"models":["claude-opus-5-6","claude-opus-5-5"], "input":4000, "output":20000, "write_5m":5000, "write_1h":8000, "read":200},
+    {"models":["claude-opus-5","claude-opus-4-8","claude-opus-4-7","claude-opus-4-6","claude-opus-4-5","claude-opus-4-5-20251101"], "input":5000, "output":25000, "write_5m":6250, "write_1h":10000, "read":500},
+    {"models":["claude-opus-4-1","claude-opus-4-1-20250805","claude-opus-4-0","claude-opus-4-20250514"], "input":15000, "output":75000, "write_5m":18750, "write_1h":30000, "read":1500},
+    {"models":["claude-sonnet-5-6","claude-sonnet-5-5"], "input":2000, "output":10000, "write_5m":2500, "write_1h":4000, "read":100},
+    {"models":["claude-sonnet-5"], "input":2000, "output":10000, "write_5m":2500, "write_1h":4000, "read":200},
+    {"models":["claude-sonnet-4-6","claude-sonnet-4-5","claude-sonnet-4-5-20250929","claude-sonnet-4-0","claude-sonnet-4-20250514"], "input":3000, "output":15000, "write_5m":3750, "write_1h":6000, "read":300},
+    {"models":["claude-haiku-5-5"], "input":100, "output":500, "write_5m":125, "write_1h":200, "read":10,
+      "long_prompt":{"above":100000, "input":500, "output":2500, "write_5m":625, "write_1h":1000, "read":50}},
+    {"models":["claude-haiku-4-5","claude-haiku-4-5-20251001"], "input":1000, "output":5000, "write_5m":1250, "write_1h":2000, "read":100}
+  ]
+}

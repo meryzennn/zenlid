@@ -1,4 +1,4 @@
-//! Passive Claude test events. Only anonymous session numbers leave the reducer.
+//! Passive Claude events. Keep host identifiers in memory only.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -43,6 +43,8 @@ struct Hook<'a> {
     agent_id: Option<&'a str>,
     tool_name: Option<&'a str>,
     notification_type: Option<&'a str>,
+    cwd: Option<String>,
+    error: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -95,6 +97,39 @@ struct Message<'a> {
     tool: Option<ClaudeTool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     notification_type: Option<Notification>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    project: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failure: Option<Failure>,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+enum Failure {
+    RateLimit,
+    Authentication,
+    Server,
+    Billing,
+    Other,
+}
+
+impl Failure {
+    fn label(self) -> &'static str {
+        match self {
+            Self::RateLimit => "Rate limit",
+            Self::Authentication => "Authentication error",
+            Self::Server => "Service unavailable",
+            Self::Billing => "Billing error",
+            Self::Other => "Claude error",
+        }
+    }
+}
+
+fn valid_project(name: &str) -> bool {
+    !matches!(name, "" | "." | "..")
+        && name.len() <= 96
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || " _.-()".contains(c))
 }
 
 fn valid_id(id: &str) -> bool {
@@ -118,8 +153,8 @@ fn valid_source(event: Event, agent_id: Option<&str>) -> bool {
     }
 }
 
-/// Discard all free-form host fields before IPC.
-pub fn encode_claude_hook(input: &[u8], unix_ms: u64) -> Option<Vec<u8>> {
+/// Keep at most a single validated folder name, never a path or free-form error.
+pub fn encode_claude_hook(input: &[u8], event_counter: u64) -> Option<Vec<u8>> {
     let hook: Hook<'_> = serde_json::from_str(std::str::from_utf8(input).ok()?).ok()?;
     let event = hook.hook_event_name;
     if !valid_id(hook.session_id) || !valid_source(event, hook.agent_id) {
@@ -135,13 +170,35 @@ pub fn encode_claude_hook(input: &[u8], unix_ms: u64) -> Option<Vec<u8>> {
     let tool = ClaudeTool::from_hook(&event, hook.tool_name);
     let mut bytes = serde_json::to_vec(&Message {
         v: 1,
-        at: unix_ms,
+        at: event_counter,
         event,
         session_id: hook.session_id,
         entrypoint: EntryPoint::Unknown,
         agent_id: hook.agent_id,
         tool,
         notification_type,
+        project: hook
+            .cwd
+            .as_deref()
+            .and_then(|path| {
+                path.trim_end_matches(['/', '\\'])
+                    .rsplit(['/', '\\'])
+                    .next()
+            })
+            .filter(|name| valid_project(name)),
+        failure: matches!(event, Event::StopFailure).then(|| {
+            match hook
+                .error
+                .as_ref()
+                .and_then(|e| e.as_str().or_else(|| e.get("type")?.as_str()))
+            {
+                Some("rate_limit" | "rate_limit_error") => Failure::RateLimit,
+                Some("authentication_error" | "authentication_failed") => Failure::Authentication,
+                Some("billing_error") => Failure::Billing,
+                Some("server_error" | "overloaded_error") => Failure::Server,
+                _ => Failure::Other,
+            }
+        }),
     })
     .ok()?;
     bytes.push(b'\n');
@@ -178,6 +235,24 @@ pub struct ClaudeSnapshot {
     pub overflow: bool,
 }
 
+/// Something worth announcing, raised once when a session changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionNotice {
+    Permission {
+        session: u64,
+        tool: Option<ClaudeTool>,
+    },
+    /// Only work longer than the configured minimum is announced (default: 30 seconds).
+    Done {
+        session: u64,
+        seconds: u64,
+    },
+    Failed {
+        session: u64,
+    },
+}
+
+const SHORT_WORK: Duration = Duration::from_secs(30);
 const SESSION_LIMIT: usize = 64;
 const AGENT_LIMIT: usize = 16;
 const PAGE_SIZE: usize = 3;
@@ -204,19 +279,23 @@ struct Request {
 
 struct Agent {
     id: Box<str>,
-    helper_ms: u64,
+    helper_at: u64,
     request: Option<Request>,
 }
 
 struct Session {
     id: Box<str>,
+    project: Option<Box<str>>,
+    failure: Option<Failure>,
+    fallback: bool,
     number: u64,
     status: ClaudeStatus,
     tool: Option<ClaudeTool>,
     order: u64,
     started: Option<Instant>,
     last_event: Instant,
-    helper_ms: u64,
+    helper_at: u64,
+    turn_at: u64,
     agents: Vec<Agent>,
 }
 
@@ -242,6 +321,10 @@ impl Session {
         self.shown().0
     }
 
+    fn requests(&self) -> usize {
+        self.agents.iter().filter(|a| a.request.is_some()).count()
+    }
+
     /// Returns whether the displayed state changed.
     fn receive_child(&mut self, id: &str, m: &Message<'_>, order: u64, now: Instant) -> bool {
         if self.status == ClaudeStatus::Working {
@@ -261,15 +344,15 @@ impl Session {
             }
             self.agents.push(Agent {
                 id: id.into(),
-                helper_ms: m.at,
+                helper_at: m.at,
                 request: None,
             });
             self.agents.last_mut().unwrap()
         };
-        if m.at < agent.helper_ms {
+        if m.at < agent.helper_at {
             return false;
         }
-        agent.helper_ms = m.at;
+        agent.helper_at = m.at;
         match (&agent.request, waiting) {
             (None, false) => return false,
             (Some(request), true) => {
@@ -326,7 +409,7 @@ impl Session {
 
 struct EndedSession {
     id: Box<str>,
-    ended_ms: u64,
+    ended_at: u64,
 }
 
 #[derive(Default)]
@@ -335,16 +418,94 @@ pub struct ClaudeSessions {
     ended: VecDeque<EndedSession>,
     sequence: u64,
     overflow: bool,
+    notices: Vec<SessionNotice>,
+    minimum: Option<Duration>,
+}
+
+pub fn valid_claude_message(bytes: &[u8]) -> bool {
+    decode(bytes).is_some()
+}
+
+fn decode(bytes: &[u8]) -> Option<Message<'_>> {
+    let line = bytes.strip_suffix(b"\n")?;
+    if bytes.len() > MAX_EVENT_BYTES || line.contains(&b'\n') || line.contains(&b'\r') {
+        return None;
+    }
+    let m = serde_json::from_slice::<Message<'_>>(line).ok()?;
+    (m.v == 1
+        && valid_id(m.session_id)
+        && valid_source(m.event, m.agent_id)
+        && m.project.is_none_or(valid_project)
+        && (m.failure.is_none() || matches!(m.event, Event::StopFailure))
+        && m.notification_type.is_some() == matches!(m.event, Event::Notification)
+        && matches!(
+            (&m.event, m.tool),
+            (_, None)
+                | (Event::PermissionRequest, _)
+                | (Event::PreToolUse, Some(ClaudeTool::AskUserQuestion))
+        ))
+    .then_some(m)
 }
 
 impl ClaudeSessions {
+    pub fn set_done_minimum(&mut self, seconds: u64) {
+        self.minimum = Some(Duration::from_secs(seconds));
+    }
+
+    pub fn session_id(&self, number: u64) -> Option<&str> {
+        self.sessions
+            .iter()
+            .find(|s| s.number == number)
+            .map(|s| s.id.as_ref())
+    }
+
+    pub fn project(&self, number: u64) -> Option<&str> {
+        self.sessions
+            .iter()
+            .find(|s| s.number == number)?
+            .project
+            .as_deref()
+    }
+
+    pub fn failure(&self, number: u64) -> Option<&'static str> {
+        self.sessions
+            .iter()
+            .find(|s| s.number == number)?
+            .failure
+            .map(Failure::label)
+    }
+
+    /// In the priority order established by the most recent snapshot.
+    pub fn rows(&self, now: Instant) -> impl Iterator<Item = ClaudeRow> + '_ {
+        self.sessions.iter().map(move |s| s.row(now))
+    }
+
+    /// Returns the announcements raised since the previous call, oldest first.
+    pub fn take_notices(&mut self) -> Vec<SessionNotice> {
+        std::mem::take(&mut self.notices)
+    }
+
+    #[must_use]
+    pub fn is_waiting(&self, number: u64) -> bool {
+        self.sessions
+            .iter()
+            .any(|s| s.number == number && s.status() == ClaudeStatus::Waiting)
+    }
+
+    fn notify(&mut self, notice: SessionNotice) {
+        if self.notices.len() == SESSION_LIMIT {
+            self.notices.remove(0);
+        }
+        self.notices.push(notice);
+    }
+
     // Keep only the ID and closing boundary. Even an end received before the
     // first visible event must prevent a delayed hook from creating a row.
     fn end(&mut self, index: Option<usize>, id: &str, at: u64) -> bool {
         let id = if let Some(index) = index {
             self.sessions.remove(index).id
         } else if let Some(closed) = self.ended.iter_mut().find(|s| s.id.as_ref() == id) {
-            closed.ended_ms = closed.ended_ms.max(at);
+            closed.ended_at = closed.ended_at.max(at);
             return false;
         } else {
             id.into()
@@ -352,49 +513,59 @@ impl ClaudeSessions {
         if self.ended.len() == SESSION_LIMIT {
             self.ended.pop_front();
         }
-        self.ended.push_back(EndedSession { id, ended_ms: at });
+        self.ended.push_back(EndedSession { id, ended_at: at });
         index.is_some()
     }
 
-    /// Helper timestamps reject older deliveries within one session. Receiver
+    /// Event counters reject older deliveries within one session. Receiver
     /// order breaks ties and sets queue priority; only `now` drives durations.
     pub fn receive(&mut self, bytes: &[u8], now: Instant) -> bool {
-        let Some(line) = bytes.strip_suffix(b"\n") else {
+        let Some(m) = decode(bytes) else {
             return false;
         };
-        if bytes.len() > MAX_EVENT_BYTES || line.contains(&b'\n') || line.contains(&b'\r') {
-            return false;
-        }
-        let Ok(m) = serde_json::from_slice::<Message<'_>>(line) else {
-            return false;
-        };
-        if m.v != 1
-            || !valid_id(m.session_id)
-            || !valid_source(m.event, m.agent_id)
-            || m.notification_type.is_some() != matches!(m.event, Event::Notification)
-            || !matches!(
-                (&m.event, m.tool),
-                (_, None)
-                    | (Event::PermissionRequest, _)
-                    | (Event::PreToolUse, Some(ClaudeTool::AskUserQuestion))
-            )
-        {
-            return false;
-        }
         let index = self
             .sessions
             .iter()
             .position(|s| s.id.as_ref() == m.session_id);
         let new_turn = matches!(m.event, Event::UserPromptSubmit);
+        let resets_children = new_turn || matches!(m.event, Event::Interrupt);
         if let (Some(index), Some(agent)) = (index, m.agent_id) {
-            self.sequence += 1;
             let session = &mut self.sessions[index];
+            if m.at < session.turn_at {
+                return false;
+            }
+            self.sequence += 1;
             session.expire(now);
-            return session.receive_child(agent, &m, self.sequence, now);
+            let before = session.requests();
+            // A fallback notification already announced this dialog.
+            let announced = session.fallback;
+            let changed = session.receive_child(agent, &m, self.sequence, now);
+            if announced && session.requests() > before {
+                session.fallback = false;
+                session.status = ClaudeStatus::Working;
+                session.started.get_or_insert(now);
+                session.last_event = now;
+                if let Some(request) = session
+                    .agents
+                    .iter_mut()
+                    .find(|a| a.id.as_ref() == agent)
+                    .and_then(|a| a.request.as_mut())
+                {
+                    request.order = session.order;
+                }
+            }
+            if session.requests() > before && !announced {
+                let notice = SessionNotice::Permission {
+                    session: session.number,
+                    tool: m.tool,
+                };
+                self.notify(notice);
+            }
+            return changed;
         }
         if let Some(index) = index {
             let session = &self.sessions[index];
-            if m.at < session.helper_ms {
+            if m.at < session.helper_at {
                 return false;
             }
             if matches!(session.status, ClaudeStatus::Done | ClaudeStatus::Failed)
@@ -427,7 +598,7 @@ impl ClaudeSessions {
             None
         };
         if let Some(i) = closed
-            && (!new_turn || m.at <= self.ended[i].ended_ms)
+            && (!new_turn || m.at <= self.ended[i].ended_at)
         {
             return false;
         }
@@ -436,6 +607,11 @@ impl ClaudeSessions {
             let session = &mut self.sessions[index];
             let previous = session.status();
             session.expire(now);
+            if let Some(project) = m.project
+                && session.project.as_deref() != Some(project)
+            {
+                session.project = Some(project.into());
+            }
             // The host reports a subagent's dialog without its ID. The request is
             // already on the card and must be resolved by that subagent alone.
             if matches!(m.event, Event::Notification)
@@ -443,8 +619,9 @@ impl ClaudeSessions {
             {
                 return false;
             }
-            // A dialog blocks the prompt, so neither event leaves one open.
-            if new_turn || matches!(m.event, Event::Interrupt) {
+            // Ignore delayed child hooks from before this turn boundary.
+            if resets_children {
+                session.turn_at = m.at;
                 for agent in &mut session.agents {
                     agent.request = None;
                 }
@@ -457,7 +634,8 @@ impl ClaudeSessions {
                 if status == ClaudeStatus::Waiting && matches!(m.event, Event::Notification) {
                     return false;
                 }
-                session.helper_ms = m.at;
+                session.helper_at = m.at;
+                session.fallback = false;
                 if status == ClaudeStatus::Waiting && session.tool.is_none() && m.tool.is_some() {
                     session.tool = m.tool;
                     return true;
@@ -478,11 +656,35 @@ impl ClaudeSessions {
             if status == ClaudeStatus::Working {
                 session.started.get_or_insert(now);
             }
+            let number = session.number;
+            let notice = match status {
+                ClaudeStatus::Waiting if session.status != status => {
+                    Some(SessionNotice::Permission {
+                        session: number,
+                        tool: m.tool,
+                    })
+                }
+                ClaudeStatus::Done => session
+                    .started
+                    .map(|start| now.duration_since(start))
+                    .filter(|&worked| worked > self.minimum.unwrap_or(SHORT_WORK))
+                    .map(|worked| SessionNotice::Done {
+                        session: number,
+                        seconds: worked.as_secs(),
+                    }),
+                ClaudeStatus::Failed => Some(SessionNotice::Failed { session: number }),
+                _ => None,
+            };
             session.status = status;
-            session.helper_ms = m.at;
+            session.helper_at = m.at;
+            session.fallback = matches!(m.event, Event::Notification);
+            session.failure = m.failure;
             session.tool = m.tool;
             session.last_event = now;
             session.order = self.sequence;
+            if let Some(notice) = notice {
+                self.notify(notice);
+            }
         } else if self.sessions.len() < SESSION_LIMIT {
             let id = match closed {
                 Some(i) => self.ended.remove(i).unwrap().id,
@@ -490,20 +692,37 @@ impl ClaudeSessions {
             };
             let mut session = Session {
                 id,
+                project: m.project.map(Into::into),
+                failure: m.failure,
+                fallback: matches!(m.event, Event::Notification),
                 number: self.sequence,
                 status,
                 tool: m.agent_id.is_none().then_some(m.tool).flatten(),
                 order: self.sequence,
                 started: (status == ClaudeStatus::Working).then_some(now),
                 last_event: now,
-                helper_ms: m.at,
+                helper_at: m.at,
+                turn_at: if resets_children { m.at } else { 0 },
                 agents: Vec::new(),
             };
             if let Some(agent) = m.agent_id {
-                session.helper_ms = 0;
+                session.helper_at = 0;
                 session.receive_child(agent, &m, self.sequence, now);
             }
+            let notice = match session.status() {
+                ClaudeStatus::Waiting => Some(SessionNotice::Permission {
+                    session: session.number,
+                    tool: m.tool,
+                }),
+                ClaudeStatus::Failed => Some(SessionNotice::Failed {
+                    session: session.number,
+                }),
+                _ => None,
+            };
             self.sessions.push(session);
+            if let Some(notice) = notice {
+                self.notify(notice);
+            }
         } else if self.overflow {
             return false;
         } else {
@@ -583,7 +802,7 @@ mod tests {
             json,
             serde_json::json!({
                 "v": 1, "at": 42, "event": "PermissionRequest",
-                "session_id": "demo-a", "entrypoint": "unknown", "tool": "Bash"
+                "session_id": "demo-a", "entrypoint": "unknown", "tool": "Bash", "project": "demo"
             })
         );
         let mut sessions = ClaudeSessions::default();
@@ -890,6 +1109,26 @@ mod tests {
     }
 
     #[test]
+    fn resolving_child_after_fallback_clears_the_card_and_respects_custom_minimum() {
+        let mut sessions = ClaudeSessions::default();
+        let now = Instant::now();
+        sessions.set_done_minimum(1);
+        sessions.receive(&timed_event("Notification", "a", 1), now);
+        sessions.receive(&child("PermissionRequest", "Bash", "x", 2), now);
+        assert_eq!(sessions.take_notices().len(), 1);
+        sessions.receive(&child("PostToolUse", "Bash", "x", 3), now);
+        assert_eq!(sessions.snapshot(now, 0).waiting, 0);
+        sessions.receive(&timed_event("Stop", "a", 4), now + Duration::from_secs(2));
+        assert_eq!(
+            sessions.take_notices(),
+            [SessionNotice::Done {
+                session: 1,
+                seconds: 2
+            }]
+        );
+    }
+
+    #[test]
     fn child_request_waits_on_the_parent_until_that_child_moves_on() {
         let now = Instant::now();
         let mut sessions = ClaudeSessions::default();
@@ -942,6 +1181,32 @@ mod tests {
         sessions.receive(&timed_event("SessionEnd", "a", 10), later);
         assert!(!sessions.receive(&child("PermissionRequest", "Edit", "x", 11), later));
         assert_eq!(sessions.snapshot(later, 0).total, 0);
+    }
+
+    #[test]
+    fn delayed_child_requests_cannot_cross_turn_boundaries() {
+        let now = Instant::now();
+        let mut sessions = ClaudeSessions::default();
+        assert!(sessions.receive(&timed_event("UserPromptSubmit", "a", 10), now));
+        assert!(sessions.receive(&child("PermissionRequest", "Write", "x", 20), now));
+
+        assert!(sessions.receive(&timed_event("Interrupt", "a", 40), now));
+        let interrupted = sessions.snapshot(now, 0);
+        assert_eq!(interrupted.waiting, 0);
+        assert_eq!(interrupted.rows[0].unwrap().status, ClaudeStatus::Idle);
+        assert!(!sessions.receive(&child("PermissionRequest", "Write", "x", 30), now));
+        assert!(!sessions.receive(&child("PermissionRequest", "Write", "y", 35), now));
+        assert_eq!(sessions.snapshot(now, 0), interrupted);
+
+        assert!(sessions.receive(&timed_event("UserPromptSubmit", "a", 60), now));
+        sessions.receive(&timed_event("PostToolUse", "a", 80), now);
+        assert!(!sessions.receive(&child("PermissionRequest", "Write", "y", 50), now));
+        assert_eq!(sessions.snapshot(now, 0).waiting, 0);
+        // Within a turn, parent tool activity does not invalidate a child's request.
+        assert!(sessions.receive(&child("PermissionRequest", "Write", "y", 70), now));
+        let active = sessions.snapshot(now, 0);
+        assert_eq!((active.total, active.waiting), (1, 1));
+        assert_eq!(active.compact.unwrap().tool, Some(ClaudeTool::Write));
     }
 
     #[test]

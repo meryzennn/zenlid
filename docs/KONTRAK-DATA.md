@@ -65,20 +65,20 @@ Cadangan status line yang sudah dipangkas ke field relevan.
 
 ## 2. Hook pengamatan
 
-Satu pesan JSON UTF-8 diakhiri LF pada `\\.\pipe\zenlid-<SID pengguna>`. Contoh berikut adalah bentuk internal setelah pemilihan field. Jangan mengirim objek hook asli.
+Satu pesan event JSON UTF-8 diakhiri LF. Nama pipe memisahkan pengguna, sesi Windows dan profil Claude. Pipe menolak klien jarak jauh. Jangan mengirim objek hook asli. Kanal cadangan berawalan `limits-v1:` hanya menerima satu atau dua meter 5 jam/mingguan yang sudah disaring, bukan isi status line.
 
 ```json
-{"v":1,"at":1798344000000,"event":"PermissionRequest","session_id":"demo-01","cwd":"C:\\demo\\sample","tool":"Bash","summary":"Bash","entrypoint":"unknown"}
+{"v":1,"at":123456789,"event":"PermissionRequest","session_id":"demo-01","project":"sample","tool":"Bash","entrypoint":"unknown"}
 ```
 
 | Field | Aturan |
 | --- | --- |
-| `v`, `at` | Versi skema 1, waktu Unix milidetik. Jangan gunakan wall clock sebagai satu-satunya urutan event |
+| `v`, `at` | Versi skema 1; untuk hook Claude, `at` adalah counter QPC mentah yang monoton pada mesin dan boot yang sama. Bukan Unix time; hanya untuk urutan event, bukan durasi UI |
 | `session_id`, `event` | Wajib ada dan tidak kosong. Event berasal dari `hook_event_name` |
-| `entrypoint` | `cli`, `desktop` atau `unknown`. Pilih unknown jika tidak ada penanda terverifikasi |
-| `cwd`, `transcript_path` | Opsional, hanya jika dibutuhkan. Validasi lokasi di profil uji sebelum membaca transkrip. Tidak masuk log |
+| `entrypoint` | Hanya `unknown` sampai penanda host terverifikasi |
+| `project` | Nama folder terakhir yang lolos validasi, tanpa path. Tersembunyi di UI secara bawaan. Tidak masuk log. Pembaca transkrip tidak menggunakan path dari hook |
 | `agent_id`, `tool`, `notification_type` | Opsional. `tool` berasal dari `tool_name`. Pisahkan subagent dari induk |
-| `summary`, `error` | Label alat atau kategori kesalahan saja secara default. Jangan masukkan argumen mentah |
+| `failure` | Hanya kategori kesalahan pada `StopFailure`. Jangan masukkan argumen atau pesan kesalahan mentah |
 
 **Usulan batas** maksimal 16 KiB per pesan yang sudah dipilih. Bila pesan melampaui batas, kirim metadata minimum yang valid atau abaikan. Jangan memotong JSON di tengah byte. Abaikan versi yang belum dikenali. Helper pasif tetap keluar 0 tanpa output pada kegagalan.
 
@@ -93,6 +93,7 @@ Satu pesan JSON UTF-8 diakhiri LF pada `\\.\pipe\zenlid-<SID pengguna>`. Contoh 
 | StopFailure → UserPromptSubmit | Failed lalu Working dengan durasi baru |
 | Interrupt → Notification idle_prompt | Idle tetap Idle |
 | PermissionRequest dengan `agent_id` → event induk | Waiting pada kartu induk sampai agen yang sama melanjutkan alat, mengirim SubagentStop, atau giliran induk dibatalkan maupun diganti |
+| Interrupt atau prompt baru → permintaan subagent terlambat | Abaikan jika counter helper lebih lama dari batas giliran. Aktivitas alat induk dalam giliran yang sama bukan batas baru |
 | Working tanpa event 30 menit | Idle. Jangan menerapkan timeout ini sebagai persetujuan untuk Waiting |
 
 Gunakan nomor urut penerima dan penanda giliran jika ada. `PermissionRequest` tidak menjamin `tool_use_id`. Jangan menggabungkan dua permintaan hanya karena nama alat sama. Jika hasil tidak dapat dikorelasikan, tampilkan `Review in Claude`. Pemberitahuan tidak membuktikan izin disetujui atau ditolak.

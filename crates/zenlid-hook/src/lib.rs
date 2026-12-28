@@ -1,4 +1,8 @@
 #[cfg(windows)]
+pub mod config;
+#[cfg(windows)]
+pub mod connection;
+#[cfg(windows)]
 pub mod pipe;
 
 #[cfg(windows)]

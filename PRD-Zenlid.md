@@ -1,6 +1,6 @@
 # Zenlid · PRD dan spesifikasi implementasi
 
-**Draf 1.6 · Desain dan riset 27 Desember 2026 · Windows 11 x64 · Implementasi native belum dimulai**
+**Draf 1.6 · Windows 11 x64 · Pengembangan v0.1 aktif · Pembuktian Fase 0 berlanjut**
 
 Zenlid adalah notch untuk memantau beberapa agen coding sambil tetap melihat media yang sedang diputar. Musik berada di kiri. Kartu sesi aktif bergantian di kanan. Saat satu sesi memerlukan keputusan, Zenlid mendahulukannya tanpa berpindah aplikasi.
 
@@ -27,7 +27,7 @@ Buka [panduan desain](DESIGN.md), [12 layar vektor](design/Zenlid-UI-v1.6.svg) d
 
 Berlaku untuk kontributor manusia, Claude Code, dan Codex. Panduan kerja ada di [AGENTS.md](AGENTS.md).
 
-1. Kerjakan per fase (bagian 13). Jangan mulai fase berikutnya sebelum syarat keluarnya lolos dan pemilik proyek setuju.
+1. Kerjakan per fase (bagian 13). Pemilik menyetujui pengembangan A1–A7 bersamaan dengan pembuktian Fase 0 (K21). Sebelum rilis atau pengembangan fase berikutnya, buktikan syarat keluar dan tunggu persetujuan pemilik.
 2. Mulai dari Fase 0 untuk membuktikan asumsi utama. Kalau hasilnya berbeda dari asumsi di sini, laporkan dulu sebelum mengubah arah.
 3. Tulis semuanya dari nol. Jangan menyalin kode, aset, atau ikon dari WacOS, Nusa, Nutch, atau app notch lain.
 4. Hal bertanda **[UJI]** belum terbukti. Buktikan di mesin asli dan catat hasilnya di `docs/temuan.md`.
@@ -244,6 +244,7 @@ Gunakan `Review in Codex` atau `Review in Claude` sesuai sumber yang terverifika
 
 - Bentuk memakai pegas teredam: response 0,38 detik, damping 0,82. Hitung dengan solusi eksak supaya sama di semua refresh rate.
 - Target boleh berubah di tengah jalan. Kecepatan saat itu diteruskan, tidak mulai dari nol.
+- Transisi bentuk dan kartu memakai laju adaptif paling tinggi 75 fps. Jadwalkan pada kelipatan periode refresh monitor; 165 Hz adalah kondisi uji, bukan target 165 fps.
 - Isi lama memudar di 25% pertama, isi baru muncul mulai 40%.
 - Cincin berputar satu putaran per 1,6 detik, digambar 30 fps. Hanya cincinnya yang digambar ulang.
 - Kalau tidak ada yang bergerak, tidak ada frame yang digambar.
@@ -364,13 +365,13 @@ Aturan helper `zenlid-hook.exe event` untuk mode observasi Fase 0 dan v0.1
 - Kirim hanya: `session_id`, nama kejadian, metadata versi, waktu dan asal. Field tambahan dalam kontrak data hanya jika dibutuhkan. Error berupa kategori. Ringkasan default berupa nama alat.
 - Jangan pernah mengirim atau menyimpan isi prompt, isi file, atau hasil alat.
 
-Contoh pesan pipe dalam satu baris JSON UTF-8
+Contoh pesan pipe dalam satu baris JSON UTF-8. Untuk event hook Claude, `at` berisi counter QPC monotonic mentah dari mesin yang sama, bukan waktu Unix. Counter digunakan hanya untuk mengurutkan event proses helper; UI memakai `Instant` lokal untuk durasi. Nilainya tidak disimpan lintas reboot.
 
 ```json
-{"v":1,"at":1798254000123,"event":"PermissionRequest","session_id":"abc123","cwd":"D:\\coding\\transit-00","tool":"Bash","summary":"Bash","entrypoint":"cli"}
+{"v":1,"at":123456789,"event":"PermissionRequest","session_id":"abc123","project":"transit-00","tool":"Bash","entrypoint":"unknown"}
 ```
 
-- Nama pipe: `\\.\pipe\zenlid-<SID pengguna>`. ACL hanya untuk pengguna itu, dan koneksi jarak jauh ditolak.
+- Nama pipe: `\\.\pipe\zenlid-<SID pengguna>-<sesi Windows>-<kanal profil>`. ACL hanya untuk pengguna itu, dan koneksi jarak jauh ditolak.
 - `entrypoint` diisi dari variabel lingkungan yang membedakan terminal dan desktop, kalau ada. **[UJI]** nama variabelnya.
 
 ### 5.3 Token dan estimasi biaya
@@ -579,7 +580,7 @@ OCR layar, hitung cepat dan kurs, terjemahan, Google Calendar, pengingat minum, 
 
 ## 7. Pengaturan
 
-`zenlid-settings.exe` dibuka dari ikon gir. Tata letaknya daftar halaman di kiri dan kartu di kanan. Perubahan disimpan ke `config.json` dan langsung berlaku di notch tanpa restart.
+`zenlid-settings.exe` dibuka dari ikon gir, ikon tray, atau menu klik kanan. Tata letaknya daftar halaman di kiri dan kartu di kanan. Perubahan disimpan ke `config.json` dan langsung berlaku di notch tanpa restart.
 
 | Halaman | Isi | Versi |
 | --- | --- | --- |
@@ -835,7 +836,7 @@ Ukur biaya membuka panel, pergantian kartu dan refresh kuota secara terpisah. Ta
 - [ ] Ukur RAM dan CPU setelah 1 jam.
 - [ ] Tulis `docs/temuan.md`.
 
-**Syarat keluar:** limit terbaca tanpa menyentuh token login, hooks masuk dari terminal dan app desktop, animasi mulus di 165 Hz, dan RAM di bawah 30 MB.
+**Syarat keluar:** limit terbaca tanpa menyentuh token login, hooks masuk dari terminal dan app desktop, animasi adaptif mulus pada monitor 165 Hz, dan RAM di bawah 30 MB.
 
 Kalau `/usage` gagal, uji status line secara terpisah dengan persetujuan pengguna. Laporkan keterbatasan Desktop. Jika animasi atau RAM gagal, ukur sumber beban dan pembanding di bagian 8. Ukur varian native lebih dulu. Pergantian stack memerlukan keputusan terpisah. Perubahan jalur tidak otomatis meluluskan Fase 0.
 

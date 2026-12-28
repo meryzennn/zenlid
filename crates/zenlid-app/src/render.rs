@@ -10,6 +10,11 @@ use windows::Win32::{
         },
         DirectWrite::*,
         Dxgi::{Common::*, *},
+        Gdi::{COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_WINDOW, COLOR_WINDOWTEXT, GetSysColor},
+    },
+    UI::{
+        Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
+        WindowsAndMessaging::{SPI_GETHIGHCONTRAST, SystemParametersInfoW},
     },
 };
 use windows::core::{Error, Interface, Result, w};
@@ -19,6 +24,7 @@ use zenlid_core::{
 };
 
 use crate::clock::Clock;
+mod live;
 
 const WHITE: u32 = 0xffffff;
 const MUTED: u32 = 0xa3a3a3;
@@ -28,6 +34,8 @@ const ACCENT: u32 = 0xff9f45;
 const MUSIC: u32 = 0xff6b8a;
 const CODEX: u32 = 0x89c7ff;
 const ANTIGRAVITY: u32 = 0xc29dff;
+const AUDIO_BUTTON: [f32; 4] = [490.0, 12.0, 522.0, 44.0];
+const NOTICE_BANNER: [f32; 4] = [18.0, 52.0, 522.0, 88.0];
 const SESSION_TOP: f32 = 96.0;
 const SESSION_STEP: f32 = 52.0;
 const SESSION_HEIGHT: f32 = 44.0;
@@ -35,6 +43,65 @@ const PIN_LEFT: f32 = 344.0;
 const PIN_RIGHT: f32 = 410.0;
 const REQUEST_LEFT: f32 = 422.0;
 const REQUEST_RIGHT: f32 = 506.0;
+const DEMO_FRONT_BOUNDS: [f32; 4] = [18.0, 51.0, 522.0, 133.0];
+const DEMO_REAR_BOUNDS: [[f32; 4]; 2] = [[26.0, 58.0, 514.0, 140.0], [34.0, 65.0, 506.0, 147.0]];
+const DEMO_SECONDARY_TOPS: [f32; 2] = [154.0, 198.0];
+const DEMO_CONTROL_HEIGHT: f32 = 30.0;
+pub(crate) const TEST_LIMITS_X: std::ops::Range<f32> = 18.0..90.0;
+pub(crate) const TEST_NOTICE_X: std::ops::Range<f32> = 94.0..176.0;
+pub(crate) const EXIT_PREVIEW_X: std::ops::Range<f32> = 430.0..522.0;
+
+/// Synthetic snapshots only. Never infer account availability from hook traffic.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DemoLimits {
+    Full,
+    FiveHourOnly,
+    WeeklyOnly,
+    Offline,
+    TimedOut,
+    MissingCli,
+}
+
+impl DemoLimits {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Full => Self::FiveHourOnly,
+            Self::FiveHourOnly => Self::WeeklyOnly,
+            Self::WeeklyOnly => Self::Offline,
+            Self::Offline => Self::TimedOut,
+            Self::TimedOut => Self::MissingCli,
+            Self::MissingCli => Self::Full,
+        }
+    }
+
+    fn compact(self) -> &'static str {
+        match self {
+            Self::Full | Self::Offline => "Claude · 5h 62%",
+            Self::FiveHourOnly => "Claude · 5h 0%",
+            Self::WeeklyOnly | Self::TimedOut | Self::MissingCli => "Claude · 5h --",
+        }
+    }
+
+    fn details(self) -> (&'static str, Option<&'static str>) {
+        match self {
+            Self::Full => ("5h 62% · Weekly 38%", None),
+            Self::FiveHourOnly => ("5h 0% · Weekly --", None),
+            Self::WeeklyOnly => ("5h -- · Weekly 38%", None),
+            Self::Offline => (
+                "5h 62% · Weekly 38%",
+                Some("Offline · Last updated 20m ago"),
+            ),
+            Self::TimedOut => (
+                "5h -- · Weekly --",
+                Some("Limits unavailable · Request timed out"),
+            ),
+            Self::MissingCli => (
+                "5h -- · Weekly --",
+                Some("Install Claude Code CLI to see limits"),
+            ),
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum DemoAction {
@@ -65,9 +132,58 @@ impl RingPosition {
         match self {
             Self::DemoCard => (261.0, 15.0),
             Self::ClaudeCard => (154.0, 16.0),
-            Self::Header => (199.0, 28.0),
+            Self::Header => (202.0, 25.0),
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn colorref_preserves_the_channels_of_system_colors() {
+    assert_eq!(rgb_from_colorref(0x00563412), 0x123456);
+    assert_eq!(rgb_from_colorref(0), 0);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Contrast {
+    background: u32,
+    text: u32,
+    selection: u32,
+    selected_text: u32,
+}
+
+impl Contrast {
+    fn read() -> Option<Self> {
+        let mut settings = HIGHCONTRASTW {
+            cbSize: size_of::<HIGHCONTRASTW>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: The query writes one correctly sized HIGHCONTRASTW. The scheme
+        // name is not used. GetSysColor only reads the process's system colors.
+        unsafe {
+            SystemParametersInfoW(
+                SPI_GETHIGHCONTRAST,
+                settings.cbSize,
+                Some(std::ptr::from_mut(&mut settings).cast()),
+                Default::default(),
+            )
+            .ok()?;
+            if !settings.dwFlags.contains(HCF_HIGHCONTRASTON) {
+                return None;
+            }
+            Some(Self {
+                background: rgb_from_colorref(GetSysColor(COLOR_WINDOW)),
+                text: rgb_from_colorref(GetSysColor(COLOR_WINDOWTEXT)),
+                selection: rgb_from_colorref(GetSysColor(COLOR_HIGHLIGHT)),
+                selected_text: rgb_from_colorref(GetSysColor(COLOR_HIGHLIGHTTEXT)),
+            })
+        }
+    }
+}
+
+fn rgb_from_colorref(value: u32) -> u32 {
+    // Win32 COLORREF stores red in the least significant byte.
+    value.swap_bytes() >> 8
 }
 
 struct ActivityRing {
@@ -84,9 +200,16 @@ pub struct Renderer {
     composition: IDCompositionDevice,
     root: IDCompositionVisual,
     ring: Option<ActivityRing>,
+    artwork: Option<(std::sync::Arc<crate::media::Artwork>, ID2D1Bitmap1)>,
+    contrast: Option<Contrast>,
     brush: ID2D1SolidColorBrush,
     body: IDWriteTextFormat,
     heading: IDWriteTextFormat,
+    centered_body: IDWriteTextFormat,
+    centered_heading: IDWriteTextFormat,
+    notice_heading: IDWriteTextFormat,
+    notice_subtitle: IDWriteTextFormat,
+    notice_action: IDWriteTextFormat,
     dpi: u32,
 }
 
@@ -102,15 +225,29 @@ pub struct View<'a> {
     pub sessions: DemoSessions,
     pub list_only: bool,
     pub demo_active: bool,
+    pub demo_limits: DemoLimits,
     pub animate: bool,
     pub claude: Option<ClaudeSnapshot>,
     pub rotation: Option<(DemoSession, u64)>,
     pub clock: &'a Clock,
     pub demo_pipe_online: bool,
+    pub empty_preview: bool,
+    pub dashboard: Option<&'a crate::dashboard::Dashboard>,
+    pub now: std::time::Instant,
 }
 
 impl View<'_> {
     fn activity(&self) -> Option<RingPosition> {
+        if let Some(d) = self.dashboard {
+            if !d.working() || d.paused.is_some() {
+                return None;
+            }
+            return match self.mode {
+                NotchMode::Compact => Some(RingPosition::DemoCard),
+                NotchMode::Notice => None,
+                _ => Some(RingPosition::Header),
+            };
+        }
         if self.sessions.priority().is_some() {
             return None;
         }
@@ -123,7 +260,10 @@ impl View<'_> {
         };
         match self.mode {
             NotchMode::Compact => Some(compact),
-            NotchMode::Expanded => Some(RingPosition::Header),
+            NotchMode::Expanded
+            | NotchMode::ExpandedEmpty
+            | NotchMode::Agents
+            | NotchMode::Music => Some(RingPosition::Header),
             NotchMode::Notice => None,
         }
     }
@@ -180,17 +320,6 @@ impl Renderer {
             composition.Commit()?;
             let brush = target.CreateSolidColorBrush(&color(WHITE), None)?;
             let text: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            let text_format = |size, weight| {
-                text.CreateTextFormat(
-                    w!("Segoe UI"),
-                    None,
-                    weight,
-                    DWRITE_FONT_STYLE_NORMAL,
-                    DWRITE_FONT_STRETCH_NORMAL,
-                    size,
-                    w!("en-US"),
-                )
-            };
             Ok(Self {
                 target,
                 swap_chain,
@@ -198,12 +327,42 @@ impl Renderer {
                 composition,
                 root: visual,
                 ring: None,
+                artwork: None,
+                contrast: Contrast::read(),
                 brush,
-                body: text_format(13.0, DWRITE_FONT_WEIGHT_NORMAL)?,
-                heading: text_format(20.0, DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
+                body: label_format(&text, 13.0, DWRITE_FONT_WEIGHT_NORMAL)?,
+                heading: label_format(&text, 20.0, DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
+                centered_body: centered_label_format(&text, 12.0, DWRITE_FONT_WEIGHT_NORMAL)?,
+                centered_heading: centered_label_format(&text, 16.0, DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
+                notice_heading: label_format(&text, 16.0, DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
+                notice_subtitle: label_format(&text, 12.0, DWRITE_FONT_WEIGHT_NORMAL)?,
+                notice_action: right_centered_label_format(
+                    &text,
+                    13.0,
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                )?,
                 dpi,
             })
         }
+    }
+
+    pub fn refresh_colors(&mut self) -> Result<bool> {
+        let colors = Contrast::read();
+        if self.contrast == colors {
+            return Ok(false);
+        }
+        // The rotating texture is painted once, so discard it with the old palette.
+        self.hide_ring()?;
+        self.contrast = colors;
+        Ok(true)
+    }
+
+    fn ink(&self, default: u32) -> u32 {
+        self.contrast.map_or(default, |c| c.text)
+    }
+
+    pub fn ring_active(&self) -> bool {
+        self.ring.is_some()
     }
 
     pub fn hide_ring(&mut self) -> Result<()> {
@@ -313,6 +472,18 @@ impl Renderer {
     }
 
     fn draw_ring(&self, x: f32, y: f32, scale: f32) {
+        self.draw_ring_with_style(x, y, scale, ACCENT, 0x777777, 2.0 * scale);
+    }
+
+    fn draw_ring_with_style(
+        &self,
+        x: f32,
+        y: f32,
+        scale: f32,
+        accent: u32,
+        track: u32,
+        stroke_width: f32,
+    ) {
         let mut circle = D2D1_ELLIPSE {
             radiusX: 5.5 * scale,
             radiusY: 5.5 * scale,
@@ -323,19 +494,23 @@ impl Renderer {
         // SAFETY: The current batch and brush belong to this context. The quadrant
         // clip is popped before drawing the center dot.
         unsafe {
-            self.brush.SetColor(&color(0x777777));
+            self.brush.SetColor(&color(self.ink(track)));
             self.target
-                .DrawEllipse(&circle, &self.brush, 2.0 * scale, None);
+                .DrawEllipse(&circle, &self.brush, stroke_width, None);
             self.target.PushAxisAlignedClip(
                 &rect([x, y - 8.0 * scale, x + 8.0 * scale, y]),
                 D2D1_ANTIALIAS_MODE_ALIASED,
             );
-            self.brush.SetColor(&color(ACCENT));
+            self.brush
+                .SetColor(&color(self.contrast.map_or(accent, |c| c.selection)));
             self.target
-                .DrawEllipse(&circle, &self.brush, 2.0 * scale, None);
+                .DrawEllipse(&circle, &self.brush, stroke_width, None);
             self.target.PopAxisAlignedClip();
             circle.radiusX = 1.5 * scale;
             circle.radiusY = circle.radiusX;
+            if self.contrast.is_some() {
+                self.brush.SetColor(&color(self.ink(accent)));
+            }
             self.target.FillEllipse(&circle, &self.brush);
         }
     }
@@ -376,83 +551,72 @@ impl Renderer {
                 D2D1_ANTIALIAS_MODE_ALIASED,
             );
         }
-        self.card([left, 0.0, right, height], radius, 0);
-        // SAFETY: Drawing is active and the brush is owned by the same target.
-        unsafe {
-            self.target
-                .FillRectangle(&rect([left, 0.0, right, radius]), &self.brush);
+        self.fill_card(
+            [left, 0.0, right, height],
+            radius,
+            self.contrast.map_or(0, |c| c.background),
+            1.0,
+        );
+        if !view.dashboard.is_some_and(|d| d.pill()) {
+            // SAFETY: Drawing is active and the brush is owned by the same target.
+            unsafe {
+                self.target
+                    .FillRectangle(&rect([left, 0.0, right, radius]), &self.brush);
+            }
         }
         // The shape grows from its center, so the content must not follow its left edge.
         self.shift_content(view.content_left as f32 * scale);
-        match (view.mode, view.claude) {
-            (NotchMode::Compact, _) => {
-                if let Some(snapshot) = view.claude {
-                    self.text([16.0, 7.0, 140.0, 28.0], &view.clock.time, WHITE, false);
-                    if let Some(row) = snapshot.compact {
-                        let (label, color) = claude_status(row);
-                        self.text(
-                            [170.0, 7.0, 428.0, 28.0],
-                            &format!("Claude #{} · {label}", row.number),
-                            color,
-                            false,
-                        );
+        if let Some(d) = view.dashboard {
+            self.live(&view, d);
+        } else {
+            match (view.mode, view.claude) {
+                (NotchMode::Compact, _) => {
+                    if let Some(snapshot) = view.claude {
+                        self.text([16.0, 7.0, 140.0, 28.0], &view.clock.time, WHITE, false);
+                        if let Some(row) = snapshot.compact {
+                            let (label, color) = claude_status(row);
+                            self.text(
+                                [170.0, 7.0, 428.0, 28.0],
+                                &format!("Claude #{} · {label}", row.number),
+                                color,
+                                false,
+                            );
+                        } else {
+                            self.text(
+                                [225.0, 7.0, 428.0, 28.0],
+                                "Waiting for Claude events",
+                                MUTED,
+                                false,
+                            );
+                        }
+                    } else if view.demo_active {
+                        self.card([10.0, 5.0, 32.0, 27.0], 5.0, MUSIC);
+                        self.text([42.0, 7.0, 169.0, 28.0], "Midnight Signal", WHITE, false);
+                        self.text([176.0, 7.0, 244.0, 28.0], &view.clock.time, MUTED, false);
+                        self.compact_cards(&view);
                     } else {
+                        self.text([16.0, 7.0, 236.0, 28.0], &view.clock.time, WHITE, false);
                         self.text(
-                            [225.0, 7.0, 428.0, 28.0],
-                            "Waiting for Claude events",
+                            [257.0, 7.0, 421.0, 28.0],
+                            "No active sessions",
                             MUTED,
                             false,
                         );
                     }
-                } else if view.demo_active {
-                    self.card([10.0, 5.0, 32.0, 27.0], 5.0, MUSIC);
-                    self.text([42.0, 7.0, 169.0, 28.0], "Midnight Signal", WHITE, false);
-                    self.text([176.0, 7.0, 244.0, 28.0], &view.clock.time, MUTED, false);
-                    self.compact_cards(view.sessions.front(), view.rotation);
-                } else {
-                    self.text([16.0, 7.0, 236.0, 28.0], &view.clock.time, WHITE, false);
-                    self.text(
-                        [257.0, 7.0, 421.0, 28.0],
-                        "No active sessions",
-                        MUTED,
-                        false,
-                    );
                 }
+                (NotchMode::Notice, snapshot) => self.draw_notice(&view, snapshot),
+                (_, _) => self.panel(&view),
             }
-            (NotchMode::Notice, Some(snapshot)) => {
-                self.text(
-                    [18.0, 8.0, 375.0, 36.0],
-                    &attention(&snapshot),
-                    ACCENT,
-                    true,
-                );
-                self.text([390.0, 12.0, 467.0, 36.0], &view.clock.time, MUTED, false);
-                let review = review_label(&snapshot);
-                self.text([18.0, 40.0, 460.0, 63.0], &review, WHITE, false);
-            }
-            (NotchMode::Notice, None) => {
-                let session = view.sessions.priority().unwrap_or(DemoSession::Claude);
-                self.text(
-                    [18.0, 8.0, 375.0, 36.0],
-                    &format!("{} · Needs you", name(session)),
-                    ACCENT,
-                    true,
-                );
-                self.text([390.0, 12.0, 467.0, 36.0], &view.clock.time, MUTED, false);
-                self.text(
-                    [18.0, 40.0, 460.0, 63.0],
-                    "Demo permission request · Review in host",
-                    MUTED,
-                    false,
-                );
-            }
-            (NotchMode::Expanded, _) => self.panel(&view),
         }
         if let Some(position) = activity.filter(|_| !view.animate) {
             let (x, y) = position.center();
             self.draw_ring(x, y, 1.0);
-        } else if view.mode == NotchMode::Expanded && activity.is_none() {
-            let (x, y) = RingPosition::Header.center();
+        } else if view.mode.is_panel() && activity.is_none() {
+            let (x, y) = if view.empty_preview {
+                (202.0, 25.0)
+            } else {
+                RingPosition::Header.center()
+            };
             self.draw_ring(x, y, 1.0);
         }
         self.shift_content(0.0);
@@ -462,6 +626,73 @@ impl Renderer {
             self.target.EndDraw(None, None)?;
             self.swap_chain.Present(1, DXGI_PRESENT(0)).ok()
         }
+    }
+
+    fn draw_notice(&self, view: &View<'_>, snapshot: Option<ClaudeSnapshot>) {
+        use std::{borrow::Cow, fmt::Write as _};
+
+        self.draw_ring_with_style(34.0, 36.0, 12.0 / 5.5, ACCENT, 0x414145, 2.76);
+        let (headline, subtitle, action) = if let Some(snapshot) = snapshot {
+            if let Some(row) = snapshot.compact {
+                let headline = if row.tool == Some(ClaudeTool::AskUserQuestion) {
+                    "Claude needs an answer"
+                } else {
+                    "Claude needs permission"
+                };
+                let mut subtitle = format!("Claude #{}", row.number);
+                if let Some(tool) = row.tool {
+                    let _ = write!(subtitle, " · {}", request_label(Some(tool)));
+                }
+                if snapshot.waiting > 1 && subtitle.chars().count() <= 27 {
+                    let _ = write!(subtitle, " · {} waiting", snapshot.waiting);
+                }
+                (
+                    Cow::Borrowed(headline),
+                    Cow::Owned(subtitle),
+                    "Review in Claude",
+                )
+            } else {
+                (
+                    Cow::Borrowed("Claude needs you"),
+                    Cow::Borrowed("Session details unavailable"),
+                    "Review in Claude",
+                )
+            }
+        } else if let Some(session) = view.sessions.priority() {
+            (
+                Cow::Owned(format!("Demo · {} needs you", name(session))),
+                Cow::Borrowed("Synthetic demo request"),
+                "View demo",
+            )
+        } else {
+            (
+                Cow::Borrowed("Demo notice"),
+                Cow::Borrowed("No pending demo request"),
+                "View demo",
+            )
+        };
+
+        self.draw_text_with_format(
+            [60.0, 12.0, 315.0, 34.0],
+            &headline,
+            self.ink(WHITE),
+            &self.notice_heading,
+            1.0,
+        );
+        self.draw_text_with_format(
+            [60.0, 34.0, 315.0, 56.0],
+            &subtitle,
+            self.ink(MUTED),
+            &self.notice_subtitle,
+            1.0,
+        );
+        self.draw_text_with_format(
+            [325.0, 21.0, 460.0, 51.0],
+            action,
+            self.ink(ACCENT),
+            &self.notice_action,
+            1.0,
+        );
     }
 
     fn shift_content(&self, x: f32) {
@@ -475,13 +706,16 @@ impl Renderer {
         }
     }
 
-    fn compact_cards(&self, front: DemoSession, rotation: Option<(DemoSession, u64)>) {
-        self.card_alpha([254.0, 9.0, 422.0, 30.0], 7.0, SURFACE, 0.52);
-        self.card_alpha([250.0, 6.0, 426.0, 28.0], 7.0, SURFACE, 0.78);
+    fn compact_cards(&self, view: &View<'_>) {
+        let rotation = view.rotation;
+        if self.contrast.is_none() {
+            self.fill_card([254.0, 9.0, 422.0, 30.0], 7.0, SURFACE, 0.52);
+            self.fill_card([250.0, 6.0, 426.0, 28.0], 7.0, SURFACE, 0.78);
+        }
         let frame = card_frame(rotation.map_or(CARD_TRANSITION_MS, |(_, ms)| ms));
         let session = rotation
             .filter(|_| !frame.incoming)
-            .map_or(front, |(from, _)| from);
+            .map_or(view.sessions.front(), |(from, _)| from);
         let inset = 92.0 * (1.0 - frame.scale);
         let y = frame.shift;
         self.card_alpha(
@@ -497,14 +731,18 @@ impl Renderer {
         );
         let label = match session {
             DemoSession::Codex => "Codex · Working",
-            DemoSession::Claude => "Claude · 5h 62%",
+            DemoSession::Claude => view.demo_limits.compact(),
             DemoSession::Antigravity => "Antigravity · BG",
         };
         let index = ["1/3", "2/3", "3/3"][session.position() - 1];
         self.text_alpha(
             [273.0, 6.0 + y, 399.0, 26.0 + y],
             label,
-            agent_color(session),
+            if session == DemoSession::Claude && view.demo_limits == DemoLimits::Offline {
+                MUTED
+            } else {
+                agent_color(session)
+            },
             false,
             frame.text_alpha,
         );
@@ -520,31 +758,60 @@ impl Renderer {
     fn panel(&self, view: &View<'_>) {
         let page = view.page;
         let clock = view.clock;
+        let footer_top = panel_footer_top(view.mode);
         let priority = view.sessions.priority();
-        let heading = match page {
-            Page::Agents => "Agents",
-            Page::Music => "Music",
-        };
-        self.text([18.0, 14.0, 192.0, 44.0], heading, WHITE, true);
-        self.text([213.0, 20.0, 318.0, 42.0], &clock.date, MUTED, false);
-        self.text([320.0, 20.0, 396.0, 42.0], &clock.time, WHITE, false);
-        self.text(
-            [406.0, 20.0, 526.0, 42.0],
-            if view.claude.is_some_and(|s| s.overflow) {
-                "Check host"
-            } else if view.claude.is_some() {
-                "Claude test"
-            } else if view.demo_pipe_online {
-                "Demo data"
-            } else {
-                "Demo pipe offline"
+        let total = view.claude.map_or_else(
+            || {
+                if view.demo_active {
+                    DEMO_SESSIONS.len()
+                } else {
+                    0
+                }
             },
-            MUTED,
-            false,
+            |snapshot| snapshot.total,
         );
+        let overflow = view.claude.is_some_and(|snapshot| snapshot.overflow);
+        let heading = match page {
+            Page::Agents => format!("Agents · {total}{}", if overflow { "+" } else { "" }).into(),
+            Page::Music => std::borrow::Cow::Borrowed("Music"),
+        };
+        self.text([18.0, 14.0, 192.0, 44.0], &heading, WHITE, true);
+        self.text([217.0, 17.0, 299.0, 39.0], &clock.date, MUTED, false);
+        self.text([301.0, 17.0, 402.0, 39.0], &clock.time, WHITE, false);
+        if !view.empty_preview {
+            self.text(
+                [402.0, 17.0, 522.0, 39.0],
+                if overflow {
+                    "Check host"
+                } else if view.claude.is_some() {
+                    "Claude test"
+                } else if view.demo_pipe_online {
+                    "Demo data"
+                } else {
+                    "Demo offline"
+                },
+                MUTED,
+                false,
+            );
+        }
+
+        if view.demo_active {
+            // A static glyph indicates the demo track, not a live level meter.
+            self.card(
+                AUDIO_BUTTON,
+                9.0,
+                if page == Page::Music { SURFACE } else { CARD },
+            );
+            let [left, top, _, _] = AUDIO_BUTTON;
+            for (index, half) in [3.5, 7.0, 5.0, 8.5, 3.5].into_iter().enumerate() {
+                let x = left + 7.0 + index as f32 * 4.0;
+                let y = top + 16.0;
+                self.card([x, y - half, x + 2.0, y + half], 1.0, MUSIC);
+            }
+        }
 
         if let Some(snapshot) = view.claude.filter(|s| s.waiting > 0) {
-            self.card([18.0, 52.0, 522.0, 88.0], 9.0, CARD);
+            self.card(NOTICE_BANNER, 9.0, CARD);
             self.text(
                 [30.0, 60.0, 510.0, 82.0],
                 &format!("{} · {}", attention(&snapshot), review_label(&snapshot)),
@@ -552,7 +819,7 @@ impl Renderer {
                 false,
             );
         } else if let Some(session) = priority {
-            self.card([18.0, 52.0, 522.0, 88.0], 9.0, CARD);
+            self.card(NOTICE_BANNER, 9.0, CARD);
             let count = view.sessions.waiting_count();
             self.text(
                 [30.0, 60.0, 510.0, 82.0],
@@ -572,12 +839,17 @@ impl Renderer {
         match (page, view.claude) {
             (Page::Agents, Some(snapshot)) => {
                 if snapshot.total == 0 {
-                    self.text(
-                        [32.0, 113.0, 506.0, 143.0],
-                        "Waiting for Claude events",
-                        MUTED,
-                        false,
-                    );
+                    if priority.is_some() {
+                        self.card([18.0, 100.0, 522.0, 244.0], 12.0, CARD);
+                        self.text(
+                            [32.0, 113.0, 506.0, 143.0],
+                            "No active sessions",
+                            MUTED,
+                            false,
+                        );
+                    } else {
+                        self.empty_state(Page::Agents, 0.0);
+                    }
                 }
                 for (index, row) in snapshot.rows.iter().flatten().enumerate() {
                     let y = SESSION_TOP + SESSION_STEP * index as f32;
@@ -603,103 +875,34 @@ impl Renderer {
             }
             (Page::Agents, None) if view.demo_active => {
                 let front = view.sessions.front();
-                let pinned = view.sessions.pinned();
                 let list_only = view.list_only && priority.is_none();
+                let stacked = priority.is_none() && !list_only;
                 if list_only {
                     self.text([30.0, 60.0, 510.0, 82.0], "Choose a session", MUTED, false);
-                } else if priority.is_none() {
-                    self.text(
-                        [30.0, 60.0, 290.0, 82.0],
-                        name(front),
-                        agent_color(front),
-                        true,
-                    );
-                    self.text(
-                        [300.0, 60.0, 510.0, 82.0],
-                        if pinned.is_some() {
-                            "Pinned to notch"
+                }
+                if stacked {
+                    for (bounds, fill) in
+                        DEMO_REAR_BOUNDS.into_iter().zip([0x454549, 0x313134]).rev()
+                    {
+                        if self.contrast.is_some() {
+                            self.card(bounds, 15.0, SURFACE);
                         } else {
-                            "Selected for notch"
-                        },
-                        MUTED,
-                        false,
-                    );
+                            self.fill_card(bounds, 15.0, fill, 1.0);
+                        }
+                    }
                 }
                 for session in DEMO_SESSIONS {
-                    let y = row_top(session);
-                    let waiting = view.sessions.is_waiting(session);
+                    let bounds = demo_row_bounds(view.sessions, list_only, session);
                     let selected = !list_only && front == session;
-                    self.card(
-                        [18.0, y, 522.0, y + SESSION_HEIGHT],
-                        10.0,
-                        if selected { SURFACE } else { CARD },
-                    );
-                    if selected {
-                        self.card([18.0, y + 10.0, 21.0, y + 34.0], 1.5, agent_color(session));
-                    }
-                    self.text(
-                        [32.0, y + 12.0, 127.0, y + 34.0],
-                        name(session),
-                        agent_color(session),
-                        false,
-                    );
-                    let status = if waiting {
-                        "Needs you"
-                    } else if session == DemoSession::Antigravity {
-                        "Background"
+                    if stacked && selected {
+                        self.demo_front(view, session, bounds);
                     } else {
-                        "Working"
-                    };
-                    self.text(
-                        [130.0, y + 12.0, 214.0, y + 34.0],
-                        status,
-                        if waiting { ACCENT } else { MUTED },
-                        false,
-                    );
-                    if session == DemoSession::Claude {
-                        self.text(
-                            [215.0, y + 12.0, 342.0, y + 34.0],
-                            "5h 62% · Weekly 38%",
-                            MUTED,
-                            false,
-                        );
+                        self.demo_row(view, session, bounds, selected);
                     }
-                    let is_pinned = pinned == Some(session);
-                    let button = if selected { CARD } else { SURFACE };
-                    self.card(
-                        [PIN_LEFT, y + 7.0, PIN_RIGHT, y + 37.0],
-                        6.0,
-                        if is_pinned {
-                            agent_color(session)
-                        } else {
-                            button
-                        },
-                    );
-                    self.text(
-                        [
-                            PIN_LEFT + if is_pinned { 16.0 } else { 24.0 },
-                            y + 12.0,
-                            PIN_RIGHT,
-                            y + 34.0,
-                        ],
-                        if is_pinned { "Unpin" } else { "Pin" },
-                        if is_pinned { 0 } else { WHITE },
-                        false,
-                    );
-                    self.card(
-                        [REQUEST_LEFT, y + 7.0, REQUEST_RIGHT, y + 37.0],
-                        6.0,
-                        button,
-                    );
-                    self.text(
-                        [REQUEST_LEFT + 15.0, y + 12.0, REQUEST_RIGHT, y + 34.0],
-                        if waiting { "Clear" } else { "Request" },
-                        WHITE,
-                        false,
-                    );
+                    self.demo_controls(view, session, bounds, selected);
                 }
             }
-            (Page::Agents, None) => {
+            (Page::Agents, None) if priority.is_some() => {
                 self.card([18.0, 100.0, 522.0, 244.0], 12.0, CARD);
                 self.text(
                     [32.0, 113.0, 506.0, 143.0],
@@ -708,7 +911,19 @@ impl Renderer {
                     false,
                 );
             }
-            (Page::Music, _) if view.demo_active => {
+            (Page::Agents, None) => self.empty_state(Page::Agents, 0.0),
+            (Page::Music, _) if !view.demo_active => {
+                let offset = if view.mode == NotchMode::Expanded
+                    && (priority.is_some()
+                        || view.claude.is_some_and(|snapshot| snapshot.waiting > 0))
+                {
+                    40.0
+                } else {
+                    0.0
+                };
+                self.empty_state(Page::Music, offset);
+            }
+            (Page::Music, _) => {
                 self.card([18.0, 100.0, 522.0, 244.0], 12.0, CARD);
                 self.card([32.0, 117.0, 104.0, 189.0], 12.0, MUSIC);
                 self.card([48.0, 133.0, 88.0, 173.0], 20.0, 0x762544);
@@ -719,18 +934,30 @@ impl Renderer {
                 self.card([120.0, 190.0, 265.0, 195.0], 2.0, MUSIC);
                 self.text([120.0, 204.0, 506.0, 229.0], "1:24 / 3:42", MUTED, false);
             }
-            (Page::Music, _) => {
-                self.card([18.0, 100.0, 522.0, 244.0], 12.0, CARD);
-                self.text([32.0, 113.0, 506.0, 143.0], "Nothing playing", MUTED, false);
+        }
+        let [(_, _, left, _), (_, _, _, right)] = PANEL_TABS;
+        self.card([left, footer_top, right, footer_top + 36.0], 18.0, CARD);
+        for (tab, label, left, right) in PANEL_TABS {
+            let accent = if tab == Page::Agents { ACCENT } else { MUSIC };
+            let ink = if page == tab {
+                self.contrast.map_or(accent, |c| c.selected_text)
+            } else {
+                self.ink(MUTED)
+            };
+            let label_bounds = [left + 36.0, footer_top + 7.0, right, footer_top + 29.0];
+            if page == tab {
+                self.selected_button(
+                    [left + 3.0, footer_top + 3.0, right - 3.0, footer_top + 33.0],
+                    15.0,
+                    label,
+                    label_bounds,
+                    (SURFACE, accent),
+                );
+            } else {
+                self.text(label_bounds, label, MUTED, false);
             }
+            self.page_icon(tab, left + 14.0, footer_top + 11.0, ink);
         }
-        if page == Page::Agents {
-            self.card([18.0, 257.0, 89.0, 289.0], 8.0, SURFACE);
-        } else {
-            self.card([91.0, 257.0, 155.0, 289.0], 8.0, SURFACE);
-        }
-        self.text([29.0, 264.0, 89.0, 286.0], "Agents", WHITE, false);
-        self.text([102.0, 264.0, 155.0, 286.0], "Music", WHITE, false);
         if let Some(snapshot) = view.claude {
             if page == Page::Agents && snapshot.last_page() > 0 {
                 for (left, text, enabled) in [
@@ -738,10 +965,19 @@ impl Renderer {
                     (NEXT_LEFT, "Next", snapshot.page < snapshot.last_page()),
                 ] {
                     if enabled {
-                        self.card([left, 257.0, left + PAGE_BUTTON, 289.0], 8.0, SURFACE);
+                        self.card(
+                            [left, footer_top, left + PAGE_BUTTON, footer_top + 32.0],
+                            8.0,
+                            SURFACE,
+                        );
                     }
                     self.text(
-                        [left + 14.0, 264.0, left + PAGE_BUTTON, 286.0],
+                        [
+                            left + 10.0,
+                            footer_top + 7.0,
+                            left + PAGE_BUTTON,
+                            footer_top + 29.0,
+                        ],
                         text,
                         if enabled { WHITE } else { MUTED },
                         false,
@@ -750,32 +986,304 @@ impl Renderer {
                 let first = snapshot.first_index();
                 let last = (first + snapshot.rows.len()).min(snapshot.total);
                 self.text(
-                    [258.0, 264.0, 352.0, 286.0],
+                    [366.0, footer_top + 7.0, 435.0, footer_top + 29.0],
                     &format!("{}–{last} of {}", first + 1, snapshot.total),
                     MUTED,
                     false,
                 );
-            } else if snapshot.overflow {
+            } else if page == Page::Agents && snapshot.overflow {
                 self.text(
-                    [182.0, 264.0, 420.0, 286.0],
+                    [
+                        TEST_LIMITS_X.start,
+                        footer_top + 7.0,
+                        TEST_NOTICE_X.end,
+                        footer_top + 29.0,
+                    ],
                     "Session limit · Check host",
                     ACCENT,
                     false,
                 );
             }
-        } else {
+        } else if view.empty_preview {
             self.text(
-                [303.0, 264.0, 420.0, 286.0],
+                [
+                    TEST_LIMITS_X.start,
+                    footer_top + 7.0,
+                    TEST_NOTICE_X.end,
+                    footer_top + 29.0,
+                ],
+                "Demo offline",
+                MUTED,
+                false,
+            );
+        } else {
+            if page == Page::Agents && view.demo_active {
+                self.text(
+                    [
+                        TEST_LIMITS_X.start,
+                        footer_top + 7.0,
+                        TEST_LIMITS_X.end,
+                        footer_top + 29.0,
+                    ],
+                    "Test limits",
+                    ACCENT,
+                    false,
+                );
+            }
+            self.text(
+                [
+                    TEST_NOTICE_X.start,
+                    footer_top + 7.0,
+                    TEST_NOTICE_X.end,
+                    footer_top + 29.0,
+                ],
                 if priority.is_some() {
-                    "Clear oldest notice"
+                    "Clear notice"
                 } else {
-                    "Test demo notice"
+                    "Test notice"
                 },
                 ACCENT,
                 false,
             );
         }
-        self.text([441.0, 264.0, 522.0, 286.0], "Exit preview", MUTED, false);
+        self.text(
+            [
+                EXIT_PREVIEW_X.start,
+                footer_top + 7.0,
+                EXIT_PREVIEW_X.end,
+                footer_top + 29.0,
+            ],
+            "Exit preview",
+            MUTED,
+            false,
+        );
+    }
+
+    fn demo_front(&self, view: &View<'_>, session: DemoSession, bounds: [f32; 4]) {
+        self.card(bounds, 15.0, CARD);
+        self.card([31.0, 71.0, 73.0, 113.0], 21.0, SURFACE);
+        self.page_icon(Page::Agents, 44.0, 85.0, self.ink(agent_color(session)));
+        self.text([86.0, 64.0, 330.0, 89.0], name(session), WHITE, true);
+        if session == DemoSession::Claude {
+            let (meters, hint) = view.demo_limits.details();
+            self.text(
+                [86.0, 90.0, 330.0, 108.0],
+                &format!("Demo · Working · {meters}"),
+                MUTED,
+                false,
+            );
+            if let Some(hint) = hint {
+                self.text([86.0, 110.0, 330.0, 130.0], hint, MUTED, false);
+            }
+        } else {
+            let status = if session == DemoSession::Antigravity {
+                "Background"
+            } else {
+                "Working"
+            };
+            self.text(
+                [86.0, 94.0, 330.0, 117.0],
+                &format!("Demo · Session {:02} · {status}", session.position()),
+                MUTED,
+                false,
+            );
+        }
+    }
+
+    fn demo_row(&self, view: &View<'_>, session: DemoSession, bounds: [f32; 4], selected: bool) {
+        let [_, y, _, bottom] = bounds;
+        self.card(bounds, 10.0, if selected { SURFACE } else { CARD });
+        if selected {
+            self.card(
+                [18.0, y + 10.0, 21.0, bottom - 10.0],
+                1.5,
+                agent_color(session),
+            );
+        }
+        let waiting = view.sessions.is_waiting(session);
+        let limits = (session == DemoSession::Claude).then(|| view.demo_limits.details());
+        let hint = limits.and_then(|(_, hint)| hint);
+        let top = y + if hint.is_some() { 2.0 } else { 11.0 };
+        self.draw_ring_with_style(
+            35.0,
+            (y + bottom) / 2.0,
+            7.0 / 5.5,
+            if waiting {
+                ACCENT
+            } else {
+                agent_color(session)
+            },
+            0x414145,
+            2.0,
+        );
+        self.text([55.0, top, 130.0, top + 20.0], name(session), WHITE, false);
+        let status = if waiting {
+            "Needs you"
+        } else if session == DemoSession::Antigravity {
+            "Background"
+        } else {
+            "Working"
+        };
+        if limits.is_some() {
+            self.text(
+                [130.0, top, 214.0, top + 20.0],
+                status,
+                if waiting { ACCENT } else { MUTED },
+                false,
+            );
+        } else {
+            self.text(
+                [130.0, top, 214.0, top + 20.0],
+                &format!("Session {:02}", session.position()),
+                MUTED,
+                false,
+            );
+            self.text(
+                [215.0, top, 342.0, top + 20.0],
+                status,
+                if waiting { ACCENT } else { MUTED },
+                false,
+            );
+        }
+        if let Some((meters, _)) = limits {
+            self.text([215.0, top, 342.0, top + 20.0], meters, MUTED, false);
+        }
+        if let Some(hint) = hint {
+            self.text([55.0, y + 21.0, 342.0, y + 41.0], hint, MUTED, false);
+        }
+    }
+
+    fn demo_controls(
+        &self,
+        view: &View<'_>,
+        session: DemoSession,
+        bounds: [f32; 4],
+        selected: bool,
+    ) {
+        let waiting = view.sessions.is_waiting(session);
+        let pinned = view.sessions.pinned() == Some(session);
+        let fill = if selected && view.sessions.priority().is_some() {
+            CARD
+        } else {
+            SURFACE
+        };
+        let pin = demo_control_bounds(bounds, PIN_LEFT, PIN_RIGHT);
+        let request = demo_control_bounds(bounds, REQUEST_LEFT, REQUEST_RIGHT);
+        if pinned {
+            self.selected_button(
+                pin,
+                6.0,
+                "Unpin",
+                [PIN_LEFT + 16.0, pin[1] + 5.0, PIN_RIGHT, pin[3] - 5.0],
+                (agent_color(session), 0),
+            );
+        } else {
+            self.card(pin, 6.0, fill);
+            self.text(
+                [PIN_LEFT + 24.0, pin[1] + 5.0, PIN_RIGHT, pin[3] - 5.0],
+                "Pin",
+                WHITE,
+                false,
+            );
+        }
+        self.card(request, 6.0, fill);
+        self.text(
+            [
+                REQUEST_LEFT + 15.0,
+                request[1] + 5.0,
+                REQUEST_RIGHT,
+                request[3] - 5.0,
+            ],
+            if waiting { "Clear" } else { "Request" },
+            WHITE,
+            false,
+        );
+    }
+
+    fn page_icon(&self, page: Page, x: f32, y: f32, ink: u32) {
+        let point = |dx, dy| {
+            let mut p = D2D1_ELLIPSE::default().point;
+            p.X = x + dx;
+            p.Y = y + dy;
+            p
+        };
+        let stroke = 1.4;
+        // SAFETY: The icon geometry and target-owned brush stay live for this draw batch.
+        unsafe {
+            self.brush.SetColor(&color(ink));
+            let line = |a, b| self.target.DrawLine(a, b, &self.brush, stroke, None);
+            match page {
+                Page::Agents => {
+                    let outline = D2D1_ROUNDED_RECT {
+                        rect: rect([x, y + 1.5, x + 16.0, y + 12.5]),
+                        radiusX: 2.0,
+                        radiusY: 2.0,
+                    };
+                    self.target
+                        .DrawRoundedRectangle(&outline, &self.brush, stroke, None);
+                    line(point(4.0, 5.0), point(6.5, 7.0));
+                    line(point(6.5, 7.0), point(4.0, 9.0));
+                    line(point(9.0, 9.0), point(12.0, 9.0));
+                }
+                Page::Music => {
+                    let head = D2D1_ELLIPSE {
+                        point: point(5.5, 11.0),
+                        radiusX: 3.0,
+                        radiusY: 2.1,
+                    };
+                    self.target.DrawEllipse(&head, &self.brush, stroke, None);
+                    line(point(8.5, 11.0), point(8.5, 1.0));
+                    line(point(8.5, 1.0), point(13.5, 4.5));
+                }
+            }
+        }
+    }
+
+    fn empty_state(&self, page: Page, offset: f32) {
+        let (title, hint) = match page {
+            Page::Agents => {
+                self.draw_ring_with_style(270.0, 83.0, 2.7, MUTED, 0x414145, 3.45);
+                (
+                    "No active sessions",
+                    "Activity appears when a connected agent starts work.",
+                )
+            }
+            Page::Music => {
+                self.card([252.0, 65.0 + offset, 288.0, 101.0 + offset], 18.0, CARD);
+                self.page_icon(Page::Music, 262.0, 76.0 + offset, self.ink(MUTED));
+                (
+                    "Nothing playing",
+                    "Media playback is not connected in this preview.",
+                )
+            }
+        };
+        self.centered_text(
+            [18.0, 111.0 + offset, 522.0, 136.0 + offset],
+            title,
+            WHITE,
+            true,
+        );
+        self.centered_text(
+            [18.0, 137.0 + offset, 522.0, 162.0 + offset],
+            hint,
+            MUTED,
+            false,
+        );
+    }
+
+    fn selected_button(
+        &self,
+        bounds: [f32; 4],
+        radius: f32,
+        label: &str,
+        label_bounds: [f32; 4],
+        colors: (u32, u32),
+    ) {
+        let (fill, text) = self
+            .contrast
+            .map_or(colors, |c| (c.selection, c.selected_text));
+        self.fill_card(bounds, radius, fill, 1.0);
+        self.draw_text(label_bounds, label, text, false, 1.0);
     }
 
     fn card(&self, bounds: [f32; 4], radius: f32, fill: u32) {
@@ -783,6 +1291,31 @@ impl Renderer {
     }
 
     fn card_alpha(&self, bounds: [f32; 4], radius: f32, fill: u32, alpha: f32) {
+        let Some(c) = self.contrast else {
+            self.fill_card(bounds, radius, fill, alpha);
+            return;
+        };
+        match fill {
+            CARD | SURFACE => {
+                self.fill_card(bounds, radius, c.background, alpha);
+                let outline = D2D1_ROUNDED_RECT {
+                    rect: rect(bounds),
+                    radiusX: radius,
+                    radiusY: radius,
+                };
+                // SAFETY: This draw batch owns the context, brush and stack geometry.
+                unsafe {
+                    self.brush.SetColor(&with_alpha(c.text, alpha));
+                    self.target
+                        .DrawRoundedRectangle(&outline, &self.brush, 1.0, None);
+                }
+            }
+            0x762544 => self.fill_card(bounds, radius, c.background, alpha),
+            _ => self.fill_card(bounds, radius, c.text, alpha),
+        }
+    }
+
+    fn fill_card(&self, bounds: [f32; 4], radius: f32, fill: u32, alpha: f32) {
         let rounded = D2D1_ROUNDED_RECT {
             rect: rect(bounds),
             radiusX: radius,
@@ -798,13 +1331,39 @@ impl Renderer {
     fn text(&self, bounds: [f32; 4], text: &str, fill: u32, heading: bool) {
         self.text_alpha(bounds, text, fill, heading, 1.0);
     }
+    fn centered_text(&self, bounds: [f32; 4], text: &str, fill: u32, heading: bool) {
+        let format = if heading {
+            &self.centered_heading
+        } else {
+            &self.centered_body
+        };
+        self.draw_text_with_format(bounds, text, self.ink(fill), format, 1.0);
+    }
 
     fn text_alpha(&self, bounds: [f32; 4], text: &str, fill: u32, heading: bool, alpha: f32) {
+        self.draw_text(bounds, text, self.ink(fill), heading, alpha);
+    }
+
+    fn draw_text(&self, bounds: [f32; 4], text: &str, fill: u32, heading: bool, alpha: f32) {
+        if alpha == 0.0 {
+            return;
+        }
+        let format = if heading { &self.heading } else { &self.body };
+        self.draw_text_with_format(bounds, text, fill, format, alpha);
+    }
+
+    fn draw_text_with_format(
+        &self,
+        bounds: [f32; 4],
+        text: &str,
+        fill: u32,
+        format: &IDWriteTextFormat,
+        alpha: f32,
+    ) {
         if alpha == 0.0 {
             return;
         }
         let text: Vec<_> = text.encode_utf16().collect();
-        let format = if heading { &self.heading } else { &self.body };
         // SAFETY: The UTF-16 slice, format and target-owned brush live through DrawText.
         unsafe {
             self.brush.SetColor(&with_alpha(fill, alpha));
@@ -818,6 +1377,100 @@ impl Renderer {
             );
         }
     }
+}
+
+fn right_centered_label_format(
+    factory: &IDWriteFactory,
+    size: f32,
+    weight: DWRITE_FONT_WEIGHT,
+) -> Result<IDWriteTextFormat> {
+    let format = label_format(factory, size, weight)?;
+    // SAFETY: The format is a live object created by this DirectWrite factory.
+    unsafe {
+        format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING)?;
+        format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+    }
+    Ok(format)
+}
+
+fn centered_label_format(
+    factory: &IDWriteFactory,
+    size: f32,
+    weight: DWRITE_FONT_WEIGHT,
+) -> Result<IDWriteTextFormat> {
+    let format = label_format(factory, size, weight)?;
+    // SAFETY: The format is a live object created by this DirectWrite factory.
+    unsafe {
+        format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+        format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+    }
+    Ok(format)
+}
+
+fn label_format(
+    factory: &IDWriteFactory,
+    size: f32,
+    weight: DWRITE_FONT_WEIGHT,
+) -> Result<IDWriteTextFormat> {
+    // SAFETY: Factory and format remain live, and all strings and trimming
+    // options are valid for the calls. The format retains the trimming sign.
+    unsafe {
+        let format = factory.CreateTextFormat(
+            w!("Segoe UI"),
+            None,
+            weight,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            size,
+            w!("en-US"),
+        )?;
+        format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        let sign = factory.CreateEllipsisTrimmingSign(&format)?;
+        format.SetTrimming(
+            &DWRITE_TRIMMING {
+                granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                ..Default::default()
+            },
+            &sign,
+        )?;
+        Ok(format)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn long_labels_trim_without_wrapping_and_short_labels_fit() -> Result<()> {
+    // SAFETY: The factory creates both the formats and layouts. Each UTF-16
+    // input and writable metrics buffer remain live for their respective calls.
+    unsafe {
+        let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+        for (size, weight, width, height) in [
+            (13.0, DWRITE_FONT_WEIGHT_NORMAL, 127.0, 21.0),
+            (20.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 386.0, 30.0),
+        ] {
+            let format = label_format(&factory, size, weight)?;
+            for (label, trimmed) in [
+                ("Midnight Signal", false),
+                (
+                    "Midnight Signal from the far side of the city — café, dawn, and the long way home",
+                    true,
+                ),
+            ] {
+                let wide: Vec<_> = label.encode_utf16().collect();
+                let layout = factory.CreateTextLayout(&wide, &format, width, height)?;
+                let mut line = [DWRITE_LINE_METRICS::default()];
+                let mut count = 0;
+                layout.GetLineMetrics(Some(&mut line), &mut count)?;
+                assert_eq!(count, 1, "{label} at {size} DIP");
+                assert_eq!(
+                    line[0].isTrimmed.as_bool(),
+                    trimmed,
+                    "{label} at {size} DIP"
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 fn claude_status(row: zenlid_core::ClaudeRow) -> (std::borrow::Cow<'static, str>, u32) {
@@ -867,9 +1520,9 @@ fn attention(snapshot: &ClaudeSnapshot) -> String {
     }
 }
 
-const PREV_LEFT: f32 = 180.0;
-const NEXT_LEFT: f32 = 352.0;
-const PAGE_BUTTON: f32 = 60.0;
+const PREV_LEFT: f32 = 18.0;
+const NEXT_LEFT: f32 = 72.0;
+const PAGE_BUTTON: f32 = 48.0;
 
 pub fn claude_page_at(snapshot: &ClaudeSnapshot, x: f32) -> Option<u8> {
     if (PREV_LEFT..PREV_LEFT + PAGE_BUTTON).contains(&x) && snapshot.page > 0 {
@@ -887,25 +1540,78 @@ fn row_top(session: DemoSession) -> f32 {
     SESSION_TOP + (session.position() - 1) as f32 * SESSION_STEP
 }
 
+fn demo_row_bounds(sessions: DemoSessions, list_only: bool, session: DemoSession) -> [f32; 4] {
+    if !list_only && sessions.priority().is_none() {
+        let front = sessions.front();
+        if session == front {
+            return DEMO_FRONT_BOUNDS;
+        }
+        let index = DEMO_SESSIONS
+            .into_iter()
+            .filter(|candidate| *candidate != front)
+            .position(|candidate| candidate == session)
+            .unwrap_or(1);
+        let top = DEMO_SECONDARY_TOPS[index];
+        return [18.0, top, 522.0, top + 42.0];
+    }
+    let top = row_top(session);
+    [18.0, top, 522.0, top + SESSION_HEIGHT]
+}
+
+fn demo_control_bounds(row: [f32; 4], left: f32, right: f32) -> [f32; 4] {
+    let center = (row[1] + row[3]) / 2.0;
+    [
+        left,
+        center - DEMO_CONTROL_HEIGHT / 2.0,
+        right,
+        center + DEMO_CONTROL_HEIGHT / 2.0,
+    ]
+}
+
+pub fn over_audio_button(x: f32, y: f32) -> bool {
+    contains(AUDIO_BUTTON, x, y)
+}
+
+pub fn over_notice_banner(x: f32, y: f32) -> bool {
+    contains(NOTICE_BANNER, x, y)
+}
+
+fn contains([left, top, right, bottom]: [f32; 4], x: f32, y: f32) -> bool {
+    (left..right).contains(&x) && (top..bottom).contains(&y)
+}
+
 pub fn over_demo_rows(x: f32, y: f32) -> bool {
     (18.0..522.0).contains(&x)
         && (SESSION_TOP..SESSION_TOP + 2.0 * SESSION_STEP + SESSION_HEIGHT).contains(&y)
 }
 
-pub fn demo_action_at(x: f32, y: f32) -> Option<(DemoSession, DemoAction)> {
-    let session = DEMO_SESSIONS.into_iter().find(|session| {
-        let top = row_top(*session);
-        (top..top + SESSION_HEIGHT).contains(&y)
-    })?;
-    let offset = y - row_top(session);
-    let action = if (18.0..PIN_LEFT).contains(&x) {
-        DemoAction::Select
-    } else if !(7.0..37.0).contains(&offset) {
-        return None;
-    } else if (PIN_LEFT..PIN_RIGHT).contains(&x) {
+pub(crate) fn over_demo_panel_rows(
+    sessions: DemoSessions,
+    list_only: bool,
+    x: f32,
+    y: f32,
+) -> bool {
+    DEMO_SESSIONS
+        .into_iter()
+        .any(|session| contains(demo_row_bounds(sessions, list_only, session), x, y))
+}
+
+pub(crate) fn demo_action_at(
+    sessions: DemoSessions,
+    list_only: bool,
+    x: f32,
+    y: f32,
+) -> Option<(DemoSession, DemoAction)> {
+    let session = DEMO_SESSIONS
+        .into_iter()
+        .find(|session| contains(demo_row_bounds(sessions, list_only, *session), x, y))?;
+    let row = demo_row_bounds(sessions, list_only, session);
+    let action = if contains(demo_control_bounds(row, PIN_LEFT, PIN_RIGHT), x, y) {
         DemoAction::TogglePin
-    } else if (REQUEST_LEFT..REQUEST_RIGHT).contains(&x) {
+    } else if contains(demo_control_bounds(row, REQUEST_LEFT, REQUEST_RIGHT), x, y) {
         DemoAction::ToggleRequest
+    } else if (18.0..PIN_LEFT).contains(&x) {
+        DemoAction::Select
     } else {
         return None;
     };
@@ -928,9 +1634,23 @@ fn agent_color(session: DemoSession) -> u32 {
     }
 }
 
+pub(crate) const PANEL_TABS: [(Page, &str, f32, f32); 2] = [
+    (Page::Agents, "Agents", 182.0, 270.0),
+    (Page::Music, "Music", 270.0, 358.0),
+];
+
+pub(crate) fn panel_footer_top(mode: NotchMode) -> f32 {
+    match mode {
+        NotchMode::ExpandedEmpty => 184.0,
+        NotchMode::Agents => 373.0,
+        NotchMode::Music => 233.0,
+        _ => 257.0,
+    }
+}
+
 /// Fixed window and buffer size, with room for the spring to overshoot.
 pub fn canvas_size(dpi: u32) -> (i32, i32) {
-    let (width, height, margin) = notch_dimensions(NotchMode::Expanded, dpi);
+    let (width, height, margin) = notch_dimensions(NotchMode::Agents, dpi);
     (width + margin, height + margin)
 }
 

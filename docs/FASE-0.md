@@ -2,7 +2,7 @@
 
 [Beranda](../README.md) · [Kriteria uji](PENGUJIAN.md) · [Isi hasil di sini](temuan.md)
 
-**Tujuan** menentukan apakah Zenlid bisa membaca kuota dan status sesi secara aman sambil menjaga notch tetap ringan. Seluruh perintah di sini adalah panduan untuk mesin uji Windows. Paket dokumen ini belum berisi implementasinya.
+**Tujuan** menentukan apakah Zenlid bisa membaca kuota dan status sesi secara aman sambil menjaga notch tetap ringan. Seluruh perintah di sini adalah panduan untuk mesin uji Windows. Implementasi uji Fase 0 ada di workspace; status dan bukti aktual dicatat di [temuan](temuan.md).
 
 ## P0-01 · Workspace dan pemeriksaan awal
 
@@ -100,6 +100,8 @@ try {
 | `limits` kosong | Tidak ada meter yang dilaporkan. Bedakan dari JSON rusak |
 | CLI tidak ada, offline atau timeout | Simulasikan UI terdegradasi. Tidak ada loop retry dalam Fase 0 |
 
+**Pemeriksaan tanpa akun.** `rtk proxy powershell -NoProfile -ExecutionPolicy Bypass -File tools\Test-UsageReport.ps1 -SelfTest` hanya menggunakan data sintetis, tanpa memulai Claude. `meters_reported` berarti kedua meter utama valid; `meters_partial` berarti ada pembacaan valid tetapi salah satu atau kedua meter utama tidak tersedia. `no_known_meters` menandai jenis baru saja, `invalid_meters` menandai daftar tanpa pembacaan valid yang berisi entri rusak. `invalid_report` membedakan format rusak dari `report_missing`, `meters_unavailable` dan `no_meters`. Periksa juga `invalidLines`, `invalidMeters` dan `unknownMeters` bila sebagian data berhasil terbaca.
+
 **Jalur cadangan.** Hanya di profil uji dan dengan persetujuan, amati `rate_limits` dari status line setelah respons API pertama pada sesi yang memang sedang dipakai. Uji jendela yang tidak ada. Jika hanya jalur ini yang berhasil, laporkan keterbatasan untuk pengguna Desktop saja dan minta keputusan sebelum mengubah sumber utama.
 
 ## P0-03 · Hook pasif dan dua host
@@ -136,11 +138,13 @@ Contoh konfigurasi lengkap minimal **hanya untuk profil uji baru** setelah execu
 
 ## P0-04 dan P0-05 · Bentuk dan gerak
 
-Bangun notch dari [spesifikasi UX](UX.md) dengan tiga keadaan terlihat dan data sintetis. Gunakan input pengujian lokal untuk memicu kabar serta event selesai. Uji hover, klik, perubahan target saat bergerak, klik di sudut transparan, skala 100/125/150%, animasi Windows mati dan dua monitor dengan laju berbeda. Pisahkan gambar cincin 30 fps dari perubahan bentuk pada refresh monitor. Catat fokus dan frame time mengikuti [rencana uji](PENGUJIAN.md).
+Bangun notch dari [spesifikasi UX](UX.md) dengan tiga keadaan terlihat dan data sintetis. Gunakan input pengujian lokal untuk memicu kabar serta event selesai. Uji hover, klik, perubahan target saat bergerak, klik di sudut transparan, skala 100/125/150%, animasi Windows mati dan dua monitor dengan laju berbeda. Pisahkan gambar cincin 30 fps dari transisi bentuk dan kartu yang adaptif, maksimum 75 fps. Catat fokus dan frame time mengikuti [rencana uji](PENGUJIAN.md).
+
+Untuk klik tembus manual, jalankan `powershell -NoProfile -ExecutionPolicy Bypass -File tools\Test-NotchClickThrough.ps1` setelah build release tersedia. Harness menunggu sampai notch terlihat. Classifier dapat menyembunyikannya saat jendela tanpa caption menutupi monitor utama; kondisi itu tidak membuktikan fullscreen. Tekan Ctrl+C untuk membatalkan. Klik marker `LC`, `BL`, `BC`, `BR`, dan `RC` dengan mouse fisik; penghitung berubah hanya bila jendela di bawah notch menerima klik. Tekan `Finish` untuk menutup probe dan preview. Hasil harness tidak menguji pertukaran monitor atau DPI lain; catat versi, skala dan hasil aktual di [temuan](temuan.md).
 
 ## P0-06 · Ukur dan ambil keputusan
 
-Gunakan release build tanpa debugger. Ukur idle tertutup selama satu jam dengan data statis dan ulangi dengan penerima hook pasif. Pisahkan proses anak. Isi tabel bukti dan keputusan di [temuan](temuan.md). Jika satu syarat belum terbukti, laporkan syarat itu sebagai tertunda. Tetap selesaikan pembuktian lain yang independen. Jangan mulai v0.1 dari hasil sintetis saja.
+Gunakan release build tanpa debugger. Ukur idle tertutup selama satu jam dengan data statis dan ulangi dengan penerima hook pasif. Pisahkan proses anak. Isi tabel bukti dan keputusan di [temuan](temuan.md). Jika satu syarat belum terbukti, laporkan syarat itu sebagai tertunda. Lanjutkan pembuktian independen dan pengembangan A1–A7 sesuai [K21](KEPUTUSAN.md). Hasil sintetis tidak menggantikan bukti nyata.
 
 ## Eksperimen tambahan 1.5 setelah pengembangan diizinkan
 

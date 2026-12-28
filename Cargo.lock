@@ -245,8 +245,10 @@ dependencies = [
 
 [[package]]
 name = "zenlid-app"
-version = "0.0.0"
+version = "0.1.0-dev"
 dependencies = [
+ "serde",
+ "serde_json",
  "windows",
  "zenlid-core",
  "zenlid-hook",
@@ -254,7 +256,7 @@ dependencies = [
 
 [[package]]
 name = "zenlid-core"
-version = "0.0.0"
+version = "0.1.0-dev"
 dependencies = [
  "serde",
  "serde_json",
@@ -262,10 +264,23 @@ dependencies = [
 
 [[package]]
 name = "zenlid-hook"
-version = "0.0.0"
+version = "0.1.0-dev"
 dependencies = [
+ "serde",
+ "serde_json",
  "windows",
  "zenlid-core",
+]
+
+[[package]]
+name = "zenlid-settings"
+version = "0.1.0-dev"
+dependencies = [
+ "serde",
+ "serde_json",
+ "windows",
+ "zenlid-core",
+ "zenlid-hook",
 ]
 
 [[package]]

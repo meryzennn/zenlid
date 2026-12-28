@@ -12,8 +12,8 @@
 | P0-02 | Meter, kecocokan host, biaya, waktu dan memori CLI | Meter CLI terbukti; pembandingan host tertunda | [Hasil P0-02](#p0-02--pemeriksaan-awal-sumber-limit) |
 | P0-03 | Hook CLI dan Desktop, sumber sesi, privasi serta sampel JSONL | Hook CLI nyata terbukti dalam mode `-p` serta dialog izin interaktif yang disetujui dan ditolak; struktur JSONL dan izin subagent terbukti dalam mode `-p`; Desktop belum diuji | [Hasil CLI nyata](#p0-03--hook-cli-nyata) |
 | P0-04 | Tiga keadaan, klik tembus, fokus dan DPI | Skala 100, 125 dan 150% serta kunci monitor utama terbukti dengan input sintetis; klik fisik, penukaran dan pencabutan monitor tertunda | [Hasil skala](#p0-04--skala-125-dan-150) |
-| P0-05 | Spring, perubahan target, 165 Hz dan status diam | Interval present di 165 Hz terukur dan diperbaiki; sebagian refresh masih terlewat, 60/100 Hz dan penilaian pemilik tertunda | [Hasil P0-05](#p0-05--animasi-bentuk-notch) |
-| P0-06 | Private working set, CPU dan ukuran binary | B01 lulus pada 1 dari 3 run yang dibutuhkan; baseline belum lengkap | [Pengukuran P0-06](#p0-06--baseline-diam-prototipe) |
+| P0-05 | Pegas, perubahan target, pacing adaptif dan status diam | Pacing dan pegas lulus tes otomatis; geometri transisi lulus smoke rilis. Interval present aktual dan penilaian pemilik pada build adaptif tertunda | [Hasil P0-05](#p0-05--animasi-bentuk-notch) · [Pacing adaptif](#gate-otomatis-dan-pacing-adaptif) |
+| P0-06 | Private working set, CPU dan ukuran binary | Dua run B01 valid pada binary lama. Dua percobaan lain terhenti karena label classifier, bukan bukti fullscreen aktual | [Pengukuran P0-06](#p0-06--baseline-diam-prototipe) |
 
 ## P0-01 · Workspace dan CI Windows
 
@@ -36,9 +36,13 @@
 
 Workspace virtual memakai edisi Rust 2024 dan profil rilis sesuai PRD bagian 12. Core adalah library portabel yang melarang `unsafe`. Clippy mewajibkan dokumentasi blok `unsafe` di seluruh workspace. Kedua titik masuk langsung selesai. Tabel dependensi workspace siap menampung dependensi yang dipakai bersama ketika diperlukan. P0-01 memakai pustaka standar saja. Workflow memakai checkout yang dikunci ke SHA dan akses `contents: read` untuk menjalankan pemeriksaan saat push atau pull request.
 
-**Konteks untuk pekerjaan berikutnya.** Kriteria P0-01 terpenuhi. Tugas berikutnya adalah P0-02 setelah pemilik memberi izin. Belum ada probe akun, pemasangan hook, adapter, UI, atau pengukuran performa. Ukuran di atas hanya ukuran executable titik masuk minimal. Bukti RAM, CPU, fokus, DPI, klik tembus dan kelancaran 165 Hz masih menunggu pengujian native.
+**Konteks status kini.** P0-01 dan CI Windows lulus. P0-02 memiliki bukti meter CLI satu kali dan simulasi UI; pembandingan Desktop masih tertunda. P0-03 memiliki bukti hook CLI nyata dan pengujian helper sintetis; Desktop belum diuji. P0-04 masih menunggu klik fisik dan penukaran monitor. P0-05 masih menunggu 60/100 Hz dan penilaian visual pemilik. P0-06 memiliki dua run B01 valid dari tiga; dua percobaan berikutnya terhenti karena deteksi fullscreen di monitor utama. Fase 0 belum selesai. Pengembangan A1–A7 berjalan sesuai [K21](KEPUTUSAN.md); [bukti manual](#checklist-menunggu-pemilik) masih diperlukan.
 
 ## P0-02 · Pemeriksaan awal sumber limit
+
+**28 Desember 2026 · Simulasi tampilan tanpa meter lengkap.** Pada rilis Windows x64, 96 DPI, tombol `Test limits` di demo Agents menampilkan enam keadaan berbeda: kedua meter tersedia, hanya 5 jam (0%), hanya mingguan, data terakhir saat offline (20 menit), timeout dan CLI tidak terpasang. Cuplikan panel dan kartu tertutup membedakan `0%` dari `--`. Ketika offline, kartu tertutup meredupkan angka terakhir. Setelah satu siklus, tampilan pertama kembali. Pin dan antrean izin bertahan; klik di posisi tombol saat tab Music terbuka tidak mengubah meter. Proses keluar 0.
+
+RTK: format, Clippy, tujuh tes `zenlid-app` dan build rilis MSVC lulus. Semua nilai dan usia data di atas sintetis. Ini bukti tampilan P0-02, bukan bukti pembacaan atau penyimpanan kuota akun, pengujian gangguan CLI asli atau validasi D01 lengkap.
 
 **27 Desember 2026 (UTC+7), Windows 11 x64.** Claude Code 2.1.341 tersedia sebagai executable native dalam paket npm. `--version` dan `--help` berhasil dari direktori probe kosong dengan `CLAUDE_CONFIG_DIR` baru. Help mencantumkan `--print`, `--output-format`, `--verbose`, `--safe-mode` dan `--no-session-persistence`. Ini bukti dukungan flag pada build lokal. Dokumentasi SDK menyebut bentuk terstruktur `usage_report` masih eksperimental. [Referensi CLI](https://code.claude.com/docs/en/cli-reference) · [Referensi SDK](https://code.claude.com/docs/en/agent-sdk/typescript)
 
@@ -58,6 +62,8 @@ Angka kuota, waktu reset, dan payload mentah tidak dicatat. Hasil ini membuktika
 **Prasyarat pembandingan Desktop.** Claude Desktop terdeteksi sebagai paket Windows versi 20.3155.1.0 dan sedang berjalan. Profil uji untuk proses Desktop belum terverifikasi. Pengaturan `CLAUDE_CONFIG_DIR` di terminal uji hanya membuktikan isolasi CLI. Windows Sandbox tidak ditemukan pada lokasi executable standar. Pembandingan Desktop tertunda sampai tersedia profil Windows uji atau isolasi Desktop yang dapat diverifikasi. [Panduan Claude Code di Desktop](https://code.claude.com/docs/en/desktop)
 
 **Alat ukur lokal.** [`tools/Test-UsageReport.ps1`](../tools/Test-UsageReport.ps1) memverifikasi login profil uji sebelum menjalankan satu probe, membatasi waktu tunggu ke 30 detik, dan merangkum meter yang dikenal, waktu, puncak working set yang sempat teramati, serta tanda aktivitas model. Output CLI diproses dalam memori. Gunakan angka meter hanya untuk pembandingan lokal. Tiga pemeriksaan sintetis dengan `-SelfTest` lulus. Uji profil tanpa login juga berhasil menghentikan skrip sebelum probe.
+
+**28 Desember 2026 · Ringkasan probe sintetis.** `Test-UsageReport.ps1 -SelfTest` lulus sembilan skenario pada Windows PowerShell 5.1 melalui RTK, tanpa memulai Claude. Laporan hilang, JSON rusak, daftar null, kosong, salah bentuk, jenis tidak dikenal dan angka tak valid tidak menghasilkan meter palsu. Skenario parsial mempertahankan 100% mingguan walau reset tidak memiliki zona dan entri lain gagal. Skenario lengkap mempertahankan 0% serta 38,5%. Nama jenis asing dan entri rusak dihitung terpisah. Belum menguji probe akun dengan versi alat ini.
 
 **Konteks untuk melanjutkan.** Bandingkan jendela, persentase dan waktu reset pada CLI interaktif dan Claude Desktop lokal dengan akun uji yang sama serta waktu pengamatan berdekatan. Jika perlu probe lagi, jalankan `tools/Test-UsageReport.ps1 -RunId <ID profil uji> -BaselineChecked` hanya setelah pemilik menyetujui pengulangan sesuai [P0-02](FASE-0.md#p0-02--uji-sumber-limit-satu-kali). Pembandingan biaya dan pengukuran berulang masih tertunda.
 
@@ -95,7 +101,9 @@ RTK: format, Clippy, 9 tes Claude, 3 tes pustaka hook, 1 tes startup, 5 tes apli
 
 **P0-03 / H02 · Event terlambat setelah penutupan, 28 Desember 2026.** Pada pratinjau rilis Windows x64 di 96 DPI dengan profil sintetis, `Stop` tetap menampilkan hasil akhir setelah notifikasi dan aktivitas alat susulan. Sesudah `SessionEnd`, pengiriman ulang notifikasi, permintaan izin dan aktivitas alat tidak memunculkan baris lama. Pertanyaan sesi lain tetap di depan. Prompt baru dengan ID yang sama membuka sesi dengan alias baru dan durasi nol. Proses uji keluar 0. Sampel awal 100 ms belum menunjukkan perubahan; pemeriksaan dengan jeda awal 360 ms lulus. Ini bukan pengukuran latensi hook.
 
-Tes core juga mencakup `SessionEnd` sebelum sesi terlihat, pesan lama yang menyusul prompt baru, notifikasi ganda saat hasil alat dalam perjalanan dan kapasitas riwayat terpisah dari sesi aktif. RTK: format, Clippy, 12 tes Claude, 3 tes pustaka hook, 1 tes startup, 5 tes aplikasi dan build rilis MSVC lulus. Batas bukti: riwayat 64 ID yang berakhir hanya di memori proses. Waktu mulai helper bukan bukti identitas giliran host; perubahan jam sistem dan event lama yang baru dikirim host belum dapat dibedakan secara andal.
+Tes core juga mencakup `SessionEnd` sebelum sesi terlihat, pesan lama yang menyusul prompt baru, notifikasi ganda saat hasil alat dalam perjalanan dan kapasitas riwayat terpisah dari sesi aktif. RTK: format, Clippy, 12 tes Claude, 3 tes pustaka hook, 1 tes startup, 5 tes aplikasi dan build rilis MSVC lulus. Batas bukti: riwayat 64 ID yang berakhir hanya di memori proses. Waktu helper bukan bukti identitas giliran host.
+
+**P0-03 / H04 · Counter event helper.** Helper mengirim nilai `QueryPerformanceCounter` sebelum event ke pipe. `at` adalah counter QPC mentah, bukan Unix milliseconds; contoh di kontrak data dan PRD memakai fixture counter sintetis. Field reducer memakai nama satuan-netral (`helper_at`, `ended_at`); QPC mengurutkan event antarproses, sementara `Instant` UI mengukur durasi. Seluruh pemeriksaan repo via RTK lulus: format, Clippy workspace, tes workspace (11 app, 1 startup app, 26 core, 5 hook, 1 startup hook), build rilis MSVC, smoke test app rilis, dan `cargo doc --locked --workspace --no-deps`. Bukti tetap sintetis; belum mengukur event hook Claude nyata atau latensi present.
 
 **P0-03 / H03 · Helper macet dan pipe sibuk, 28 Desember 2026.** Helper kini membaca stdin sebelum membuka pipe, sehingga proses yang masih menunggu masukan tidak lagi menahan satu-satunya koneksi. Batas 25 ms berlaku dari awal pengiriman sampai penulisan selesai. Pada build rilis Windows x64 di 96 DPI dengan profil sintetis, 8 dari 8 `PermissionRequest` tampil saat dua helper lain macet.
 
@@ -186,16 +194,18 @@ Tanpa Zenlid yang berjalan, helper keluar dengan median 13 ms dan maksimum 46 ms
 
 ## P0-04 · Prototipe notch native
 
-Prototipe memakai data media dan sesi sintetis. Win32 menjalankan message loop yang menunggu pesan dan memakai timer satu kali untuk hover 200 ms dan keluar 400 ms. Direct2D menggambar ke HWND dan DirectWrite merender teks. Window region mengikuti ukuran fisik sehingga sudut bawah dapat ditembus hit test. Ukuran dipisahkan ke `zenlid-core`; crate `windows` hanya dipakai pada target Windows untuk aplikasi. DirectComposition, animasi dan host nyata masih tertunda.
+Prototipe memakai data media dan sesi sintetis. Win32 menjalankan message loop yang menunggu pesan dan memakai timer satu kali untuk hover 200 ms dan keluar 400 ms. Direct2D menggambar ke HWND dan DirectWrite merender teks. Window region mengikuti ukuran fisik sehingga sudut bawah dapat ditembus hit test. Ukuran dipisahkan ke `zenlid-core`; crate `windows` hanya dipakai pada target Windows untuk aplikasi. DirectComposition menggambar cincin; bukti gerak dan kelancaran dicatat di P0-05. Host nyata masih tertunda.
 
 | Pemeriksaan pada Windows 11 x64 | Hasil |
 | --- | --- |
 | `cargo fmt --all -- --check` dan `cargo clippy --workspace --all-targets -- -D warnings` | Lulus tanpa peringatan |
-| `cargo test --workspace` | Tiga tes lulus. Smoke test membuat HWND dan menggambar tiga bentuk. Tes core memeriksa geometri simulasi pada DPI 96, 120 dan 144. Helper tetap keluar tanpa keluaran |
+| `cargo test --workspace` (prototipe awal) | Lulus. Smoke test awal membuat HWND dan menggambar tiga bentuk. Tes core memeriksa geometri simulasi pada DPI 96, 120 dan 144. Pengujian bentuk keempat dan empty state dicatat di bawah |
 | `cargo build --workspace --release --target x86_64-pc-windows-msvc` | Lulus. `zenlid.exe` 132.608 byte dan `zenlid-hook.exe` 105.472 byte |
 | `cargo check --locked -p zenlid-core --target x86_64-unknown-linux-gnu` | Lulus sebagai pemeriksaan kompilasi portabel |
 | Jendela terlihat pada DPI 96 | Ukuran aktual 440 × 32, 480 × 72, dan 540 × 304. Pesan klik sintetis memicu perubahan bentuk. Pada ketiganya, `WindowFromPoint` mengenai notch di bawah tengah dan mengenai jendela uji dari proses lain di kedua sudut bawah |
 | Fokus | Foreground window tetap sama saat prototipe terlihat dan berpindah bentuk dengan pesan sintetis. `WM_MOUSEACTIVATE` mengembalikan `MA_NOACTIVATE` |
+
+**P0-04 · Empty state Agents, 28 Desember 2026.** Tampilan tanpa sesi mengikuti frame 12: panel 540 × 234 DIP, ring dan dua baris teks terpusat, footer di y=184 DIP. `--empty-preview` membuka panel kosong statis tanpa listener atau instance primer; `--idle-preview` tetap kompak untuk ukur B01. Screenshot release native 96 DPI via Orca menunjukkan layout frame 12; region HWND terukur 540 × 234 px pada offset (11, 0). Header bertuliskan `Demo offline` karena preview terisolasi tanpa listener. Tes core memeriksa skala 144 DPI; startup smoke test menggambar empat bentuk, termasuk `ExpandedEmpty` dengan snapshot Claude kosong. Format, app Clippy, startup test dan build release lulus setelah perubahan preview. `Measure-NotchIdle.ps1 -Seconds 5` valid (enam sampel, nol bentuk tak terduga); ini bukan run B01.
 
 **Cara mereview.** Jalankan executable rilis. Hover membuka panel. Klik kiri memilih halaman, klik kanan menyalakan atau menghapus kabar sintetis. Panel menyediakan **Test demo notice** dan **Exit preview**. Perubahan bentuk masih instan. [README](../README.md) memuat perintah build dan kontrol.
 
@@ -221,7 +231,44 @@ RTK: format, Clippy workspace, 6 tes aplikasi dan build rilis MSVC lulus.
 
 **Monitor utama.** Pemilik menetapkan notch hanya muncul di monitor utama ([K20](KEPUTUSAN.md#28-desember-2026)). Pada PC dengan dua monitor, jendela notch dipindahkan paksa ke monitor kedua. Notch kembali ke tengah monitor utama setelah pesan perubahan layar dan juga ketika panel dibuka. Belum diuji: klik dan hover fisik, penukaran monitor utama di pengaturan Windows, pencabutan monitor serta skala berbeda di dua monitor.
 
+**P0-04 / W01 · Posisi release pada dua monitor aktif.** Tanpa mengubah pointer atau fokus, `--idle-preview` release dibuat saat Windows melaporkan `DISPLAY1` sebagai utama (1920 × 1080) dan `DISPLAY2` sebagai monitor kedua di (−1080, −348). `Screen.FromHandle` menempatkan HWND pada `DISPLAY1`, bounds 679,0 berukuran 562 × 326; foreground tidak berubah. Preview uji ditutup. Ini bukti posisi jendela pada susunan monitor saat ini, bukan uji pencabutan atau pertukaran monitor.
+
+**P0-04 · Navigasi kabar izin, 28 Desember 2026.** Pada rilis Windows x64 di 96 DPI, kabar demo muncul tanpa mengganti tab Music. Klik banner membuka Agents, menyorot sesi yang menunggu, dan tidak mengubah antrean. Cuplikan banner sebelum dan sesudah klik identik. Smoke test native memastikan tambahan sesi di belakang tidak membatalkan klik, sedangkan perubahan sesi teratas membatalkannya pada banner demo dan Claude serta pada notch Claude tertutup. Klik baru berhasil membuka Agents. Tidak ada akun yang dipanggil atau keputusan izin dari Zenlid. RTK: format, Clippy, tujuh tes aplikasi, build rilis dan smoke test lulus; preview keluar 0.
+
+**P0-04 · Gulir saat daftar menyusut, 28 Desember 2026.** Pada pratinjau rilis 96 DPI dengan empat sesi Claude sintetis, dua setengah langkah setelah jeda 320 ms tidak bergabung dengan input lama. Gulir balik dari batas halaman langsung kembali ke halaman sebelumnya. Ketika `SessionEnd` menyisakan tiga sesi dalam gestur yang sama, panel tetap di Agents; gulir baru setelah jeda dapat membuka Music. Dua percobaan awal tidak memenuhi pemeriksaan kepemilikan area cuplikan; pada percobaan lengkap semua titik sampel milik preview. Preview ditutup. Uji memakai `WM_MOUSEWHEEL` sintetis, bukan roda fisik atau touchpad.
+
+RTK: format, Clippy, 10 tes aplikasi, build rilis MSVC dan smoke test lulus. Tes jam simulasi memeriksa batas jeda 249/250 ms, perpindahan area gulir dan pembalikan arah pada kedua ujung daftar.
+
+**P0-04 · Header panel, 28 Desember 2026.** Pada rilis Windows x64 96 DPI, klik ikon audio demo membuka Music dengan kabar izin tetap terlihat. Klik banner kembali ke Agents. Cuplikan judul, tombol Unpin dan banner identik sebelum dan sesudah navigasi ketika prioritas sama. Perbandingan awal yang mengambil cuplikan tombol sebelum permintaan masuk ikut membandingkan warna latar baris yang berubah saat prioritas berpindah.
+
+Pada profil Claude sintetis, angka di samping Agents berubah dari 0 ke 4, tetap 4 saat halaman kedua hanya memuat satu baris, lalu turun ke 3 setelah `SessionEnd`. Area ikon audio tidak menampilkan tombol atau mengubah tab di profil itu. Smoke test juga membatalkan klik yang dimulai pada ikon dan dilepas pada tab Music. RTK: format, Clippy, 10 tes aplikasi, build rilis MSVC dan smoke test lulus. Kedua preview ditutup. Tidak ada pemutaran atau pembacaan audio PC.
+
+**P0-04 / U05 · Kontras tinggi, 28 Desember 2026.** Notch membaca `COLOR_WINDOW`/`COLOR_WINDOWTEXT` dan `COLOR_HIGHLIGHT`/`COLOR_HIGHLIGHTTEXT` saat Windows melaporkan tema kontras. Renderer melepas tekstur cincin lama kalau palet berubah. Uji jendela native 96 DPI memakai build sementara dengan sumber palet sintetis: pesan perubahan warna dan tema mengganti palet terang → gelap → normal. Sampel piksel memeriksa latar, pin dan tab aktif; cuplikan juga menunjukkan label izin dan panel Music tetap terbaca tanpa warna agen. Preview ditutup dan pengaturan Windows tidak diubah. Pemilihan tema melalui Settings dan skala teks besar belum diuji.
+
+RTK: format, Clippy, 11 tes aplikasi, build MSVC dan smoke test rilis lulus. Build sementara hanya mengganti sumber palet untuk pengujian dan bukan executable rilis.
+
+**P0-04 / U05 · Judul panjang, 28 Desember 2026.** Tes DirectWrite memastikan judul pendek tidak dipotong dan judul panjang tetap satu baris pada lebar notch tertutup (127 DIP) dan panel Music (386 DIP). Pada jendela native 96 DPI, build uji sementara dengan judul sintetis memperlihatkan elipsis di kedua lebar. Judul tidak menimpa jam, kartu agen, atau keterangan lagu. Preview ditutup. RTK: format, Clippy, 12 tes aplikasi, build rilis MSVC dan smoke test lulus. Pengaturan skala teks Windows tidak diubah.
+
+**P0-04 / W03 · Pemulihan renderer, 28 Desember 2026.** Smoke test native menyuntikkan `D2DERR_RECREATE_TARGET`, `DXGI_ERROR_DEVICE_REMOVED` dan `DXGI_ERROR_DEVICE_RESET`: renderer lama dilepas, gambar berikutnya menunggu percobaan ulang, dan penyembunyian membatalkan percobaan ulang. Pada build uji sementara dengan jendela tampil di 96 DPI, timer Windows membangun ulang renderer setelah setiap galat sintetis. Cuplikan isi Music dan banner tetap sama, dan tombol Unpin tetap sama setelah kembali ke Agents. Tidak ada reset GPU, sleep atau restart Explorer nyata; waktu pemulihan tidak diukur. RTK: format, Clippy, 12 tes aplikasi, build rilis MSVC dan smoke test lulus. Preview uji ditutup.
+
+**P0-04 / W03 · Suspend dan resume, 28 Desember 2026.** Smoke test native memasukkan notifikasi daya sintetis. Notch tetap tersembunyi saat mendapat kabar layar menyala sebelum resume, dan saat sistem bangun otomatis dengan layar masih mati. Setelah layar menyala, tab Music tersimpan dan hanya permintaan yang belum selesai muncul. Pada build rilis 96 DPI, notch yang dipindahkan saat tersembunyi kembali ke posisi awal di monitor utama tanpa mengambil fokus. Kabar yang sudah dihapus tidak muncul lagi. Alat ukur 5 detik yang diinterupsi mencatat `system_suspend`, menolak seri, dan menutup preview.
+
+RTK: format, Clippy offline, 12 tes aplikasi, build rilis MSVC dan smoke test lulus. Tidak ada sleep fisik, perubahan pengaturan daya atau pengukuran baseline.
+
+**P0-04 / W03 · Pemulihan setelah taskbar dibuat ulang, 28 Desember 2026.** Pada rilis Windows x64 96 DPI, jendela uji yang sengaja digeser dan dilepas dari topmost kembali ke posisi asal di monitor utama setelah menerima pesan `TaskbarCreated`. HWND tetap sama, notch tidak mengambil fokus, dan cuplikan Music serta banner izin tidak berubah. Pesan yang sama saat suspend tidak membuat notch terlihat. Peluncuran executable kedua setelah resume memakai ulang HWND utama, dan pin tetap tersimpan. Preview keluar 0. RTK: format, Clippy, 12 tes aplikasi, build MSVC dan smoke test lulus. Pesan dikirim ke HWND Zenlid saja; proses Explorer tidak direstart.
+
+**P0-04 / U04 · Drag dan banner baru, 28 Desember 2026.** Pada smoke test native, sebuah permintaan demo masuk saat tombol pada banner ditekan. Pointer keluar, melepas di atas Music dan kembali. Setelah kembali, panel tetap Expanded di tab Music, kedua permintaan tetap tertunda, dan tidak ada klik lama yang dipulihkan. Klik baru pada banner membuka Agents. Hasil ini sesuai aturan U04; bukan aksi menyetujui atau menolak izin.
+
+RTK: format seluruh workspace, Clippy `zenlid-app`, 12 tes aplikasi, build rilis MSVC dan smoke test executable rilis lulus. Tidak ada perubahan kebijakan, perubahan profil Claude atau pengukuran panjang.
+
+**P0-04 / U02 · Hit testing bentuk kompak, 28 Desember 2026.** Di HWND rilis yang sebenarnya, enam titik diperiksa tanpa mengubah posisi pointer atau fokus: tengah dan sisi atas mengenai notch; dua sudut bawah transparan melewati HWND; tengah sisi bawah mengenai notch. Kanvas jendela 562 × 326 piksel; area kompak berada pada (61, 0) dan berukuran 440 × 32 piksel. Ini konfirmasi `WindowFromPoint` di desktop saat ini, bukan bukti bahwa setiap aplikasi latar memproses input identik atau uji klik mouse fisik.
+
 ## P0-05 · Animasi bentuk notch
+
+**Efek animasi dinonaktifkan, 28 Desember 2026.** Smoke test native pada build rilis Windows memasukkan perubahan preferensi langsung ke aplikasi tanpa mengubah pengaturan sistem. Saat rotasi kartu dihentikan pada 40 ms (kartu lama terbaca), kartu lama tetap tampil; pada 140 ms (teks kosong) dan 200 ms (kartu baru terbaca), kartu baru tetap tampil. Tidak ada rotasi atau timer kartu tertinggal. Mengaktifkan kembali animasi memulai jeda baca baru. Saat panel sedang bergerak, mematikan efek menyelesaikan ukuran langsung; permintaan izin tetap tampil. Smoke test juga menjalankan renderer sebelum dan sesudah perubahan. Broadcast dari pengaturan Windows nyata dan laju present tidak diukur dalam uji ini.
+
+RTK: format, Clippy, tujuh tes `zenlid-app`, build rilis MSVC dan smoke test executable rilis lulus.
+
 
 Model pegas teredam di `zenlid-core` memakai response 0,38 detik dan damping 0,82 sesuai token desain. Perubahan target meneruskan posisi dan kecepatan dari target lama sampai waktu perubahan. App Windows menjadwalkan frame lewat timer sekali jalan selama pegas aktif, mengikuti refresh yang dilaporkan mode tampilan. Saat pegas stabil, timer frame berhenti dan thread UI kembali menunggu pesan. Ukuran piksel yang sama tidak memasang ulang window region. Saat efek animasi Windows mati, bentuk langsung berpindah sesuai preferensi Windows.
 
@@ -297,6 +344,10 @@ Region sebelumnya satu piksel lebih pendek dari gambar di tepi bawah dan sudah d
 
 Smoke test native menyembunyikan jendela uji, memasukkan kabar saat tersembunyi lalu memverifikasi bahwa bentuk Notice kembali tanpa menjadi foreground. Tes unit mencakup cakupan monitor termasuk koordinat negatif serta dekode status layar mati, menyala dan redup. Format, Clippy, 17 tes, build Windows x64 dan smoke test executable rilis lulus. `zenlid.exe` berukuran 249.856 byte. Uji fullscreen yang mengandalkan aktivasi jendela eksternal belum konsisten karena foreground berpindah atau fixture gagal memperoleh foreground. Layar mati fisik, dua monitor dan pencabutan monitor belum diuji. [Referensi Windows untuk status layar sesi](https://learn.microsoft.com/en-us/windows/win32/power/power-setting-guids)
 
+**P0-04 / U01 · Tenggat hover, 28 Desember 2026.** Smoke test pada HWND asli memakai jam simulasi: pada 199/399 ms bentuk belum berpindah, pada 200/400 ms target berubah. Pointer keluar sebelum pembukaan dan masuk kembali sebelum penutupan membatalkan timer; pesan dari timer yang dibatalkan tidak memicu transisi. Pemutakhiran tata letak yang tidak mengubah posisi relatif pointer mempertahankan tenggat. Klik sintetis di sisi kiri membuka Music tanpa menunggu hover.
+
+Pada build rilis 96 DPI, uji singkat dengan input dan pesan `WM_DISPLAYCHANGE` sintetis menghasilkan bentuk 440 × 32 → 540 × 304 → 440 × 32 tanpa mengambil fokus. Dua pemeriksaan awal memakai waktu tunggu yang terlalu pendek untuk memastikan spring sudah berhenti; salah satunya membaca tinggi 307 piksel. Hasil ini membuktikan keadaan akhir, bukan latensi fisik atau frame time. Pengaturan layar tidak diubah dan preview keluar 0. RTK: format, Clippy, tujuh tes aplikasi, build MSVC dan smoke test executable rilis lulus.
+
 ## P0-06 · Baseline diam prototipe
 
 Run awal memakai rilis x64 tanpa debugger pada Windows 11 23H2 (22631.4169), Ryzen 5 5500 dengan 12 prosesor logis, RTX 3050 dengan driver 32.0.16.1714, sekitar 16 GiB RAM dan mode daya High performance. Prototipe menampilkan data sintetis statis dalam bentuk tertutup. Run ini mengukur komponen utama sebelum penerima hook tersedia, sehingga belum memvalidasi O01.
@@ -327,6 +378,16 @@ Diagnostic 20 detik dengan logging ukuran dan visibilitas baru menghasilkan 21 s
 **Hasil B01-demo-pipe-01.** Seri tidak memenuhi syarat baseline. Sampel yang tersedia 163 dalam 162.0 detik. CSV benchmark tidak diisi.
 
 **Yang belum terbukti.** B01 membutuhkan run berulang. Listener yang tersedia masih sintetis, sehingga O01, B02/B03 serta O02–O06 belum tervalidasi. Interval present p50/p95/p99 masih tertunda. PresentMon tidak tersedia dan sesi ini tidak memiliki hak Administrator atau Performance Log Users untuk mulai merekam ETW lintas proses. [Dokumentasi hak sesi ETW](https://learn.microsoft.com/en-us/windows/win32/api/evntrace/nf-evntrace-starttracew)
+
+**P0-06 · Awal batch B01, 28 Desember 2026, 06.49 WIB.** Repo `1687438`, rilis x64 SHA-256 `2ed8d928fdd342db1aa5a054ee57145cd5d8c60b2f904cc33bfd2561a24de332`. Windows 11 Pro 22631.4169, Ryzen 5 5500 (12 prosesor logis), RAM terlihat 16.644.132 KiB, RTX 3050 driver 32.0.16.1714, 1920 × 1080 pada 165 Hz, daya High performance. `Measure-NotchIdle.ps1 -Seconds 3600 -RequireDemoListener` dijalankan melalui RTK. Lima sampel pertama mencatat bentuk tertutup 440 × 32 piksel. Ini bukti awal pencatatan, bukan hasil B01 atau O01.
+
+**P0-06 · Batch berhenti pukul 06.50 WIB.** Pada detik 52,039, sampel ke-53 menunjukkan jendela tidak terlihat walaupun bentuknya masih 440 × 32. PID listener terverifikasi, DPI 96. Penyebab tersembunyi tidak terekam pada build ini. Batch selesai tanpa run valid dan tanpa preview tersisa. Tidak ada angka dari seri ini yang masuk `benchmark.csv`.
+
+**P0-04 / W02 dan P0-06 · Diagnostik interupsi, 28 Desember 2026.** Uji native memeriksa langsung jendela tanpa bingkai pada monitor utama 1920 × 1080 dan monitor kedua 1080 × 1920 di koordinat (−1080, −348). Detektor hanya menganggap layar penuh pada monitor utama sebagai alasan sembunyi. Jendela yang satu piksel lebih pendek tidak memicu detektor. Windows tidak memberi fokus ke jendela uji eksternal; jalur event foreground nyata belum terbukti. Smoke test memeriksa penanda layar penuh, daya layar mati, keduanya dan penghapusan penanda saat notch kembali, tanpa mengubah daya monitor.
+
+Pada build rilis `5df7b9a256eb44a88d92228f1d9c11bcd533f9e4ab889254c50999bc784b6515`, menyembunyikan jendela uji dari luar menghasilkan `hidden_unknown` dan seri tidak valid. Uji normal lima detik menghasilkan enam sampel tertutup, listener terverifikasi dan alasan kosong. Kedua proses dibersihkan. Ini pemeriksaan alat, bukan baseline. RTK: format, Clippy, tujuh tes `zenlid-app` dan build rilis MSVC lulus.
+
+**P0-06 · Pembersihan alat ukur saat persiapan gagal.** Pada Windows PowerShell 5.1 melalui RTK, `Measure-NotchIdle.ps1` menyelesaikan uji 5 detik dengan enam sampel dan listener terverifikasi. Jika listener dimiliki proses uji lain atau `Get-Counter` memberikan galat sintetis, alat menolak run sebelum sampel pertama dan menutup preview yang dibuatnya. Jika preview sudah terbuka, alat menolak run tanpa menutup preview itu. Uji sembunyi dari luar mempertahankan `summary.json` parsial dengan alasan `hidden_unknown`, lalu menutup preview. Tidak ada proses uji yang tertinggal. Ini verifikasi alat, bukan baseline; aplikasi tidak diubah.
 
 ## Salin bagian ini untuk setiap pelaksanaan
 
@@ -390,3 +451,151 @@ Pisahkan laporan per host dan build. Catat status aktivitas, perhatian dan kuota
 ## Bukti performa 1.6
 
 O01–O06 dan X12 belum diukur. Catat hasil di [benchmark.csv](benchmark.csv) per cakupan proses sesuai [prosedur](PERFORMA.md). Simpan versi host, DPI, driver, perangkat dan mode daya untuk tiap run. Peninjauan SVG dan tes logika prototipe tidak membuktikan performa native.
+
+## Bukti visual empty state
+
+- Build rilis diuji lewat `--empty-preview`; screenshot native 96 DPI ditangkap dengan Orca.
+- Ring empty state kini netral (`#A3A3A3`, track `#414145`, stroke 3,45 DIP), sesuai `design/frames/12-empty.svg`; judul tampil `Agents · 0` inline dan isi tetap terpusat.
+- Footer Fase 0 kini memakai pill 36 DIP dengan latar `#171719` dan tab aktif inset `#2B2B2B`; Agents/Music dan aksi debug tetap tersedia.
+- Screenshot rilis mengonfirmasi bentuk pill dan state aktif. Klik pointer tidak diuji: Orca menolak aksi koordinat latar yang akan mengambil alih pointer.
+- `Demo offline` akurat untuk preview tanpa listener. Navigasi lengkap v0.1 belum diaktifkan pada Fase 0.
+
+## Pemeriksaan lokal workspace
+
+- `cargo fmt --all -- --check` dan `cargo clippy --workspace --all-targets -- -D warnings` lulus.
+- `cargo test --workspace` lulus: 44 tes, 0 gagal.
+- `cargo build --workspace --release --target x86_64-pc-windows-msvc` lulus.
+- Gate Fase 0 tetap terbuka; hasil ini tidak membuktikan event host/Desktop, klik tembus, animasi 165 Hz, atau baseline B01 lengkap tiga run.
+
+## Gate otomatis dan pacing adaptif
+
+- **P0-02 / D01, sintetis:** `tools/Test-UsageReport.ps1 -SelfTest` lulus tanpa menjalankan Claude. Pembandingan meter Desktop tetap tertunda.
+- **P0-03 / H03, sintetis:** lima tes pipe dan tes startup helper pasif lulus. `zenlid-hook.exe` rilis 250.368 byte. Ini tidak membuktikan latensi event atau profil Desktop.
+- **P0-04 / U02 dan P0-05 / U03:** smoke test rilis `--smoke-test` keluar 0. Pada jendela rilis 96 DPI, input sintetis pada tab Music dan Agents menghasilkan 15 dan 16 tinggi region berbeda (termasuk ukuran stabil). Titik tengah mengenai notch, dua sudut bawah tembus menurut `WindowFromPoint`, posisi kiri dan atas tetap, dan notch tidak mengambil fokus. Preview ditutup. Validasi ini tidak mengukur FPS present atau menggantikan klik fisik.
+- **P0-05 / U03, pacing:** tes scheduler mencakup monitor 30, 60, 75, 100, 144, 165 dan 240 Hz. Target pada 60/100/165 Hz adalah 60/50/55 fps. Simulasi pegas lintas laju dan perubahan target pada 120 ms lulus. Cincin tetap 30 fps; ketika diam tidak ada timer frame aktif. Pengukuran present dan konsumsi sumber daya belum diulang.
+- Format, Clippy `zenlid-app` dan `zenlid-core`, 21 tes bertarget dan build rilis MSVC workspace lulus melalui RTK. `zenlid.exe` rilis 341.504 byte. Catatan ini mendahului pengukuran B01 yang dirangkum di bagian akhir; pengujian host nyata tetap tertunda.
+
+### P0-03 / H01–H02 · Interupsi dan hook subagent terlambat
+
+- Regresi deterministik: setelah `Interrupt` atau prompt baru, permintaan subagent dengan counter helper dari giliran lama tidak membuka kabar kembali. Permintaan sah dalam giliran sekarang tetap tampil meski event alat induk yang lebih baru sudah diterima.
+- Dua profil sintetis unik diuji lewat executable rilis Windows x64 pada 96 DPI. Event profil lain tidak membuka kabar. Event subagent membuka satu kabar, notifikasi cadangan tidak mengubah bentuk, `Interrupt` menutup kabar, dan `idle_prompt` tidak membukanya lagi. Prompt baru menerima permintaan baru; `StopFailure` menutup kabar. Semua sembilan proses helper keluar 0 tanpa stdout/stderr. Preview ditutup.
+- Format, Clippy core, 15 tes Claude, lima tes pipe, satu startup app dan build rilis app/helper lulus melalui RTK. Tidak menjalankan Claude, mengubah profil, atau mengukur B01. Ini tidak membuktikan perilaku Esc, `StopFailure` atau latensi H04 pada host nyata.
+
+### P0-03 / H03–H04 · Latensi kabar sintetis sampai teks muncul
+
+Windows x64 pada 96 DPI. Binary rilis dengan awalan SHA-256 `eaaff7381b605413` (app) dan `05fc8a96eb795502` (helper). Fixture `PermissionRequest` dikirim lewat stdin helper pada profil sintetis terisolasi. Semua proses helper keluar 0 tanpa output.
+
+| Ukuran | Sampel | Minimum (ms) | Median (ms) | Maksimum (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Helper tanpa pipe | 12 | 16,2 | 17,8 | 24,8 |
+| Helper dengan pipe aktif | 12 | 14,7 | 16,7 | 18,3 |
+| Peluncuran helper sampai teks `Write permission · Review in Claude` tampak | 12 | 176,1 | 181,7 | 184,0 |
+
+Sampel terakhir membandingkan 657 piksel teks terhadap tampilan stabil pada crop milik Zenlid. Jeda sampling median 4,6 ms, maksimum 5,2 ms. Tidak menyimpan cuplikan atau payload mentah. Preview ditutup tanpa mengambil alih pointer. Pengukuran termasuk peluncuran helper; ini bukan timestamp present atau latensi host. Bukti H03 hanya mencakup dua kondisi di tabel, bukan peluncuran dingin, kondisi pipe sibuk atau stdin macet. H04 untuk terminal/Desktop nyata dan B01 tetap tertunda.
+
+### P0-05 / U03 · Slot frame yang terlewat
+
+- Scheduler sebelumnya bisa menjadwalkan frame langsung setelah UI melewati tenggat. Kini slot yang terlewat dibuang dan scheduler menunggu satu interval sebelum frame berikutnya. Jitter 0,4 ms masih mengikuti jadwal semula.
+- Tes jam deterministik mencakup jeda tepat satu interval, satu interval tambah 0,4 ms, dan 200 ms. Format, Clippy app, lima tes window, satu startup test, dan build rilis MSVC lulus lewat RTK.
+- Build rilis 96 DPI bertransisi Agents kosong → Music → Agents dengan anchor tetap. Sudut bawah tetap tembus menurut hit test Win32 dan jendela tidak mengambil fokus. Preview ditutup. Ini bukti geometri, bukan pengukuran present atau CPU. Tidak ada run B01.
+
+### P0-04 / W01–W03 · Pemulihan release dengan pipe aktif
+
+- Uji singkat lewat RTK memakai preview Claude rilis 96 DPI dengan profil sintetis terisolasi. Pesan suspend/resume, `WM_DISPLAYCHANGE`, dan `TaskbarCreated` dikirim hanya ke HWND preview. Tidak mengubah daya, pengaturan monitor, atau Explorer.
+- Saat tersembunyi, preview dipindah ke monitor kedua. `WM_DISPLAYCHANGE` mengembalikannya ke posisi awal di monitor utama tanpa membuatnya terlihat atau mengambil fokus.
+- Saat suspend pertama, permintaan sintetis masuk lewat helper rilis dan baru terlihat sesudah resume. Saat suspend berikutnya, `SessionEnd` menghapus permintaan lama dan `Interrupt` menyelesaikan permintaan baru. Setelah resume, notch kembali kompak tanpa mengulang kabar. Lima proses helper keluar 0 tanpa output; preview ditutup.
+- Ini membuktikan jalur pipe dan pemulihan pada executable rilis, bukan sleep fisik, perubahan monitor nyata, fullscreen foreground, atau B01.
+
+### P0-04 · Footer tengah frame 12
+
+- Pada `--empty-preview`, pill selebar 176 DIP dan tinggi 36 DIP berada di tengah. Agents dan Music menampilkan label serta ikon native beraksen saat aktif. `Exit preview` tetap terpisah; `Test demo notice` tidak muncul di footer preview kosong dan tetap tersedia di demo.
+- Build rilis 96 DPI menerima klik sintetis Agents → Music → Agents. Aksen ikon mengikuti halaman, bekas area tombol debug tidak bereaksi, dan `Exit preview` menutup jendela. Screenshot native pada halaman Agents diperiksa. Format, Clippy app, startup test dan build MSVC lulus lewat RTK. Tidak ada B01 atau tab baru.
+- Pusat header preview disejajarkan dengan frame 12. `Demo offline` dipindah ke footer agar header tidak memuat status debug. Music kosong menampilkan ikon, `Nothing playing`, dan penjelasan sumber media belum terhubung, tanpa kontrol palsu.
+- Klik sintetis pada build rilis 96 DPI memastikan Agents dan Music kosong sama-sama 540 × 234 DIP, aksen aktif tepat, dan tombol keluar menutup jendela. Screenshot Music diperiksa. Format, Clippy app, startup test, dan build MSVC lulus lewat RTK; tidak ada integrasi media atau B01.
+
+### P0-04 · Navigasi bersama semua preview native
+
+Pill tengah, ikon, dan aksen tab sekarang dipakai bersama oleh Demo, Claude, dan preview kosong. Header Agents memakai jumlah sesi inline. Kontrol demo dan paging Claude berada di luar pill. Music tanpa sumber tetap ringkas; kabar yang masuk memperbesar panel tanpa memindahkan tab atau menutup pilihan.
+
+Pada build rilis MSVC 96 DPI, input sintetis memverifikasi **Test limits**, **Test notice**, **Clear notice**, tab Agents/Music, dan tombol keluar. Dengan empat sesi Claude sintetis, **Next** berpindah halaman dan berhenti di batas, **Prev** kembali, dan klik banner membuka Agents tanpa menyelesaikan izin. Cuplikan Demo dan Claude diperiksa. Preview kosong tetap 540 × 234 DIP pada Agents dan Music. Semua preview ditutup. Format, Clippy app, startup test dan build rilis lulus melalui RTK. Tidak ada integrasi media, tab tahap lanjutan, atau B01.
+
+### P0-04 · Kabar izin pasif frame 02
+
+Kabar ringkas 480 × 72 DIP memakai cincin statis di kiri, judul putih, alias sesi dan alat di bawah judul, serta `Review in Claude` di kanan. Jenis permintaan pertanyaan memiliki judul tersendiri. Asal Desktop atau terminal tidak ditampilkan tanpa bukti. Demo tetap ditandai sintetis. Kabar yang muncul saat panel terbuka tetap memakai banner lama.
+
+Build rilis 96 DPI menampilkan kabar Bash, AskUserQuestion, dan demo sintetis pada area 480 × 72 piksel. Ketiga screenshot native diperiksa; judul dan tindakan sesuai masing-masing jenis, tanpa jam atau tombol keputusan. Setup tidak menjalankan Claude dan tidak mengubah profil pengguna. Format, Clippy aplikasi, smoke test startup, dan build rilis MSVC lulus lewat RTK. Smoke test mengklik area tindakan di kanan: klik lama tidak mengikuti pergantian sumber, dan klik baru membuka Agents tanpa menyelesaikan izin.
+Pada executable rilis dengan dua permintaan sintetis, klik `Review in Claude` membuka Agents dan kedua sesi tetap terlihat. Setelah `SessionEnd` pertama, banner permintaan kedua masih tampil. Setelah `SessionEnd` kedua, panel kembali ke keadaan tanpa sesi dan banner hilang. Preview ditutup.
+
+### P0-04 · Panel Agents frame 03
+
+Panel Demo menampilkan satu kartu depan di atas dua lapis dekoratif dan dua sesi ringkas di bawahnya. Tiap sesi tetap bisa dipilih, disematkan, dan dipakai untuk simulasi kabar. Saat kabar tertunda, daftar bergeser ke bawah banner. Banner tidak menyelesaikan permintaan; setelah antrean habis, sesi yang disematkan kembali ke depan. Panel Claude pasif tetap memakai daftar dan paginasi.
+
+Pada rilis MSVC 96 DPI, uji native sintetis memverifikasi tiga warna lapisan, klik pada lapisan dekoratif yang tidak mengubah pilihan, pemilihan sesi ringkas, pin di bagian atas kontrol, gulir panel dan perlindungan pin, serta pemulihan pin setelah kabar ditutup. Smoke test memeriksa bahwa klik banner tidak mengubah antrean. Screenshot diperiksa dan preview ditutup. Format, Clippy aplikasi, startup test, dan build rilis lulus melalui RTK. Tidak ada uji host nyata atau B01.
+
+### P0-06 · B01-static-08
+
+Run B01 3.600 detik pada release Windows x64, 96 DPI, 12 prosesor logis. Listener demo terverifikasi berjalan pada PID yang sama dengan proses utama. Seri valid: 3.601 sampel, tidak ada sampel di luar kondisi tertutup, jeda sampel maksimum 1,201 detik.
+
+Private working set pada akhir run 3.215.360 byte; median lima menit terakhir 2.936.832 byte, p95 dan puncak lima menit terakhir 5.382.144 byte, puncak seluruh run 13.996.032 byte. CPU lima menit terakhir 0,265625 detik, atau 0,00738% kapasitas mesin. SHA-256 executable `89d4bfa5b83a87dc2cba10545e5cec0c97ed647d9edba594e448236d360d0b14`.
+
+Run ini memenuhi ambang B01 untuk sampel kedua dari tiga. B01 belum selesai; satu run valid tambahan masih diperlukan. P95 present tidak diukur.
+
+Percobaan berikutnya berhenti setelah 3.509 detik karena aplikasi mengklasifikasikan jendela foreground sebagai `primary_fullscreen`. Klasifikasi ini tidak membuktikan aplikasi benar-benar fullscreen. Listener demo terverifikasi; 3.510 sampel tercatat, dengan satu sampel di luar kondisi tertutup. Seri tidak valid dan tidak dihitung untuk B01. Working set akhir 3.616.768 byte dan CPU lima menit terakhir 0,02995%; angka parsial ini bukan hasil baseline. P95 present tidak diukur.
+
+Pengulangan kedua juga terhenti setelah 1.618 detik dengan klasifikasi `primary_fullscreen`; listener tetap terverifikasi dan satu sampel keluar dari kondisi tertutup. Status fullscreen aktual tidak diverifikasi. Seri tidak valid dan angka parsial tidak dihitung untuk B01.
+
+### P0-04 · Percobaan klik tembus dengan Orca
+
+Notch release berjalan pada posisi utama (679, 0), ukuran HWND 562 × 326. Target uji sementara diletakkan di bawahnya pada posisi yang seharusnya tembus di sudut kiri bawah notch. Orca menolak membawa target PowerShell ke foreground (`window_not_focused`); tidak ada input pointer terkirim. Klik tembus fisik tidak terbukti dan tidak dihitung lulus. Preview dan target uji ditutup; skrip sementara dihapus.
+
+`tools/Test-NotchClickThrough.ps1` dijalankan melalui RTK. Preview terbuka tetapi tersembunyi setelah classifier melabeli foreground sebagai jendela tanpa caption yang menutupi monitor utama. Ini tidak membuktikan fullscreen aktual. Skrip membersihkan preview; harness belum mencapai klik marker, jadi klik tembus tetap belum diuji.
+
+## A1, A2 dan classifier desktop
+
+**28 Desember 2026.** Pemilik menyetujui dua aturan baru di `AGENTS.md`: lanjut tanpa konfirmasi, serta A1/A2 murni di core selama Fase 0 menunggu uji manual.
+
+**Classifier.** Jendela desktop `explorer` berkelas `WorkerW` terukur tanpa caption dan membentang di semua monitor (-1080,-348 sampai 1920,1572). Classifier hanya mengecualikan `GetDesktopWindow` dan `GetShellWindow` (`Progman`), sehingga `WorkerW` di foreground terhitung fullscreen. Sekarang kelas `WorkerW` dikecualikan dan diuji dengan jendela sintetis sekelas. Dugaan, belum terbukti: ini penyebab dua interupsi B01 dan harness yang tersembunyi.
+
+**A1.** `limits.rs`: parsing laporan `/usage` dan status line, penggabungan per jendela dengan nomor urut, usia 15 menit dan 6 jam, `checking` setelah reset, ambang 70/90, kabar pulih. **A2.** `claude.rs` kini menghasilkan kabar izin, selesai (> 30 detik) dan gagal; `notices.rs` mengurutkan antrean dan masa tayang 6 detik. Semuanya fixture sintetis dan **belum dipasang ke UI**. `limits.json` belum ditulis. Kategori error dan nama folder belum ada di pesan pipe v1. Ini bukan bukti D01–D03 atau H01–H04 pada host nyata.
+
+`cargo fmt --check`, clippy `-D warnings`, seluruh tes workspace (35 core, 12 app, 5 hook, 2 startup) dan build rilis MSVC lulus melalui RTK.
+
+## v0.1-dev · Integrasi A1–A7
+
+**29 Desember 2026 (UTC+7), Windows 11 x64 build 22631.4169.** Build lokal MSVC pada monitor utama 1920 × 1080, 165 Hz, 96 DPI. `cargo fmt --all -- --check`, `cargo clippy --offline --workspace --all-targets -- -D warnings`, `cargo test --offline --locked --workspace` (96 lulus, 0 gagal) dan `cargo build --offline --locked --workspace --release --target x86_64-pc-windows-msvc` lulus melalui RTK. Ukuran `zenlid.exe` 1.024.000 byte, `zenlid-hook.exe` 455.680 byte dan `zenlid-settings.exe` 528.384 byte. Ukuran helper memenuhi batas H03; bukan pengukuran latensi.
+
+**A1–A4.** Profil `CLAUDE_CONFIG_DIR`, data aplikasi dan CLI sintetis terisolasi. Connect dua kali, event lewat helper rilis, Disconnect. Panel menampilkan 62% untuk lima jam, 41% mingguan dan 36,5 ribu token sesi dari JSONL sintetis. Uji 79% dan 91% menampilkan warna ambang yang berbeda. Kabar izin mendahului kabar ambang. Setelah resolusi, sesi kembali bekerja. Setelah Disconnect, panel meminta sambungan lagi. Ini tidak membuktikan kompatibilitas CLI atau Desktop nyata.
+
+**A5–A6.** Jendela native dengan input sintetis: tertutup 440 × 32, izin 480 × 72, detail 540 × 304, dua sesi 540 × 420 dan tanpa sambungan 540 × 234 piksel. Perpindahan Music (540 × 280) dan Agents berhasil. Menonaktifkan Music mengembalikan panel ke Agents. Tujuh halaman Settings dibuka. Save pada Display mengubah skala aplikasi ke 125% tanpa restart (550 × 40 setelah transisi). DPI Windows tidak berubah. Pengujian ini tidak mengubah startup, mengendalikan pemutar, atau mengukur latensi media.
+
+**A7.** `tools/Measure-NotchIdle.ps1 -Scenario B01`, `B02` dan `B03` dengan `-Seconds 5` dan direktori keluaran terpisah: masing-masing enam sampel, `runResult=diagnostic`. SHA-256 `zenlid.exe`: `93094219920f606a94a1d56c7bf7f86574225795fdefbdefadbfc032ce097299`. Ketiganya memakai beban sintetis. Tidak ada kesimpulan CPU lima menit, RAM satu jam atau stabilitas 14 hari dari hasil ini.
+
+**A6 · Ikon tray, 29 Desember 2026.** Mode live menambahkan ikon ke area notifikasi Windows. Klik kiri membuka Settings, klik kanan membuka menu yang sama dengan notch. Pada build rilis `zenlid.exe` 1.027.072 byte, pesan klik sintetis membuka Settings dan menu. Klik kedua tidak menambah proses Settings. Ikon tetap ada setelah `TaskbarCreated` dan hilang setelah keluar dengan kode 0. Hash dan diagnostik A7 di atas berasal dari build sebelum ikon ini. Klik fisik, fokus Settings setelah klik fisik, dan tampilan ikon di taskbar belum diuji.
+
+**A1, A4 · Profil asli, 29 Desember 2026.** Atas permintaan pemilik, `zenlid-hook.exe connect` dijalankan pada profil default dengan Claude Code 2.1.358 (npm). Sebelas handler ditambahkan. Grup hook lama dan kunci lain di `settings.json` tidak berubah, dan backup identik dengan berkas semula. Event nyata diterima dengan host tidak dikenal. Limit lima jam, mingguan dan mingguan per model terbaca dari `/usage`.
+
+Pembacaan pertama gagal karena dua sebab. Folder probe berisi subfolder kosong sisa `tools/Test-UsageReport.ps1`; subfolder itu dihapus. Selain itu, aplikasi selalu mengisi `CLAUDE_CONFIG_DIR` untuk CLI. Saat variabel itu diisi dengan profil default, `claude auth status` mengembalikan `email` dan `orgId` null, sehingga login ditolak. Aplikasi kini mewariskan variabel tersebut apa adanya. Angka belum dibandingkan dengan Claude Desktop.
+
+### Checklist menunggu pemilik
+
+- [ ] P0-02: bandingkan meter CLI dengan Claude Desktop di profil uji.
+- [ ] P0-03: uji hook di Claude Desktop.
+- [ ] P0-04, U02/U05 dan W01–W03: `tools/Test-NotchClickThrough.ps1`, tukar dan cabut monitor, ubah DPI, uji layar penuh, kontras tinggi serta pemulihan setelah sleep.
+- [ ] A6: klik kiri dan kanan ikon tray secara fisik; Settings harus tampil di depan dan menu tertutup saat klik di luar.
+- [ ] P0-05: monitor 60/100 Hz dan penilaian visual.
+- [ ] P0-06 dan A7: tiga run satu jam per skenario B01–B03 pada binary baru. Dua run B01 lama memakai binary sebelum perbaikan classifier.
+- [ ] H04: latensi izin dari helper sampai frame pertama serta koeksistensi terminal dan Desktop lokal.
+- [ ] M01–M02: pergantian sumber, artwork, latensi dan kontrol di Spotify desktop, YouTube Music dan aplikasi tanpa metadata.
+- [ ] A7: catat pemakaian harian 14 hari tanpa crash. Build dan simulasi tidak menggantikan pemakaian nyata.
+
+
+
+
+
+
+
+
+
+
+
+

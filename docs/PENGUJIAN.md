@@ -24,7 +24,7 @@ Utamakan tes deterministik di core. Gunakan jam masukan, payload sintetis, prose
 | C03 | Status line lama, Unicode, spasi dan versi CLI berbeda | Keluaran lama terjaga atau sambungan dibatalkan tanpa perubahan |
 | U01 | Hover 199/200 ms dan keluar 399/400 ms dengan jam simulasi | Transisi hanya setelah deadline. Klik langsung membuka tujuan |
 | U02 | Sudut transparan pada empat titik, tengah notch dan transisi | Klik luar sampai ke aplikasi di bawah. Klik isi tidak merebut fokus editor |
-| U03 | Target berubah pada 120 ms, simulasi 60/100/165 Hz | Posisi dan kecepatan kontinu. Selisih posisi lintas laju < 0,1 DIP pada waktu identik |
+| U03 | Target berubah pada 120 ms; simulasi 30/50/55/60/72/75 fps | Posisi dan kecepatan kontinu. Selisih posisi lintas laju < 0,1 DIP pada waktu identik |
 | U04 | Kabar masuk saat panel terbuka, pointer kembali dan drag | Tetap di halaman semula, tidak menutup saat drag |
 | U05 | Animasi dimatikan, judul panjang, teks besar dan kontras tinggi | Bentuk langsung pindah, teks penting terbaca, status tidak bergantung warna |
 | W01 | Dua monitor 100/165 Hz, DPI 100/125/150%, posisi negatif | Anchor stabil dan input sejalan dengan gambar |
@@ -56,7 +56,7 @@ Uji release x64 tanpa debugger. Catat build, GPU dan driver, refresh aktif, reso
 
 1. Ukur private working set PID Zenlid dengan penghitung `Process / Working Set - Private` di Performance Monitor. Cocokkan PID melalui ID Process. Simpan angka byte dan nyatakan konversi yang dipakai. Usulan 1 MB = 1.000.000 byte. Jangan mengganti metrik dengan private bytes.
 2. Sampel tiap detik, laporkan nilai pada menit 60, median dan maksimum lima menit terakhir. CPU total mesin = 100 × selisih detik CPU proses / (detik dinding × jumlah prosesor logis). Jika alat sudah menormalisasi, jangan membagi dua kali. Ukur proses CLI dan Settings terpisah.
-3. Pada 165 Hz satu refresh sekitar 6,06 ms. Ulangi buka dan tutup 30 kali. Catat median, p95, p99 interval present **selama transisi**, jumlah jeda di atas dua refresh dan pengamatan visual. Pisahkan jeda diam dan frame cincin. Usulan batas review p95 ≤ 1,5 interval refresh, tanpa patahan berulang. Pemilik menilai kelancaran aktual.
+3. Pada monitor 165 Hz, target transisi 55 fps (sekitar 18,18 ms per frame). Ulangi buka dan tutup 30 kali. Catat median, p95, p99 interval present **selama transisi**, jumlah jeda di atas dua interval target dan pengamatan visual. Pisahkan jeda diam dan frame cincin. Usulan batas review p95 ≤ 1,5 interval target, tanpa patahan berulang. Pemilik menilai kelancaran aktual.
 4. Setelah animasi selesai, verifikasi tidak ada present kontinu. Perubahan menit jam dan perubahan data tetap boleh menggambar. Periksa ukuran release `zenlid.exe` < 5 MB. Ulangi pengukuran setelah 24 jam menjelang rilis.
 
 Untuk H04 gunakan jam monoton yang dapat dibandingkan antarproses pada mesin yang sama. Catat waktu terima helper, terima UI dan present pertama. Laporkan keterlambatan host secara terpisah. Hasil simulator tidak menggantikan pengujian host.

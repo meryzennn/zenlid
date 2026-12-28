@@ -1,0 +1,292 @@
+//! Versioned, platform-independent user preferences. Enabling a module never connects a host.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::io;
+
+pub const VERSION: u64 = 2;
+pub const TABS: [&str; 6] = ["agents", "music", "timer", "shelf", "tasks", "system"];
+
+// Each object keeps its own unknown keys, including nested provider and notification settings.
+macro_rules! section {
+    ($name:ident { $($(#[$attr:meta])* $field:ident: $ty:ty = $default:expr),* $(,)? }) => {
+        #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+        #[serde(default)]
+        pub struct $name {
+            $($(#[$attr])* pub $field: $ty,)*
+            #[serde(flatten)]
+            extra: Map<String, Value>,
+        }
+
+        impl Default for $name {
+            fn default() -> Self {
+                Self { $($field: $default,)* extra: Map::new() }
+            }
+        }
+    };
+}
+
+section!(Config {
+    version: u64 = VERSION,
+    agents: Agents = Agents::default(),
+    general: General = General::default(),
+    display: Display = Display::default(),
+    claude: Claude = Claude::default(),
+    tabs: Tabs = Tabs::default(),
+    audio: Audio = Audio::default(),
+    #[serde(skip)]
+    recovered: bool = false,
+});
+section!(Agents {
+    enabled: bool = true,
+    rotation: String = "auto".into(),
+    dwell_ms: u32 = 4_000,
+    transition_ms: u32 = 320,
+    respect_reduced_motion: bool = true,
+    show_project_names: bool = false,
+    providers: Providers = Providers::default(),
+});
+section!(Providers {
+    codex: bool = false,
+    antigravity: bool = false,
+    gemini_cli: bool = false,
+    copilot_cli: bool = false,
+});
+section!(General {
+    start_with_windows: bool = true,
+    hide_in_fullscreen: bool = true,
+    sounds: bool = true,
+    language: String = "en".into(),
+});
+section!(Display {
+    monitor: String = "primary".into(),
+    scale: u32 = 100,
+    offset_top: u32 = 0,
+    style: String = "notch".into(),
+});
+section!(Claude {
+    enabled: bool = true,
+    cli_path: Option<String> = None,
+    thresholds: Vec<u8> = vec![70, 90],
+    right_side: String = "five_hour".into(),
+    notify: Notify = Notify::default(),
+    done_min_seconds: u64 = 30,
+    statusline_fallback: bool = false,
+    answer_permissions: bool = false,
+    show_cost: bool = true,
+});
+section!(Notify {
+    permission: bool = true,
+    done: bool = true,
+    failed: bool = true,
+    limit: bool = true,
+    reset: bool = true,
+});
+section!(Tabs {
+    order: Vec<String> = TABS.into_iter().map(String::from).collect(),
+    hidden: Vec<String> = Vec::new(),
+});
+section!(Audio {
+    enabled: bool = true,
+    ignored_apps: Vec<String> = Vec::new(),
+    show_artwork: bool = true,
+    lyrics: bool = false,
+    online_lyrics: bool = false,
+});
+
+fn invalid(reason: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, reason)
+}
+
+impl Config {
+    /// Read without writing a migration back. Newer schemas are opaque to this build.
+    pub fn from_json(bytes: &[u8]) -> io::Result<Self> {
+        let mut value: Value = serde_json::from_slice(bytes)?;
+        let doc = value
+            .as_object_mut()
+            .ok_or_else(|| invalid("Expected a settings object."))?;
+        let version = match doc.get("version") {
+            None => 1,
+            Some(v) => v
+                .as_u64()
+                .filter(|v| *v > 0)
+                .ok_or_else(|| invalid("Invalid settings version."))?,
+        };
+        if version > VERSION {
+            let mut config = Self {
+                version,
+                ..Self::default()
+            };
+            config.agents.enabled = false;
+            config.audio.enabled = false;
+            config.claude.enabled = false;
+            return Ok(config);
+        }
+        if let Some(agents) = doc.get_mut("agents").and_then(Value::as_object_mut) {
+            for (key, range) in [("dwell_ms", 2_000..=10_000), ("transition_ms", 150..=600)] {
+                if !agents
+                    .get(key)
+                    .and_then(Value::as_u64)
+                    .is_some_and(|v| range.contains(&v))
+                {
+                    agents.remove(key);
+                }
+            }
+        }
+        let mut config: Self = serde_json::from_value(value)?;
+        config.version = VERSION;
+        config.display.monitor = "primary".into();
+        for list in [&mut config.tabs.order, &mut config.tabs.hidden] {
+            let mut seen = [false; TABS.len()];
+            list.retain_mut(|id| {
+                if version == 1 && id == "claude" {
+                    *id = "agents".into();
+                }
+                TABS.iter()
+                    .position(|tab| tab == id)
+                    .is_some_and(|i| !std::mem::replace(&mut seen[i], true))
+            });
+        }
+        config.validate()?;
+        Ok(config)
+    }
+
+    pub fn read_only(&self) -> bool {
+        self.version > VERSION
+    }
+
+    /// Check edits before committing them, without silently correcting user input.
+    pub fn validate(&self) -> io::Result<()> {
+        if self.version != VERSION {
+            return Err(invalid(
+                "This settings version cannot be saved by this build.",
+            ));
+        }
+        if !matches!(self.agents.rotation.as_str(), "auto" | "off")
+            || !(2_000..=10_000).contains(&self.agents.dwell_ms)
+            || !(150..=600).contains(&self.agents.transition_ms)
+        {
+            return Err(invalid(
+                "Use 2000–10000 ms between cards and 150–600 ms for transitions.",
+            ));
+        }
+        if !(100..=150).contains(&self.display.scale) || self.display.offset_top > 120 {
+            return Err(invalid(
+                "Use a scale of 100–150% and a top offset of 0–120 DIP.",
+            ));
+        }
+        let thresholds = &self.claude.thresholds;
+        if thresholds.is_empty()
+            || thresholds.iter().any(|v| !(1..=100).contains(v))
+            || thresholds.windows(2).any(|pair| pair[0] >= pair[1])
+        {
+            return Err(invalid(
+                "Enter increasing, unique percentages from 1 to 100, e.g. 70, 90.",
+            ));
+        }
+        if !matches!(
+            self.claude.right_side.as_str(),
+            "five_hour" | "weekly" | "status"
+        ) {
+            return Err(invalid(
+                "Choose the five-hour limit, weekly limit or status.",
+            ));
+        }
+        for list in [&self.tabs.order, &self.tabs.hidden] {
+            if list
+                .iter()
+                .enumerate()
+                .any(|(i, id)| !TABS.contains(&id.as_str()) || list[..i].contains(id))
+            {
+                return Err(invalid("Tab names must be known and unique."));
+            }
+        }
+        if let Some(max) = self.extra.get("shelf").and_then(|s| s.get("max_items"))
+            && !max.as_u64().is_some_and(|n| (1..=30).contains(&n))
+        {
+            return Err(invalid("Shelf capacity must be between 1 and 30 items."));
+        }
+        if self
+            .audio
+            .ignored_apps
+            .iter()
+            .any(|app| app.trim().is_empty() || app.contains(char::is_control))
+        {
+            return Err(invalid("Enter an app name or ID on each line."));
+        }
+        if self
+            .claude
+            .cli_path
+            .as_deref()
+            .is_some_and(|s| s.trim().is_empty() || s.contains(char::is_control))
+        {
+            return Err(invalid("Use a Claude executable path or leave it blank."));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn migration_preserves_preferences_and_nested_unknowns_without_connecting() {
+        let config = Config::from_json(
+            br#"{
+            "version":1, "custom":[1,2], "agents":{"providers":{"other":true}},
+            "tabs":{"order":["music","claude","agents","music"],"hidden":["agents","claude"]},
+            "claude":{"enabled":false,"notify":{"future":42,"done":false},"extra":"ok"},
+            "audio":{"show_artwork":false}, "display":{"monitor":"cursor"}
+        }"#,
+        )
+        .unwrap();
+        let result = serde_json::to_value(&config).unwrap();
+        assert_eq!(result["custom"], json!([1, 2]));
+        assert_eq!(result["agents"]["providers"]["other"], true);
+        assert_eq!(result["claude"]["notify"]["future"], 42);
+        assert_eq!(result["claude"]["extra"], "ok");
+        assert_eq!(config.tabs.order, ["music", "agents"]);
+        assert_eq!(config.tabs.hidden, ["agents"]);
+        assert_eq!(config.display.monitor, "primary");
+        assert!(
+            !config.claude.enabled && !config.claude.notify.done && !config.agents.providers.codex
+        );
+        assert!(!config.audio.show_artwork && !config.audio.online_lyrics);
+    }
+
+    #[test]
+    fn future_schema_is_read_only_even_with_changed_field_types() {
+        let config = Config::from_json(br#"{"version":3,"agents":"different"}"#).unwrap();
+        assert!(config.read_only() && config.validate().is_err());
+        assert!(!config.claude.enabled && !config.audio.enabled);
+    }
+
+    #[test]
+    fn invalid_card_timing_falls_back_without_losing_other_settings() {
+        let config = Config::from_json(
+            br#"{"agents":{"dwell_ms":-1,"transition_ms":50000,"enabled":false}}"#,
+        )
+        .unwrap();
+        assert_eq!(config.agents.dwell_ms, 4000);
+        assert_eq!(config.agents.transition_ms, 320);
+        assert!(!config.agents.enabled);
+    }
+
+    #[test]
+    fn out_of_range_or_ambiguous_values_do_not_reach_the_app() {
+        for input in [
+            r#"{"claude":{"thresholds":[10,10]}}"#,
+            r#"{"claude":{"thresholds":[100,90]}}"#,
+            r#"{"claude":{"thresholds":[0,101]}}"#,
+            r#"{"display":{"scale":151}}"#,
+            r#"{"display":{"offset_top":121}}"#,
+            r#"{"shelf":{"max_items":0}}"#,
+            r#"{"general":{"sounds":"no"}}"#,
+            r#"{"version":0}"#,
+        ] {
+            assert!(Config::from_json(input.as_bytes()).is_err(), "{input}");
+        }
+    }
+}

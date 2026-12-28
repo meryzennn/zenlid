@@ -24,7 +24,11 @@ function Get-UsageSummary([string] $Stream) {
             $invalid++
             continue
         }
-        if ($event.type -eq 'assistant' -and $null -ne $event.usage_report) {
+        if ($event -isnot [pscustomobject] -or $event.type -isnot [string]) {
+            $invalid++
+            continue
+        }
+        if ($event.type -ceq 'assistant' -and $null -ne $event.usage_report) {
             $report = $event.usage_report
             $activity = $activity -or $report.session.total_api_duration_ms -gt 0 -or
                 $report.session.total_cost_usd -gt 0
@@ -38,12 +42,36 @@ function Get-UsageSummary([string] $Stream) {
         }
     }
     $rows = $report.rate_limits.limits
+    $unknown = 0
+    $rejected = 0
+    $meterStatus = if ($null -eq $report) {
+        if ($invalid) { 'invalid_report' } else { 'report_missing' }
+    } elseif ($report -isnot [pscustomobject] -or
+        ($null -ne $report.rate_limits -and $report.rate_limits -isnot [pscustomobject])) {
+        'invalid_report'
+    } elseif ($null -eq $rows) { 'meters_unavailable' }
+    elseif ($rows -isnot [array]) { 'invalid_report' }
+    elseif ($rows.Count -eq 0) { 'no_meters' }
+
+    # Do not let PowerShell treat a singleton object as a valid array of limits.
+    if ($meterStatus) { $rows = @() }
     $meters = @(foreach ($row in $rows) {
-        if ($row.kind -notin 'session', 'weekly_all', 'weekly_scoped') { continue }
+        if ($row -isnot [pscustomobject] -or $row.kind -isnot [string] -or
+            [string]::IsNullOrWhiteSpace($row.kind)) {
+            $rejected++
+            continue
+        }
+        if ($row.kind -cnotin 'session', 'weekly_all', 'weekly_scoped') {
+            $unknown++
+            continue
+        }
         $percent = $row.percent
         if (($percent -isnot [int] -and $percent -isnot [long] -and $percent -isnot [double] -and
-            $percent -isnot [decimal]) -or
-            $percent -lt 0 -or $percent -gt 100) { continue }
+            $percent -isnot [decimal]) -or [double]::IsNaN($percent) -or
+            $percent -lt 0 -or $percent -gt 100) {
+            $rejected++
+            continue
+        }
         $reset = [DateTimeOffset]::MinValue
         $resetUtc = if ($row.resets_at -is [string] -and
             $row.resets_at -match '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,7})?(Z|[+-]\d{2}:\d{2})$' -and
@@ -52,32 +80,64 @@ function Get-UsageSummary([string] $Stream) {
         }
         [pscustomobject]@{ kind = $row.kind; usedPercent = $percent; resetUtc = $resetUtc }
     })
-    $meterStatus = if ($null -eq $report) { 'report_missing' }
-        elseif ($null -eq $rows) { 'meters_unavailable' }
-        elseif ($rows.Count -eq 0) { 'no_meters' }
-        else { 'meters_reported' }
+    if (!$meterStatus) {
+        $meterStatus = if (!$meters.Count) {
+            if ($rejected) { 'invalid_meters' } else { 'no_known_meters' }
+        } elseif ('session' -notin $meters.kind -or 'weekly_all' -notin $meters.kind) {
+            'meters_partial'
+        } else { 'meters_reported' }
+    }
     [pscustomobject]@{
         meterStatus = $meterStatus
         meters = $meters
+        invalidMeters = $rejected
+        unknownMeters = $unknown
         invalidLines = $invalid
         modelActivityDetected = $activity
     }
 }
 
 if ($SelfTest) {
-    $missing = Get-UsageSummary "bad JSON`n{""type"":""result"",""usage"":{""output_tokens"":1}}"
-    if ($missing.meterStatus -ne 'report_missing' -or $missing.invalidLines -ne 1 -or
-        !$missing.modelActivityDetected) { throw 'Missing-report self-test failed.' }
-    $empty = Get-UsageSummary '{"type":"assistant","usage_report":{"rate_limits":{"limits":[]}}}'
-    if ($empty.meterStatus -ne 'no_meters' -or $empty.modelActivityDetected) {
-        throw 'Empty-meter self-test failed.'
+    $missing = Get-UsageSummary '{"type":"result","usage":{"output_tokens":1}}'
+    if ($missing.meterStatus -ne 'report_missing' -or !$missing.modelActivityDetected) {
+        throw 'Missing-report self-test failed.'
+    }
+    $broken = Get-UsageSummary 'bad JSON'
+    if ($broken.meterStatus -ne 'invalid_report' -or $broken.invalidLines -ne 1) {
+        throw 'Invalid-stream self-test failed.'
+    }
+    $cases = @(
+        @{ limits = 'null'; status = 'meters_unavailable' }
+        @{ limits = '[]'; status = 'no_meters' }
+        @{ limits = '{"kind":"session","percent":5}'; status = 'invalid_report' }
+        @{ limits = '[{"kind":"future_kind","percent":65}]'; status = 'no_known_meters' }
+        @{ limits = '[{"kind":"session","percent":false},{"kind":"weekly_all","percent":"0"}]'; status = 'invalid_meters' }
+    )
+    foreach ($case in $cases) {
+        $summary = Get-UsageSummary ('{"type":"assistant","usage_report":{"rate_limits":{"limits":' +
+            $case.limits + '}}}')
+        if ($summary.meterStatus -ne $case.status -or $summary.meters.Count -or $summary.modelActivityDetected) {
+            throw "Expected $($case.status) without fabricated readings."
+        }
+    }
+    $partial = Get-UsageSummary @'
+bad JSON
+{"type":"assistant","usage_report":{"rate_limits":{"limits":[null,{"kind":"session","percent":-1},{"kind":"weekly_all","percent":100,"resets_at":"2026-12-27T12:00:00"}]}}}
+{"type":"result","usage":{"cache_read_input_tokens":2}}
+'@
+    if ($partial.meterStatus -ne 'meters_partial' -or $partial.invalidLines -ne 1 -or
+        $partial.invalidMeters -ne 2 -or $partial.meters.Count -ne 1 -or
+        $partial.meters[0].kind -ne 'weekly_all' -or $partial.meters[0].usedPercent -ne 100 -or
+        $null -ne $partial.meters[0].resetUtc -or !$partial.modelActivityDetected) {
+        throw 'Independent meter and reset validation failed.'
     }
     $valid = Get-UsageSummary '{"type":"assistant","usage_report":{"rate_limits":{"limits":[{"kind":"session","percent":0,"resets_at":"2026-12-27T12:00:00Z"},{"kind":"weekly_all","percent":38.5},{"kind":"weekly_scoped","percent":105},{"kind":"future_kind","percent":1}]}}}'
     if ($valid.meterStatus -ne 'meters_reported' -or ($valid.meters.kind -join ',') -ne 'session,weekly_all' -or
-        $valid.meters[0].usedPercent -ne 0 -or !$valid.meters[0].resetUtc -or $valid.meters[1].usedPercent -ne 38.5) {
+        $valid.meters[0].usedPercent -ne 0 -or !$valid.meters[0].resetUtc -or $valid.meters[1].usedPercent -ne 38.5 -or
+        $valid.invalidMeters -ne 1 -or $valid.unknownMeters -ne 1) {
         throw 'Known-meter self-test failed.'
     }
-    'Three synthetic probe summary checks passed.'
+    'Synthetic usage summary checks passed.'
     return
 }
 
@@ -160,6 +220,8 @@ try {
         peakWorkingSetObservedBytes = $peak
         meterStatus = $summary.meterStatus
         meters = $summary.meters
+        invalidMeters = $summary.invalidMeters
+        unknownMeters = $summary.unknownMeters
         invalidLines = $summary.invalidLines
         modelActivityDetected = $summary.modelActivityDetected
     }

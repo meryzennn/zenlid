@@ -3,9 +3,19 @@
 #[cfg(windows)]
 mod clock;
 #[cfg(windows)]
+mod dashboard;
+#[cfg(windows)]
 mod instance;
 #[cfg(windows)]
+mod media;
+#[cfg(windows)]
+mod quota;
+#[cfg(windows)]
 mod render;
+#[cfg(windows)]
+mod runtime;
+#[cfg(windows)]
+mod transcripts;
 #[cfg(windows)]
 mod visibility;
 #[cfg(windows)]
@@ -22,9 +32,15 @@ fn main() -> std::process::ExitCode {
             .and_then(|s| s.to_str())
         {
             Some("--smoke-test") => Preview::Smoke,
+            Some("--demo") => Preview::Demo,
+            Some("--benchmark-b01") => Preview::BenchmarkIdle,
+            Some("--benchmark-b02") => Preview::BenchmarkWorking,
+            Some("--benchmark-b03") => Preview::BenchmarkPanel,
             Some("--idle-preview") => Preview::Idle,
+            Some("--empty-preview") => Preview::EmptyPanel,
             Some("--claude-preview") => Preview::Claude,
-            _ => Preview::Demo,
+            None => Preview::Live,
+            _ => return std::process::ExitCode::FAILURE,
         };
         if let Err(error) = window::run(mode) {
             eprintln!("{error}");

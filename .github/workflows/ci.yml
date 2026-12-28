@@ -28,4 +28,5 @@ jobs:
           Get-Item -ErrorAction Stop -LiteralPath @(
             'target/x86_64-pc-windows-msvc/release/zenlid.exe'
             'target/x86_64-pc-windows-msvc/release/zenlid-hook.exe'
+            'target/x86_64-pc-windows-msvc/release/zenlid-settings.exe'
           ) | Format-Table Name, Length
