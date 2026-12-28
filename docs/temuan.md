@@ -36,7 +36,7 @@
 
 Workspace virtual memakai edisi Rust 2024 dan profil rilis sesuai PRD bagian 12. Core adalah library portabel yang melarang `unsafe`. Clippy mewajibkan dokumentasi blok `unsafe` di seluruh workspace. Kedua titik masuk langsung selesai. Tabel dependensi workspace siap menampung dependensi yang dipakai bersama ketika diperlukan. P0-01 memakai pustaka standar saja. Workflow memakai checkout yang dikunci ke SHA dan akses `contents: read` untuk menjalankan pemeriksaan saat push atau pull request.
 
-**Konteks status kini.** P0-01 dan CI Windows lulus. P0-02 memiliki bukti meter CLI satu kali dan simulasi UI; pembandingan Desktop masih tertunda. P0-03 memiliki bukti hook CLI nyata dan pengujian helper sintetis; Desktop belum diuji. P0-04 masih menunggu klik fisik dan penukaran monitor. P0-05 masih menunggu 60/100 Hz dan penilaian visual pemilik. P0-06 memiliki dua run B01 valid dari tiga; dua percobaan berikutnya terhenti karena deteksi fullscreen di monitor utama. Fase 0 belum selesai. Pengembangan A1–A7 berjalan sesuai [K21](KEPUTUSAN.md); [bukti manual](#checklist-menunggu-pemilik) masih diperlukan.
+**Konteks status kini.** P0-01 dan CI Windows lulus. P0-02 memiliki bukti meter CLI satu kali dan simulasi UI; pembandingan Desktop masih tertunda. P0-03 memiliki bukti hook CLI nyata dan pengujian helper sintetis; Desktop belum diuji. P0-04 masih menunggu klik fisik dan penukaran monitor. P0-05 masih menunggu 60/100 Hz dan penilaian visual pemilik. P0-06 memiliki dua run B01 valid pada binary lama; dua percobaan berikutnya terhenti karena label classifier, bukan bukti fullscreen aktual. Ketiga run perlu diulang pada binary baru. Fase 0 belum selesai. Pengembangan A1–A7 berjalan sesuai [K21](KEPUTUSAN.md); [bukti manual](#checklist-menunggu-pemilik) masih diperlukan.
 
 ## P0-02 · Pemeriksaan awal sumber limit
 
@@ -556,7 +556,7 @@ Notch release berjalan pada posisi utama (679, 0), ukuran HWND 562 × 326. Targe
 
 **Classifier.** Jendela desktop `explorer` berkelas `WorkerW` terukur tanpa caption dan membentang di semua monitor (-1080,-348 sampai 1920,1572). Classifier hanya mengecualikan `GetDesktopWindow` dan `GetShellWindow` (`Progman`), sehingga `WorkerW` di foreground terhitung fullscreen. Sekarang kelas `WorkerW` dikecualikan dan diuji dengan jendela sintetis sekelas. Dugaan, belum terbukti: ini penyebab dua interupsi B01 dan harness yang tersembunyi.
 
-**A1.** `limits.rs`: parsing laporan `/usage` dan status line, penggabungan per jendela dengan nomor urut, usia 15 menit dan 6 jam, `checking` setelah reset, ambang 70/90, kabar pulih. **A2.** `claude.rs` kini menghasilkan kabar izin, selesai (> 30 detik) dan gagal; `notices.rs` mengurutkan antrean dan masa tayang 6 detik. Semuanya fixture sintetis dan **belum dipasang ke UI**. `limits.json` belum ditulis. Kategori error dan nama folder belum ada di pesan pipe v1. Ini bukan bukti D01–D03 atau H01–H04 pada host nyata.
+**A1.** `limits.rs`: parsing laporan `/usage` dan status line, penggabungan per jendela dengan nomor urut, usia 15 menit dan 6 jam, `checking` setelah reset, ambang 70/90, kabar pulih. **A2.** `claude.rs` kini menghasilkan kabar izin, selesai (> 30 detik) dan gagal; `notices.rs` mengurutkan antrean dan masa tayang 6 detik. Semuanya fixture sintetis. Saat catatan ini dibuat, keduanya belum dipasang ke UI dan `limits.json` belum ditulis; [integrasi v0.1](#v01-dev--integrasi-a1a7) menyelesaikannya. Ini bukan bukti D01–D03 atau H01–H04 pada host nyata.
 
 `cargo fmt --check`, clippy `-D warnings`, seluruh tes workspace (35 core, 12 app, 5 hook, 2 startup) dan build rilis MSVC lulus melalui RTK.
 
@@ -576,17 +576,37 @@ Notch release berjalan pada posisi utama (679, 0), ukuran HWND 562 × 326. Targe
 
 Pembacaan pertama gagal karena dua sebab. Folder probe berisi subfolder kosong sisa `tools/Test-UsageReport.ps1`; subfolder itu dihapus. Selain itu, aplikasi selalu mengisi `CLAUDE_CONFIG_DIR` untuk CLI. Saat variabel itu diisi dengan profil default, `claude auth status` mengembalikan `email` dan `orgId` null, sehingga login ditolak. Aplikasi kini mewariskan variabel tersebut apa adanya. Angka belum dibandingkan dengan Claude Desktop.
 
+**A3 · Token dan biaya, 29 Desember 2026.** Skrip terpisah menghitung ulang 2.450 pesan dari 11 log JSONL di profil asli, tanpa memakai kode Zenlid. Token dan estimasi biaya untuk sesi aktif, hari ini dan jendela lima jam sama dengan angka di panel. Tabel harga yang dipakai sama, jadi ini membuktikan penjumlahan, bukan kebenaran harga. Log diproses di memori; isi pesan tidak ditampilkan atau disimpan.
+
+**A4 · Penemuan CLI.** Instalasi npm hanya menaruh shim di `PATH`, sehingga `claude.exe` sebelumnya harus dipilih manual. Pencarian kini juga memeriksa `node_modules\@anthropic-ai\claude-code\bin\claude.exe` di tiap folder `PATH`. Tanpa `cli_path`, `zenlid-hook.exe version` menemukan 2.1.358.
+
+**H03–H04 · Latensi, build rilis, profil terisolasi.** Waktu diukur dari luar proses, termasuk pembuatan proses helper.
+
+| Pengukuran | Sampel | Median | P95 | Maksimum |
+| --- | ---: | ---: | ---: | ---: |
+| Helper, aplikasi tidak berjalan | 60 | 17,6 ms | 22,4 ms | 24,1 ms |
+| Helper, aplikasi berjalan | 60 | 18,0 ms | 21,6 ms | 23,2 ms |
+| Permintaan izin sampai bentuk notch mulai berubah | 20 | 47,5 ms | 54,3 ms | 56,0 ms |
+
+Helper memenuhi target 50 ms dan ukurannya 456.192 byte. Baris terakhir mengamati region jendela dengan event sintetis, bukan present frame pertama atau keterlambatan host.
+
+**Beban pada akun asli.** Selama 60 detik pada menit ke-8 dengan satu sesi bekerja: CPU 0,24% kapasitas mesin, private working set sekitar 19,3 MB dan 616 handle tetap. Proses memiliki 57 thread; 55 dibuat dalam 10 detik pertama dan jumlahnya tidak bertambah. Ini sampel singkat, bukan run B02.
+
+**M01 · Pemutar nyata.** Halaman Music menampilkan cover, judul, artis, timeline, volume dan kontrol dari Rustify, lalu berganti ke lagu berikutnya. Waktu pergantian tidak diukur dan tidak ada kontrol yang ditekan.
+
+**Konfirmasi pemilik, 29 Desember 2026.** Setelah diminta memeriksa klik fisik ikon tray, tombol Music dan kecocokan limit dengan Claude Desktop, pemilik melaporkan semuanya aman. Laporan tidak memuat angka, versi atau rincian per langkah, dan memakai profil asli.
+
 ### Checklist menunggu pemilik
 
-- [ ] P0-02: bandingkan meter CLI dengan Claude Desktop di profil uji.
+- [ ] P0-02: catat angka dan waktu reset CLI serta Claude Desktop berdampingan. Pemilik sudah melaporkan cocok pada profil asli.
 - [ ] P0-03: uji hook di Claude Desktop.
 - [ ] P0-04, U02/U05 dan W01–W03: `tools/Test-NotchClickThrough.ps1`, tukar dan cabut monitor, ubah DPI, uji layar penuh, kontras tinggi serta pemulihan setelah sleep.
-- [ ] A6: klik kiri dan kanan ikon tray secara fisik; Settings harus tampil di depan dan menu tertutup saat klik di luar.
+- [x] A6: klik kiri dan kanan ikon tray secara fisik; Settings harus tampil di depan dan menu tertutup saat klik di luar. Dilaporkan aman oleh pemilik.
 - [ ] P0-05: monitor 60/100 Hz dan penilaian visual.
 - [ ] P0-06 dan A7: tiga run satu jam per skenario B01–B03 pada binary baru. Dua run B01 lama memakai binary sebelum perbaikan classifier.
-- [ ] H04: latensi izin dari helper sampai frame pertama serta koeksistensi terminal dan Desktop lokal.
-- [ ] M01–M02: pergantian sumber, artwork, latensi dan kontrol di Spotify desktop, YouTube Music dan aplikasi tanpa metadata.
-- [ ] A7: catat pemakaian harian 14 hari tanpa crash. Build dan simulasi tidak menggantikan pemakaian nyata.
+- [ ] H04: kabar izin dari host nyata sampai frame pertama serta koeksistensi terminal dan Desktop lokal.
+- [ ] M01–M02: pergantian sumber, latensi dan kontrol di Spotify desktop, YouTube Music dan aplikasi tanpa metadata.
+- [ ] A7: catat pemakaian harian 14 hari tanpa crash. Build dan simulasi tidak menggantikan pemakaian nyata. Pemakaian dengan akun asli dimulai 29 Desember 2026, jadi paling cepat selesai 12 Januari 2027.
 
 
 

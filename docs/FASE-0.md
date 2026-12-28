@@ -29,13 +29,13 @@ Jika komponen belum ada, ikuti [panduan Windows untuk Rust](https://learn.micros
 
 ### Pisahkan profil
 
-Buka sesi PowerShell baru untuk pengujian. Blok berikut membuat dua folder baru dengan identitas acak. Folder konfigurasi hanya dipakai untuk uji. Folder kerja probe berada di bawah direktori probe produk dan harus kosong. Tidak ada perubahan variabel permanen.
+Buka sesi PowerShell baru untuk pengujian. Blok berikut membuat dua folder baru dengan identitas acak. Folder konfigurasi hanya dipakai untuk uji. Folder kerja probe harus kosong. Jangan memakai `Zenlid\probe`, karena aplikasi menolak membaca limit jika folder itu berisi sesuatu. Tidak ada perubahan variabel permanen.
 
 ```powershell
 $runId = [guid]::NewGuid().ToString('N')
 $root = Join-Path $env:LOCALAPPDATA "Zenlid\test\$runId"
 $config = Join-Path $root 'claude'
-$probe = Join-Path $env:LOCALAPPDATA "Zenlid\probe\$runId"
+$probe = Join-Path $root 'probe'
 New-Item -ItemType Directory -Path $config, $probe -ErrorAction Stop | Out-Null
 $env:CLAUDE_CONFIG_DIR = $config
 $cli = (Get-Command claude.exe -CommandType Application -ErrorAction Stop |

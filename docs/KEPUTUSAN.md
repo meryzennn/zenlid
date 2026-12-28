@@ -33,7 +33,6 @@ Status **dasar** mengikuti PRD 1.3. **Penjelasan** menyelesaikan ketidakjelasan 
 | --- | --- | --- |
 | Akhir Fase 0 | Apakah status line layak menjadi sumber utama jika probe gagal? | Keberadaan meter pada tiap paket dan dukungan Desktop tanpa terminal |
 | Akhir Fase 0 | Perlu dukungan WSL2? | Kebutuhan pemilik dan bukti komunikasi lokal yang aman |
-| Awal v0.1 | Toolkit Settings apa yang dipakai? | Ukuran distribusi, waktu buka, aksesibilitas dan beban pemeliharaan |
 | Sebelum v0.5 | Apakah keputusan langsung aman per host? | H05 dan H06, urutan callback dan perilaku host setelah pembatalan |
 | Setelah pembuktian | Host Codex dan Antigravity mana yang siap? | Uji event, kuota, keluaran pasif dan overhead per versi |
 | Sebelum distribusi publik | Lisensi dan model gratis atau Pro? | Hak distribusi aset, dependensi dan syarat tiap layanan |
@@ -56,3 +55,9 @@ Catat perubahan keputusan dengan tanggal, pilihan, alasan, dampak, bukti dan per
 | --- | --- | --- |
 | K20 | Arah pemilik | Notch hanya muncul di monitor utama Windows. Pilihan ikut kursor pada PRD dihapus |
 | K21 | Arah pemilik | Seluruh pengembangan v0.1 boleh berjalan tanpa menunggu uji manual Fase 0. Ini menggantikan pengecualian A1/A2 murni agar tugas independen tidak terhenti. Syarat keluar, persetujuan rilis dan isolasi profil uji tetap berlaku |
+
+## 29 Desember 2026
+
+| ID | Status | Dampak |
+| --- | --- | --- |
+| K22 | Arah pemilik | `zenlid-settings.exe` memakai kontrol Win32 native lewat crate `windows`, tanpa toolkit atau dependensi baru. Ukuran build rilis 528.384 byte. Konsekuensinya, tata letak, DPI dan kontras tinggi dirawat sendiri. Waktu buka dan aksesibilitas belum diukur |

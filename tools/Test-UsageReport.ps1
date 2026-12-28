@@ -144,7 +144,8 @@ bad JSON
 if (!$BaselineChecked) { throw 'Check /usage interactively in the isolated test profile first.' }
 $id = $RunId.ToString('N')
 $config = Join-Path $env:LOCALAPPDATA "Zenlid\test\$id\claude"
-$folder = Join-Path $env:LOCALAPPDATA "Zenlid\probe\$id"
+# Zenlid refuses to read limits unless its own Zenlid\probe folder is empty.
+$folder = Join-Path $env:LOCALAPPDATA "Zenlid\test\$id\probe"
 foreach ($path in $config, $folder) {
     $dir = Get-Item -LiteralPath $path
     if (!$dir.PSIsContainer -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {

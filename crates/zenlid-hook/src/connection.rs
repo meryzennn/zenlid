@@ -54,13 +54,19 @@ fn native_cli(path: &Path) -> bool {
 }
 
 /// Search only absolute PATH entries, never the current directory or shell shims.
+/// npm puts only shims on PATH, so also check the native executable they start.
 pub fn find_cli(configured: Option<&str>) -> Option<PathBuf> {
     if let Some(path) = configured {
         let path = Path::new(path);
         return native_cli(path).then(|| path.to_owned());
     }
     env::split_paths(&env::var_os("PATH").unwrap_or_default())
-        .map(|dir| dir.join("claude.exe"))
+        .flat_map(|dir| {
+            [
+                dir.join("claude.exe"),
+                dir.join(r"node_modules\@anthropic-ai\claude-code\bin\claude.exe"),
+            ]
+        })
         .chain(
             env::var_os("USERPROFILE")
                 .map(|home| PathBuf::from(home).join(r".local\bin\claude.exe")),

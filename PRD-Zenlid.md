@@ -699,7 +699,7 @@ zenlid/
 
 ### Dependensi yang disetujui
 
-`windows`, `serde`, `serde_json` dengan `preserve_order`, dan satu klien HTTPS kecil tanpa async runtime. Selain itu harus bertanya dulu. Toolkit untuk `zenlid-settings` dipilih di v0.1 dengan persetujuan pemilik.
+`windows`, `serde`, `serde_json` dengan `preserve_order`, dan satu klien HTTPS kecil tanpa async runtime. Selain itu harus bertanya dulu. `zenlid-settings` memakai kontrol Win32 native lewat crate `windows` ([K22](docs/KEPUTUSAN.md)).
 
 ### Lokasi file
 
@@ -889,7 +889,6 @@ Syarat keluar Fase 0 awal tetap berlaku. Kegagalan adapter tambahan dicatat per 
 | Open source atau tertutup, gratis atau ada versi Pro | Sebelum rilis publik pertama |
 | Apakah O01 layak menjadi syarat rilis setelah diuji di dua PC? | Sesudah benchmark native |
 | Dukung Claude Code di WSL2 | Akhir Fase 0 |
-| Toolkit untuk app pengaturan | Awal v0.1 |
 | Host Codex dan Antigravity mana yang lulus uji dan siap dirilis? | Evaluasi per host setelah Fase 0 |
 | Sumber lirik apa yang memenuhi syarat? | Sebelum aktivasi daring |
 | Sertifikat penandatanganan kode | Sebelum v1.0 |
