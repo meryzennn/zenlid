@@ -71,6 +71,20 @@ Contoh uji sintetis, posisi 2,0 detik dilaporkan 0,2 detik lalu dengan kecepatan
 
 Panel Music menampilkan tiga baris. Mode fokus menampilkan hingga tujuh baris. Teks aktif tegas dan posisi tengah stabil. Gunakan pergeseran 250 ms jika pengguna mengizinkan animasi. Awal penanda aktif mengikuti timestamp tanpa menunggu animasi selesai. Terapkan timer hanya untuk batas baris berikutnya ketika lirik terlihat. Pengguna yang menggulir bebas bisa kembali melalui `Back to current line`. Klik baris hanya meminta seek jika pemutar mendukung dan batas waktu valid.
 
+### Perbandingan aplikasi notch · 29 Desember 2026
+
+Dibaca dari dokumentasi masing-masing, tanpa memasang aplikasinya dan tanpa mengambil lirik.
+
+| Aplikasi | Sumber lirik | Tampilan |
+| --- | --- | --- |
+| [Nusa](https://nusalabs.app/help/) | LRCLIB, untuk semua pemutar di overlay media Windows termasuk Spotify | Tidak dirinci di halaman bantuan |
+| [boring.notch](https://github.com/TheBoredTeam/boring.notch) (macOS) | Apple Music, lalu LRCLIB | Baris aktif di panel; [tampilan lirik terpisah](https://github.com/TheBoredTeam/boring.notch/pull/1730) pernah diusulkan |
+| [yata](https://github.com/akaneni/yata) | LRCLIB, hanya artis, judul dan durasi yang dikirim, disimpan lokal, dapat dimatikan | Tiga baris di panel, klik baris untuk pindah, satu baris di notch tertutup |
+| [Isola](https://github.com/Scriptily/isola-notch) | LRCLIB, hanya bila lagu cocok persis | Baris saat hover, sorot per kata |
+| [lyric-notch](https://github.com/Shahmeerdv/lyric-notch) | LRCLIB dari sesi media Windows, khusus Spotify | Baris aktif di notch, tiga baris saat hover |
+
+Pola yang sama: judul, artis dan durasi dibaca dari sesi media Windows tanpa login pemutar, dicocokkan ke LRCLIB, lalu baris LRC mengikuti posisi lagu. LRCLIB meminta `User-Agent` yang menyebut aplikasi, mematuhi `Retry-After`, dan mencocokkan durasi dalam ±2 detik. Aplikasi lain memakai pola ini juga untuk Spotify; itu bukan bukti bahwa ketentuannya mengizinkan.
+
 ## 5. Uji tanpa data pribadi
 
 Uji desktop Spotify dan dua tab browser, pergantian A → B → C dengan cover B tiba terakhir, dua lagu satu album, iklan, podcast, offline, pause, seek mundur, kecepatan 1,5×, sleep dan dua monitor berbeda DPI. Pastikan tidak ada permintaan lirik untuk Spotify atau sumber ambigu. Ukur waktu perubahan metadata dan sampul secara terpisah. Target awal judul < 1 detik dan fallback < 2 detik setelah sumber hilang. Catat keterlambatan publikasi oleh pemain. Untuk lirik yang berizin, target selisih sorotan ≤ 200 ms pada sampel yang memiliki acuan valid.
