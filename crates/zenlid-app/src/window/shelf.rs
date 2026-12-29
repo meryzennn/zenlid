@@ -106,6 +106,13 @@ fn effect(allowed: DROPEFFECT) -> DROPEFFECT {
         .find(|e| allowed.0 & e.0 != 0)
         .unwrap_or(DROPEFFECT_NONE)
 }
+fn drop_effect(allowed: DROPEFFECT, has_files: bool) -> DROPEFFECT {
+    if has_files {
+        effect(allowed)
+    } else {
+        DROPEFFECT_NONE
+    }
+}
 
 unsafe extern "system" fn enter(
     _: *mut c_void,
@@ -170,18 +177,18 @@ unsafe extern "system" fn drop_files(
     unsafe {
         let data = IDataObject::from_raw_borrowed(&data);
         let accepts = ACCEPTS.replace(false);
-        *result = if accepts {
-            effect(*result)
+        let paths = if accepts {
+            data.map(paths).unwrap_or_default()
         } else {
-            DROPEFFECT_NONE
+            Vec::new()
         };
+        *result = drop_effect(*result, !paths.is_empty());
         if let Some(data) = data {
             let at = POINT { x: at.x, y: at.y };
             helper(|h| h.Drop(data, &at, *result));
-            if accepts {
-                let paths = paths(data);
-                notch(|n, hwnd| n.receive(hwnd, paths));
-            }
+        }
+        if accepts {
+            notch(|n, hwnd| n.receive(hwnd, paths));
         }
     }
     S_OK
@@ -455,6 +462,17 @@ mod tests {
         assert_eq!(effect(DROPEFFECT_COPY | DROPEFFECT_MOVE), DROPEFFECT_COPY);
         assert_eq!(effect(DROPEFFECT_LINK | DROPEFFECT_MOVE), DROPEFFECT_LINK);
         assert_eq!(effect(DROPEFFECT_MOVE), DROPEFFECT_NONE);
+    }
+    #[test]
+    fn an_empty_drop_never_reports_a_copy() {
+        assert_eq!(
+            drop_effect(DROPEFFECT_COPY | DROPEFFECT_MOVE, false),
+            DROPEFFECT_NONE
+        );
+        assert_eq!(
+            drop_effect(DROPEFFECT_COPY | DROPEFFECT_MOVE, true),
+            DROPEFFECT_COPY
+        );
     }
 
     #[test]

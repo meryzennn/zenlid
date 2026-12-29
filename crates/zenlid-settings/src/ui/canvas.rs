@@ -154,6 +154,14 @@ impl Canvas {
                                 GdipAddPathLine(path, from.0, from.1, to.0, to.1);
                                 at = (x, y);
                             }
+                            Step::Cubic(x1, y1, x2, y2, x, y) => {
+                                let (p0, p1) = (map(at.0, at.1), map(x1, y1));
+                                let (p2, p3) = (map(x2, y2), map(x, y));
+                                GdipAddPathBezier(
+                                    path, p0.0, p0.1, p1.0, p1.1, p2.0, p2.1, p3.0, p3.1,
+                                );
+                                at = (x, y);
+                            }
                             Step::Arc(x, y, rx, ry, large) => {
                                 let (center, start, sweep) = arc(at, (x, y), (rx, ry), large);
                                 let corner = map(center.0 - rx, center.1 - ry);
@@ -175,7 +183,14 @@ impl Canvas {
                     }
                 }
             },
-            |path| self.stroke(path, color, 1.9 * scale),
+            |path| {
+                if icon.filled() {
+                    self.fill(path, color);
+                }
+                if icon.stroked() {
+                    self.stroke(path, color, 1.9 * scale);
+                }
+            },
         );
     }
 }

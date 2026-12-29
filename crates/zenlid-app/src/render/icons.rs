@@ -1,7 +1,7 @@
 //! Direct2D geometries for the shared icons, built once per factory.
 
 use super::*;
-use Step::{Arc, Close, Line, Move};
+use Step::{Arc, Close, Cubic, Line, Move};
 pub(super) use zenlid_core::icons::Icon;
 use zenlid_core::icons::{ALL, Step};
 
@@ -11,6 +11,8 @@ pub(super) struct Icons {
     dashed: ID2D1StrokeStyle,
     /// The curve between the edge of the screen and the notch, in a unit square.
     shoulder: ID2D1PathGeometry,
+    /// The visible arc of a shoulder, without the filled shape’s internal edges.
+    shoulder_edge: ID2D1PathGeometry,
 }
 
 impl Icons {
@@ -37,6 +39,7 @@ impl Icons {
             for icon in ALL {
                 let shape = factory.CreatePathGeometry()?;
                 let sink = shape.Open()?;
+                sink.SetFillMode(D2D1_FILL_MODE_ALTERNATE);
                 let mut open = false;
                 for step in icon.steps().iter().copied().flatten() {
                     match *step {
@@ -48,6 +51,11 @@ impl Icons {
                             open = true;
                         }
                         Line(x, y) => sink.AddLine(point(x, y)),
+                        Cubic(x1, y1, x2, y2, x, y) => sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                            point1: point(x1, y1),
+                            point2: point(x2, y2),
+                            point3: point(x, y),
+                        }),
                         Arc(x, y, width, height, large) => sink.AddArc(&D2D1_ARC_SEGMENT {
                             point: point(x, y),
                             size: D2D_SIZE_F { width, height },
@@ -88,6 +96,21 @@ impl Icons {
             });
             sink.EndFigure(D2D1_FIGURE_END_CLOSED);
             sink.Close()?;
+            let shoulder_edge = factory.CreatePathGeometry()?;
+            let sink = shoulder_edge.Open()?;
+            sink.BeginFigure(point(1.0, 1.0), D2D1_FIGURE_BEGIN_HOLLOW);
+            sink.AddArc(&D2D1_ARC_SEGMENT {
+                point: point(0.0, 0.0),
+                size: D2D_SIZE_F {
+                    width: 1.0,
+                    height: 1.0,
+                },
+                rotationAngle: 0.0,
+                sweepDirection: D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
+                arcSize: D2D1_ARC_SIZE_SMALL,
+            });
+            sink.EndFigure(D2D1_FIGURE_END_OPEN);
+            sink.Close()?;
             let round = factory.CreateStrokeStyle(
                 &D2D1_STROKE_STYLE_PROPERTIES {
                     startCap: D2D1_CAP_STYLE_ROUND,
@@ -111,12 +134,34 @@ impl Icons {
                 round,
                 dashed,
                 shoulder,
+                shoulder_edge,
             })
         }
     }
 }
 
 impl Renderer {
+    /// Strokes only the visible curve of one shoulder with the current brush.
+    pub(super) fn shoulder_outline(&self, x: f32, width: f32, height: f32) {
+        let mut previous = Default::default();
+        // SAFETY: The geometry, brush and context share one factory. The transform is restored.
+        unsafe {
+            self.target.GetTransform(&mut previous);
+            let mut transform = previous;
+            transform.M11 = width;
+            transform.M22 = height;
+            transform.M31 = x;
+            self.target.SetTransform(&transform);
+            self.target.DrawGeometry(
+                &self.icons.shoulder_edge,
+                &self.brush,
+                1.0,
+                Some(self.icons.round()),
+            );
+            self.target.SetTransform(&previous);
+        }
+    }
+
     /// Fills one shoulder with the current brush. A negative width mirrors it.
     pub(super) fn shoulder(&self, x: f32, width: f32, height: f32) {
         let mut previous = Default::default();
@@ -137,7 +182,7 @@ impl Renderer {
 
     /// Draws an icon centered on a point. `ink` is used as is, also in high contrast.
     pub(super) fn icon(&self, icon: Icon, at: [f32; 2], size: f32, ink: u32, alpha: f32) {
-        self.outlined(icon, at, size, ink, alpha, [icon.filled(), true]);
+        self.outlined(icon, at, size, ink, alpha, [icon.filled(), icon.stroked()]);
     }
 
     /// Fills the area of an icon, without its line.

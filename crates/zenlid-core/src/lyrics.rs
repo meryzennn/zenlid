@@ -113,6 +113,29 @@ const RECORDING: [&str; 10] = [
 ];
 
 impl Track {
+    /// Stable, non-cryptographic identity for local per-recording preferences.
+    #[must_use]
+    pub fn fingerprint(&self) -> u64 {
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+        let mut feed = |bytes: &[u8]| {
+            for byte in (bytes.len() as u64)
+                .to_le_bytes()
+                .into_iter()
+                .chain(bytes.iter().copied())
+            {
+                hash ^= u64::from(byte);
+                hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        };
+        feed(self.title.as_bytes());
+        feed(self.artist.as_bytes());
+        feed(self.album.as_bytes());
+        feed(&self.seconds.to_le_bytes());
+        hash
+    }
+}
+
+impl Track {
     /// Returns nothing if the player shares too little to find the right recording.
     #[must_use]
     pub fn new(title: &str, artist: &str, album: &str, seconds: f64) -> Option<Self> {
@@ -560,6 +583,18 @@ mod tests {
         }
         assert_eq!(scalar("'open"), None);
         assert_eq!(scalar(r#""a\"b""#).unwrap(), "a\"b");
+    }
+
+    #[test]
+    fn fingerprints_are_stable_and_distinguish_recording_metadata() {
+        let track =
+            Track::new("Song", "Band", "Album", 180.0).expect("the synthetic track is valid");
+        let same =
+            Track::new("Song", "Band", "Album", 180.0).expect("the synthetic track is valid");
+        let different =
+            Track::new("Song", "Band", "Live Album", 180.0).expect("the synthetic track is valid");
+        assert_eq!(track.fingerprint(), same.fingerprint());
+        assert_ne!(track.fingerprint(), different.fingerprint());
     }
 
     #[test]

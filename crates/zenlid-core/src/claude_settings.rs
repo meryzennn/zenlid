@@ -415,6 +415,41 @@ mod tests {
     }
 
     #[test]
+    fn connect_twice_is_idempotent_and_disconnect_preserves_foreign_settings() {
+        let helper = helper();
+        let input = br#"{"name":"demo","hooks":{"Stop":[{"foreign":true}]},"statusLine":{"type":"command","command":"user status"}}"#;
+        let installed = helper
+            .edit(input, connect(INTERRUPT, false))
+            .unwrap()
+            .unwrap();
+        assert!(helper.is_connected(&installed));
+        assert!(
+            helper
+                .edit(&installed, connect(INTERRUPT, false))
+                .unwrap()
+                .is_none()
+        );
+
+        let disconnected = helper
+            .edit(&installed, Change::Disconnect)
+            .unwrap()
+            .unwrap();
+        let settings: Value = serde_json::from_slice(&disconnected).unwrap();
+        assert_eq!(settings["name"], "demo");
+        assert_eq!(settings["hooks"]["Stop"], json!([{"foreign": true}]));
+        assert_eq!(
+            settings["statusLine"],
+            json!({"type": "command", "command": "user status"})
+        );
+        assert!(!helper.is_connected(&disconnected));
+
+        let text = std::str::from_utf8(&disconnected).expect("serialized JSON is UTF-8");
+        let order = ["\"name\"", "\"hooks\"", "\"statusLine\""]
+            .map(|key| text.find(key).expect("setting key is preserved"));
+        assert!(order[0] < order[1] && order[1] < order[2]);
+    }
+
+    #[test]
     fn modified_handlers_and_foreign_status_lines_survive_disconnect() {
         let helper = helper();
         let installed = helper

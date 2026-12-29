@@ -236,7 +236,11 @@ impl Notch {
             Action::Refresh => self.send(Command::Quota(QuotaCommand::Manual)),
             Action::Settings => self.send(Command::Settings),
             Action::Lyrics => cell.borrow_mut().toggle_lyrics(),
+            Action::LyricsExpand => cell.borrow_mut().toggle_lyrics_expanded(),
             Action::Line(g, line) => cell.borrow().sing_from(g, line),
+            Action::LyricsOffset(change_ms) => {
+                cell.borrow_mut().adjust_lyrics_offset(change_ms);
+            }
             Action::Player(g, c) => cell.borrow().player(g, c),
         }
         self.update_live(hwnd, false)

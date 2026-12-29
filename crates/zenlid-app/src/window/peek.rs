@@ -86,21 +86,57 @@ impl Notch {
         self.peek.set(next);
         match (previous.showing(), next.showing()) {
             (false, true) => {
+                self.idle_hide_pending.set(false);
                 self.change_mode(hwnd, self.panel_mode())?;
                 // A topmost fullscreen window may have moved above us while we were hidden.
                 self.place(hwnd)?;
                 self.apply_visibility(hwnd, false)
             }
             (true, false) => {
-                self.apply_visibility(hwnd, true)?;
-                self.change_mode(hwnd, self.resting_mode())
+                let resting = self.resting_mode();
+                // Idle peeks can shrink safely; fullscreen peeks must disappear immediately.
+                if should_animate_idle_close(
+                    self.idle.get(),
+                    self.covered.get(),
+                    self.animate.get(),
+                ) {
+                    self.idle_hide_pending.set(true);
+                    let same_mode = self.mode.get() == resting;
+                    self.change_mode(hwnd, resting)?;
+                    if same_mode {
+                        let now = Instant::now();
+                        let mut motion = self.motion.get();
+                        motion
+                            .advance(now.saturating_duration_since(self.motion_time.replace(now)));
+                        motion.retarget(resting);
+                        self.motion.set(motion);
+                    }
+                    self.finish_idle_hide(hwnd)
+                } else {
+                    self.idle_hide_pending.set(false);
+                    self.apply_visibility(hwnd, true)?;
+                    self.change_mode(hwnd, resting)
+                }
             }
             _ => Ok(()),
         }
     }
 }
 
+fn should_animate_idle_close(idle: bool, covered: bool, animations: bool) -> bool {
+    idle && !covered && animations
+}
+
 impl Notch {
+    /// Hide an idle peek after its closing spring reaches rest.
+    pub(super) fn finish_idle_hide(&self, hwnd: HWND) -> Result<()> {
+        if self.idle_hide_pending.get() && !self.motion.get().moving() {
+            self.idle_hide_pending.set(false);
+            self.apply_visibility(hwnd, true)?;
+        }
+        Ok(())
+    }
+
     /// Start, restart or stop the idle countdown, and wake a hidden notch on new activity.
     pub(super) fn refresh_idle(&self, hwnd: HWND) -> Result<()> {
         if self.preview != Preview::Live {
@@ -179,6 +215,14 @@ mod tests {
         assert_eq!(leaving.sample(false, at(650)), hidden);
         assert_eq!(leaving.sample(true, at(600)), visible);
         assert_eq!(Peek::Off.sample(true, at(650)), Peek::Off);
+    }
+
+    #[test]
+    fn idle_peek_close_animates_only_when_safe() {
+        assert!(should_animate_idle_close(true, false, true));
+        assert!(!should_animate_idle_close(true, true, true));
+        assert!(!should_animate_idle_close(true, false, false));
+        assert!(!should_animate_idle_close(false, false, true));
     }
 
     #[test]

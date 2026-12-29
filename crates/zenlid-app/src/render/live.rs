@@ -9,8 +9,8 @@ use super::{
 };
 use crate::{
     dashboard::{
-        AGENT_LEFT, ASIDE_Y, Action, BANNER, Control, Dashboard, LIST_TOP, LYRIC_ROW, LYRICS_TOP,
-        ROW, SLIDE, TIMELINE, TRANSPORT, Words,
+        AGENT_LEFT, ASIDE_Y, Action, BANNER, Control, Dashboard, LIST_TOP, LYRIC_ROW,
+        LYRICS_OFFSET_STEP_MS, LYRICS_TOP, ROW, SLIDE, TIMELINE, TRANSPORT, Words,
     },
     media::Artwork,
     runtime::unix_now,
@@ -340,14 +340,14 @@ impl Renderer {
             )
         };
         let busy = d.paused.is_none() && d.working_rows().next().is_some();
-        self.write([20.0, 31.0], 168.0, &title, (16.0, 650, WHITE), Start);
-        self.ring([202.0, 25.0], 7.0, ACCENT, busy);
-        self.write([217.0, 30.0], 80.0, &v.clock.date, (13.0, 500, SOFT), Start);
+        self.write([20.0, 31.0], 136.0, &title, (16.0, 650, WHITE), Start);
+        self.ring([164.0, 25.0], 7.0, ACCENT, busy);
+        self.write([180.0, 30.0], 80.0, &v.clock.date, (13.0, 500, SOFT), Start);
         self.write(
-            [301.0, 30.0],
+            [264.0, 30.0],
             90.0,
             &v.clock.time,
-            (13.0, 650, WHITE),
+            (15.0, 700, WHITE),
             Start,
         );
         if d.page_enabled(Page::Music) && !d.audio.app.is_empty() {
@@ -505,7 +505,7 @@ impl Renderer {
         };
         let clock = d.config.display.clock;
         let date = self.fonts.measure(&v.clock.date, 13.0, 500).ceil();
-        let time = self.fonts.measure(&v.clock.time, 14.0, 650).ceil();
+        let time = self.fonts.measure(&v.clock.time, 15.0, 700).ceil();
         let extra = if label.is_empty() {
             self.weather_width(d)
         } else {
@@ -519,6 +519,34 @@ impl Renderer {
             label
         };
         let extra = extra.or((!label.is_empty()).then_some(24.0));
+        if clock && extra.is_none_or(|width| width <= 70.0) {
+            if date > 0.0 {
+                self.write([8.0, 20.5], 64.0, &v.clock.date, (13.0, 500, SOFT), End);
+                self.divider(76.0);
+            }
+            self.write(
+                [82.0, 21.0],
+                80.0,
+                &v.clock.time,
+                (15.0, 700, WHITE),
+                Middle,
+            );
+            if let Some(width) = extra {
+                self.divider(166.0);
+                if label.is_empty() {
+                    self.weather_compact(d, 177.0);
+                } else {
+                    self.write(
+                        [177.0, 20.5],
+                        width.min(67.0),
+                        label,
+                        (13.0, 500, MUTED),
+                        Start,
+                    );
+                }
+            }
+            return;
+        }
         const GAP: f32 = 21.0;
         let parts = [
             (clock && date > 0.0).then_some(date),
@@ -548,16 +576,22 @@ impl Renderer {
         let clock = d.config.display.clock;
         let time = self.fonts.measure(&v.clock.time, 13.0, 650).ceil();
         let color = row.map(|r| agent(r.host).1);
+        let icon = row.map(|r| agent(r.host).0);
         let ring = color.or((!clock).then_some(ACCENT));
         let width = match (ring, clock) {
-            (Some(_), true) => 22.0 + time,
-            (Some(_), false) => 12.0,
+            (Some(_), true) => 24.0 + time,
+            (Some(_), false) => 14.0,
             (None, _) => time,
         };
         let mut x = 68.0 - width / 2.0;
         if let Some(color) = ring {
-            self.ring([x + 6.0, 14.0], 6.0, color, row.is_some());
-            x += 22.0;
+            if let Some(icon) = icon {
+                self.orbit([x + 7.0, 14.0], 7.0, color, row.is_some());
+                self.icon(icon, [x + 7.0, 14.0], 8.5, color, 1.0);
+            } else {
+                self.ring([x + 7.0, 14.0], 7.0, color, false);
+            }
+            x += 24.0;
         }
         if clock {
             let style = (13.0, 650, WHITE);
@@ -716,9 +750,12 @@ impl Renderer {
         let index = position
             .filter(|_| count > 1)
             .map(|i| format!("{}/{count}", i + 1));
+        let (icon, color) = agent(host);
+        let running = id.is_some_and(|id| d.working_rows().any(|r| r.number == id));
         self.nudge(0.0, drop);
         self.faded(frame.text_alpha, |s| {
-            s.ring([325.0, 14.0], 6.0, agent(host).1, d.working());
+            s.orbit([325.0, 14.0], 7.0, color, running);
+            s.icon(icon, [325.0, 14.0], 8.5, color, 1.0);
             let name = host.short();
             s.write([337.0, 18.0], 80.0, name, (12.0, 650, WHITE), Start);
             let mut end = if index.is_some() { 451.0 } else { 482.0 };
@@ -1258,6 +1295,38 @@ impl Renderer {
         }
     }
     fn words(&self, v: &View<'_>, d: &Dashboard) {
+        if matches!(d.words, Words::Found(Lyrics::Synced(_))) {
+            let offset = format!("{:+.1}s", f32::from(d.lyrics_offset_ms) / 1000.0);
+            let action = Action::LyricsExpand;
+            let hot = d.fx.hover(action, v.now);
+            self.glow([352.0, 205.0, 422.0, 227.0], hot);
+            self.write(
+                [387.0, 218.0],
+                70.0,
+                if d.lyrics_expanded {
+                    "3 lines"
+                } else {
+                    "7 lines"
+                },
+                (10.0, 600, mix(MUTED, WHITE, hot)),
+                Middle,
+            );
+            for (action, x, label) in [
+                (Action::LyricsOffset(-LYRICS_OFFSET_STEP_MS), 440.0, "−"),
+                (Action::LyricsOffset(LYRICS_OFFSET_STEP_MS), 500.0, "+"),
+            ] {
+                let hot = d.fx.hover(action, v.now);
+                self.glow([x - 16.0, 205.0, x + 16.0, 227.0], hot);
+                self.write(
+                    [x, 218.0],
+                    20.0,
+                    label,
+                    (14.0, 600, mix(MUTED, WHITE, hot)),
+                    Middle,
+                );
+            }
+            self.write([470.0, 218.0], 36.0, &offset, (11.0, 500, MUTED), Middle);
+        }
         let base = |row: f32| LYRICS_TOP + LYRIC_ROW * row + 18.0;
         let note = match (&d.track, &d.words) {
             (None, _) if !d.unknown => "Waiting for the player…",
@@ -1285,19 +1354,20 @@ impl Renderer {
             (_, Words::Found(Lyrics::Synced(lines))) => {
                 let moved = d.fx.line(v.now);
                 let end = lines.len() as i32;
-                for row in -2..=1 {
-                    let index = d.line.map_or(-1, |line| line as i32) + row;
+                let span: i32 = if d.lyrics_expanded { 3 } else { 1 };
+                for row in -span..=span {
+                    let index = d.line.map_or(-span, |line| line as i32 - span) + row;
                     if !(0..end).contains(&index) {
                         continue;
                     }
-                    let y = base(row as f32 + 2.0 - moved);
+                    let y = base(row as f32 + span as f32 - moved);
                     let text = lines[index as usize].text.as_str();
                     let text = if text.is_empty() { "♪" } else { text };
                     let (alpha, weight, rest) = match row {
-                        -2 => (1.0 - moved, 500, MUTED),
-                        -1 => (1.0, 500, mix(WHITE, MUTED, moved)),
+                        -1 => (1.0 - moved, 500, mix(WHITE, MUTED, moved)),
                         0 => (1.0, 650, mix(MUTED, WHITE, moved)),
-                        _ => (moved, 500, MUTED),
+                        1 => (moved, 500, MUTED),
+                        _ => (0.55, 500, MUTED),
                     };
                     let line = Action::Line(d.audio.generation, index as usize);
                     let ink = mix(rest, WHITE, d.fx.hover(line, v.now));

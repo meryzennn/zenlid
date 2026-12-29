@@ -29,7 +29,7 @@ use windows::{
 use zenlid_core::{
     agents::Links,
     chime,
-    config::Config,
+    config::{Config, LYRICS_OFFSET_CAPACITY},
     lyrics::{Lyrics, Track},
     system::Sample,
     timer::Timer,
@@ -56,6 +56,7 @@ pub enum Command {
     Media(u64, MediaCommand),
     Lyrics(Track),
     ShowLyrics(bool),
+    LyricsOffset(u64, i16),
     /// The length of a focus session.
     FocusMinutes(u32),
     Diagnostics(Diagnostics),
@@ -469,6 +470,18 @@ fn run(rx: Receiver<Command>, out: Publisher) {
             }
             Command::ShowLyrics(on) => {
                 change(|cfg| cfg.audio.online_lyrics = on);
+                reload = true;
+            }
+            Command::LyricsOffset(fingerprint, offset) => {
+                change(|cfg| {
+                    let key = format!("{fingerprint:016x}");
+                    let offsets = &mut cfg.audio.lyrics_offsets;
+                    offsets.retain(|(known, _)| known != &key);
+                    if offset != 0 {
+                        offsets.insert(0, (key, offset));
+                        offsets.truncate(LYRICS_OFFSET_CAPACITY);
+                    }
+                });
                 reload = true;
             }
             Command::FocusMinutes(minutes) => {

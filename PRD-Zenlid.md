@@ -245,13 +245,12 @@ Gunakan `Review in Codex` atau `Review in Claude` sesuai sumber yang terverifika
 - Limit: di bawah 70% putih, 70 sampai 89% `accent`, 90% ke atas `critical`. Selalu disertai angka, jadi tidak bergantung pada warna saja.
 - Huruf Segoe UI Variable. Ukuran 12, 13, 16. Angka memakai lebar tetap supaya tidak bergoyang.
 - Cincin Zenlid: lingkaran abu dengan busur `accent` seperempat putaran dan titik di tengah.
-- Dilarang memakai logo Claude, ikon bintang Anthropic, atau maskotnya. Teks "Claude Code" biasa boleh dipakai untuk menjelaskan asal data.
 
 ### 4.7 Animasi
 
-- Bentuk memakai pegas teredam: response 0,42 detik dan damping 0,74 saat membesar, 0,32 dan 0,92 saat mengecil ([K38](docs/KEPUTUSAN.md)). Hitung dengan solusi eksak supaya sama di semua refresh rate.
+- Bentuk memakai pegas teredam: response 0,42 detik dan damping 0,74 saat membesar, 0,42 dan 0,88 saat mengecil ([K38](docs/KEPUTUSAN.md)). Hitung dengan solusi eksak supaya sama di semua refresh rate.
 - Target boleh berubah di tengah jalan. Kecepatan saat itu diteruskan, tidak mulai dari nol.
-- Transisi bentuk dan kartu mengikuti refresh monitor sampai 240 Hz ([K24](docs/KEPUTUSAN.md)). Tiap transisi selesai dalam kurang dari setengah detik.
+- Transisi bentuk dan kartu mengikuti refresh monitor sampai 240 Hz ([K24](docs/KEPUTUSAN.md)). Tiap transisi selesai dalam kurang dari 0,8 detik.
 - Kepala, isi dan navigasi panel muncul berurutan dengan jeda 55 ms.
 - Navigasi bawah berupa titik dan terbuka menjadi ikon saat kursor mendekat.
 - Cincin berputar satu putaran per 1,6 detik dan digerakkan compositor Windows ([K24](docs/KEPUTUSAN.md)). Panel tidak digambar ulang untuk cincin atau equalizer.
@@ -499,12 +498,12 @@ Selesai kalau ganti lagu tampil di bawah 1 detik, dan kontrol yang didukung berf
 - Dikerjakan lebih awal atas arahan pemilik (K35) dan mati secara bawaan. Sumbernya LRCLIB untuk semua pemutar, termasuk Spotify. [Riset musik dan lirik](docs/MUSIK-DAN-LIRIK.md) menjelaskan batas dan risikonya. LRC lokal belum ada.
 - Cocokkan judul, artis, album dan durasi. Toleransi 2 detik tidak membuktikan versi lagu cocok. Lagu tanpa artis atau durasi tidak dicari.
 - Coba judul asli lebih dahulu, lalu tanpa album, lalu tanpa catatan unggahan seperti `(Official Video)`. Pertahankan penanda versi rekaman seperti Live, Remix atau Remaster.
-- Tampil di halaman Music: baris sebelumnya redup, baris sekarang tebal, baris berikutnya redup. Opsi kedua menampilkan kata yang sedang dinyanyikan di notch tertutup; baris panjang dibagi per potongan. Belum ada: ikon lirik yang membuka tampilan penuh 7 baris.
+- Tampil di halaman Music: baris sebelumnya redup, baris sekarang tebal, baris berikutnya redup. Tombol `7 lines` membuka tampilan fokus tujuh baris dengan baris saat ini di tengah; lagu baru kembali ke tampilan tiga baris. Opsi kedua menampilkan kata yang sedang dinyanyikan di notch tertutup; baris panjang dibagi per potongan.
 - Perpindahan baris bergeser 250 ms dan pas dengan suara, meleset maksimal 200 ms.
 - Klik satu baris untuk loncat ke bagian itu, kalau app mendukung geser posisi.
-- Belum ada: setelan geser waktu per lagu, dari -5 sampai +5 detik, disimpan.
+- Koreksi sinkronisasi per lagu tersedia di langkah 100 ms dari -5 sampai +5 detik. Zenlid menyimpan koreksi dengan fingerprint non-kriptografis di pengaturan lokal, bukan nama lagu atau teks lirik. Fingerprint bukan enkripsi dan tidak menyembunyikan lagu yang bisa ditebak.
 - Hanya ada lirik biasa: tampilkan sebagai teks yang bisa digulir, tanpa sorotan. Tidak ada: `No lyrics found`. Lagu instrumental: `Instrumental`.
-- Lirik hanya disimpan di memori untuk 32 lagu terakhir. Izin menyimpannya di disk belum jelas.
+- Teks lirik hanya disimpan di memori untuk 32 lagu terakhir. Uji M03 untuk 10 lagu masih belum ada.
 - Kirim hanya judul, artis, album dan durasi.
 
 **Pomodoro dan timer**
@@ -525,7 +524,7 @@ Selesai kalau ganti lagu tampil di bawah 1 detik, dan kontrol yang didukung berf
 - Fase yang habis saat PC tidur dianggap selesai, tapi fase berikutnya tidak mulai sendiri.
 - Saat habis: kabar `Focus done · take 5` dengan tombol untuk mulai fase berikutnya, dan bunyi.
 - Selama jalan, sisa waktu tampil di kiri notch tertutup kalau tidak ada suara. Kalau ada suara, tampil sebagai garis tipis di tepi bawah notch.
-- Catatan penerapan (K31): Reset kedua tidak dibatasi 3 detik. Setelah fase diulang, tombolnya bertuliskan `New round` dan mengulang putaran. Fase berikutnya hanya mulai sendiri jika fase sebelumnya berakhir kurang dari 10 detik lalu. Skip tidak menambah hitungan hari ini. Bunyi mengikuti Notification sounds, jadi kunci `timer.sound` tidak dipakai.
+- Catatan penerapan (K31): Reset kedua tidak dibatasi 3 detik. Setelah fase diulang, tombolnya bertuliskan `New round` dan mengulang putaran. Fase berikutnya hanya mulai sendiri jika fase sebelumnya berakhir kurang dari 10 detik lalu dan PC tidak baru bangun dari tidur. Skip tidak menambah hitungan hari ini. Bunyi mengikuti Notification sounds, jadi kunci `timer.sound` tidak dipakai.
 
 **Rak file**
 
@@ -593,14 +592,14 @@ OCR layar, hitung cepat dan kurs, terjemahan, Google Calendar, pengingat minum, 
 
 ## 7. Pengaturan
 
-`zenlid-settings.exe` dibuka dari ikon gir, ikon tray, atau menu klik kanan. Tata letaknya daftar halaman di kiri dan kartu di kanan. Perubahan disimpan ke `config.json` dan langsung berlaku di notch tanpa restart.
+`zenlid-settings.exe` dibuka dari ikon gir, ikon tray, atau menu klik kanan. Tata letaknya daftar halaman di kiri dan kartu di kanan. Jendela muncul dari tengah dan isi halaman bergeser masuk dari kanan; keduanya menghormati preferensi animasi Windows. Jam notch tertutup tetap tepat di tengah, dengan bobot lebih tebal; jam pada header hover mengikuti pusat area isi. Perubahan disimpan ke `config.json` dan langsung berlaku di notch tanpa restart.
 
 | Halaman | Isi | Versi |
 | --- | --- | --- |
 | General | Jalan saat Windows nyala, sembunyi saat layar penuh, bunyi, bahasa | v0.1 |
-| Agents | Daftar host, status sambungan, kemampuan, pilihan meter, pin dan kecepatan rotasi | v0.1 bertahap |
-| Agents › Claude Code | Connect, Disconnect, status sambungan, ambang, kabar, isi sisi kanan, status line cadangan | v0.1 |
-| Display | Monitor, ukuran, jarak dari atas | v0.1 |
+| Agents | Daftar host, status sambungan dan meter per host, pilihan meter ringkas global, pin dan kecepatan rotasi | v0.1 bertahap |
+| Agents › Claude Code | Connect, Disconnect, status sambungan, ambang, kabar, path CLI dan status line cadangan | v0.1 |
+| Display | Monitor, ukuran, jarak dari atas, outline kontras | v0.1 |
 | Appearance | Gaya notch atau pil, tema, warna aksen | v1.0 |
 | Tabs | Urutan dan tab yang disembunyikan | v0.5 |
 | Music and lyrics | App yang diabaikan (v0.1), lirik dan geser waktunya (v0.5) | v0.1 dan v0.5 |
@@ -612,7 +611,7 @@ OCR layar, hitung cepat dan kurs, terjemahan, Google Calendar, pengingat minum, 
 | HUD and popups | Indikator yang aktif | v1.0 |
 | About | Versi, pembaruan, lisensi, sumber data, buka folder log | v0.1 |
 
-Bagian Agents › Claude Code juga menampilkan hasil pemeriksaan, termasuk apakah program `claude` ditemukan, versinya, status pemasangan hook, asal event terakhir dan waktu pembacaan limit terakhir.
+Bagian Agents › Claude Code juga menampilkan hasil pemeriksaan, termasuk apakah program `claude` ditemukan, versinya, status pemasangan hook, asal event terakhir dan waktu pembacaan limit terakhir. Pilihan meter ringkas berlaku untuk kartu host yang sedang tampil; meter dan waktu reset hanya berasal dari provider host tersebut. Jendela `5-hour` atau `Weekly` tidak dibuat bila sumber tidak melaporkannya, dan waktu reset tidak diperkirakan.
 
 Contoh `config.json` lintas versi. [USUL] Lirik daring awalnya mati sampai pengguna mengaktifkannya. `agents.enabled` mengatur halaman Agents. Setelan lama `claude.enabled` mengatur modul Claude, sedangkan `agents.providers` mengatur modul tambahan. Status modul aktif tidak memasang hook atau menyetujui koneksi. Semua kunci fitur masa depan pasif sampai versi terkait tersedia. Aturan validasi ada di [kontrak data](docs/KONTRAK-DATA.md).
 
@@ -625,7 +624,7 @@ Contoh `config.json` lintas versi. [USUL] Lirik daring awalnya mati sampai pengg
     "providers": { "codex": false, "antigravity": false, "gemini_cli": false, "copilot_cli": false }
   },
   "general": { "start_with_windows": true, "hide_in_fullscreen": true, "hide_when_idle_minutes": 5, "sounds": true, "language": "en" },
-  "display": { "monitor": "primary", "scale": 100, "offset_top": 0, "style": "notch" },
+  "display": { "monitor": "primary", "scale": 100, "offset_top": 0, "style": "notch", "outline": true },
   "claude": {
     "enabled": true,
     "cli_path": null,

@@ -117,7 +117,16 @@ impl Renderer {
     }
 
     /// The Zenlid ring. Its quarter turns while `spin` is set and animations are on.
-    pub(super) fn ring(&self, [x, y]: [f32; 2], radius: f32, color: u32, spin: bool) {
+    pub(super) fn ring(&self, center: [f32; 2], radius: f32, color: u32, spin: bool) {
+        self.ring_inner(center, radius, color, spin, true);
+    }
+
+    /// A spinning ring without the center dot, leaving room for an agent icon inside.
+    pub(super) fn orbit(&self, center: [f32; 2], radius: f32, color: u32, spin: bool) {
+        self.ring_inner(center, radius, color, spin, false);
+    }
+
+    fn ring_inner(&self, [x, y]: [f32; 2], radius: f32, color: u32, spin: bool, show_dot: bool) {
         let mut circle = D2D1_ELLIPSE {
             radiusX: radius,
             radiusY: radius,
@@ -131,13 +140,15 @@ impl Renderer {
             self.target
                 .DrawEllipse(&circle, &self.brush, stroke(radius), None);
         }
-        let dot = radius * 0.3;
-        self.fill_card(
-            [x - dot, y - dot, x + dot, y + dot],
-            dot,
-            self.ink(color),
-            1.0,
-        );
+        if show_dot {
+            let dot = radius * 0.3;
+            self.fill_card(
+                [x - dot, y - dot, x + dot, y + dot],
+                dot,
+                self.ink(color),
+                1.0,
+            );
+        }
         let s = &self.spinner;
         if !spin || !s.animate.get() {
             self.quarter([x, y], radius, color, 0.0);

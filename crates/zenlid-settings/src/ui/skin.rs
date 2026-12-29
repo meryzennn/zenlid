@@ -49,6 +49,7 @@ const MUTED: u32 = 0xaaa8a8;
 const ACCENT: u32 = 0x459fff;
 const ON: u32 = 0x56aa24;
 const OFF: u32 = 0x4c4a4a;
+const OUTLINE: u32 = 0x7d7777;
 
 /// Subclass and timer ID for the painted controls.
 const PAINT: usize = 1;
@@ -57,6 +58,7 @@ thread_local! {
     static SYSTEM: Cell<bool> = const { Cell::new(false) };
     static UNITS: Cell<i32> = const { Cell::new(96) };
     static PAGE: Cell<i32> = const { Cell::new(form::GENERAL) };
+    static PAGE_OFFSET: Cell<i32> = const { Cell::new(0) };
     static HOT: Cell<isize> = const { Cell::new(0) };
     static SMALL: Cell<HFONT> = const { Cell::new(HFONT(std::ptr::null_mut())) };
     static CLAUDE_ICON: RefCell<Option<ClaudeIcon>> = const { RefCell::new(None) };
@@ -224,7 +226,7 @@ fn brush(dc: HDC, fill: COLORREF) -> HBRUSH {
 }
 
 /// The page decides which cards the background draws.
-pub fn show_page(child: HWND, page: i32, show: impl FnOnce()) {
+pub fn show_page(child: HWND, page: i32, offset: i32, show: impl FnOnce()) {
     // SAFETY: The child belongs to a live settings window on this thread. Its painting is off
     // while controls appear and disappear, and one repaint then covers all of them.
     unsafe {
@@ -234,6 +236,7 @@ pub fn show_page(child: HWND, page: i32, show: impl FnOnce()) {
             SendMessageW(parent, WM_SETREDRAW, Some(WPARAM(0)), None);
         }
         PAGE.set(page);
+        PAGE_OFFSET.set(offset);
         show();
         if visible {
             SendMessageW(parent, WM_SETREDRAW, Some(WPARAM(1)), None);
@@ -275,6 +278,48 @@ fn scaled([x, y, w, h]: [i32; 4]) -> [f32; 4] {
     [px(x), px(y), px(w), px(h)].map(|v| v as f32)
 }
 
+fn scaled_page([x, y, w, h]: [i32; 4]) -> [f32; 4] {
+    scaled([x + PAGE_OFFSET.get(), y, w, h])
+}
+
+pub fn animations_enabled() -> bool {
+    let mut enabled = BOOL(0);
+    // SAFETY: SPI_GETCLIENTAREAANIMATION writes a BOOL into this stack buffer.
+    unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some(std::ptr::from_mut(&mut enabled).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+        .is_ok()
+            && enabled.as_bool()
+    }
+}
+
+pub fn page_offset(form: &Form, page: i32, offset: i32) {
+    PAGE_OFFSET.set(offset);
+    for (child, control_page, _, kind, [x, y, w, h]) in form.widgets() {
+        if control_page != page {
+            continue;
+        }
+        let [x, y, w, h] = match kind {
+            Kind::Edit => [x + 10, y + (h - 19) / 2, w - 20, 19],
+            Kind::List => [x + 10, y + 8, w - 14, h - 16],
+            _ => [x, y, w, h],
+        };
+        // SAFETY: Each child is owned by this Settings window on the current thread.
+        unsafe {
+            let _ = MoveWindow(child, px(x + offset), px(y), px(w), px(h), false);
+        }
+    }
+    // SAFETY: The form's parent is the live Settings window on this thread.
+    unsafe {
+        let parent = GetParent(form.handle(form::GENERAL)).unwrap_or_default();
+        let _ = InvalidateRect(Some(parent), None, false);
+    }
+}
+
 /// A filled shape, which system contrast replaces with an outline.
 fn plate(canvas: &Canvas, bounds: [f32; 4], radius: i32, fill: u32) {
     let radius = px(radius) as f32;
@@ -284,7 +329,7 @@ fn plate(canvas: &Canvas, bounds: [f32; 4], radius: i32, fill: u32) {
     }
 }
 
-pub fn background(dc: HDC) {
+pub fn background(dc: HDC, outline: bool) {
     let (width, height) = form::SIZE;
     for (x, w, rgb) in [
         (form::SIDEBAR, width - form::SIDEBAR, BASE),
@@ -304,31 +349,67 @@ pub fn background(dc: HDC) {
     let canvas = Canvas::new(dc);
     let line = color(LINE, COLOR_WINDOWTEXT);
     let rule = |x, y, w| canvas.plate(scaled([x, y, w, 1]), 0.0, line);
+    let page_rule = |x, y, w| canvas.plate(scaled_page([x, y, w, 1]), 0.0, line);
     let [left, span] = form::PANE;
     rule(16, form::FOOTER, form::SIDEBAR - 32);
     rule(left, form::FOOTER, span);
 
     let page = PAGE.get();
     for (card, rows) in form::groups(page) {
-        plate(&canvas, scaled(card), 12, CARD);
+        plate(&canvas, scaled_page(card), 12, CARD);
         for &y in rows {
-            rule(left + 14, y, span - 28);
+            page_rule(left + 14, y, span - 28);
         }
     }
     if page == form::DISPLAY {
-        let preview = scaled([left + (span - 134) / 2, 374, 134, 66]);
-        plate(&canvas, preview, 7, FIELD);
-        canvas.outline(preview, px(7) as f32, line, px(1) as f32);
-        canvas.plate(
-            scaled([left + (span - 28) / 2, 376, 28, 4]),
-            px(2) as f32,
-            color(0x080808, COLOR_WINDOWTEXT),
-        );
+        let preview = scaled_page([left + span - 146, 355, 134, 96]);
+        plate(&canvas, preview, px(8), CARD);
+        canvas.outline(preview, px(8) as f32, line, px(1) as f32);
+        let [x, y, width, height] = preview;
+        let gap = px(5) as f32;
+        let between = px(4) as f32;
+        let sample_width = (width - gap * 2.0 - between) / 2.0;
+        let sample_height = height - gap * 2.0;
+        let dark = [x + gap, y + gap, sample_width, sample_height];
+        let light = [
+            x + gap + sample_width + between,
+            y + gap,
+            sample_width,
+            sample_height,
+        ];
+        for (sample, fill) in [(dark, 0x101010), (light, 0xdcd8d8)] {
+            canvas.plate(sample, px(6) as f32, color(fill, COLOR_WINDOW));
+            let notch = [
+                sample[0] + px(7) as f32,
+                sample[1] + px(14) as f32,
+                sample[2] - px(14) as f32,
+                px(10) as f32,
+            ];
+            canvas.plate(notch, px(4) as f32, color(0, COLOR_WINDOW));
+            if outline || SYSTEM.get() {
+                canvas.outline(
+                    notch,
+                    px(4) as f32,
+                    color(OUTLINE, COLOR_WINDOWTEXT),
+                    px(1) as f32,
+                );
+            }
+        }
+    }
+    if page == form::MORE {
+        for (icon, y) in [
+            (Icon::Codex, 94),
+            (Icon::Antigravity, 168),
+            (Icon::Omp, 242),
+        ] {
+            let [x, y, size, _] = scaled_page([228, y, 16, 16]);
+            canvas.icon(icon, [x, y], size, color(ACCENT, COLOR_WINDOWTEXT));
+        }
     }
     // SAFETY: These queries only read focus state on this thread.
     let focus = unsafe { GetDlgCtrlID(GetFocus()) };
     for (id, field) in form::fields(page) {
-        let bounds = scaled(field);
+        let bounds = scaled_page(field);
         plate(&canvas, bounds, 8, FIELD);
         let (line, system, width) = if id != 0 && id == focus {
             (ACCENT, COLOR_HIGHLIGHT, 2)

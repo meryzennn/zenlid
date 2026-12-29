@@ -69,12 +69,10 @@ pub fn antigravity(answer: &Value) -> Vec<Account> {
             let mut readings = Vec::new();
             for bucket in group["buckets"].as_array()? {
                 let name = bucket["window"].as_str().unwrap_or_default();
-                let window = if name.contains("week") {
-                    Some(LimitWindow::Weekly)
-                } else if name.contains("hour") || name.starts_with('5') {
-                    Some(LimitWindow::FiveHour)
-                } else {
-                    None
+                let window = match name {
+                    "weekly" => Some(LimitWindow::Weekly),
+                    "five_hour" => Some(LimitWindow::FiveHour),
+                    _ => None,
                 };
                 if let Some(left) = bucket["remaining_fraction"].as_f64() {
                     let reset = bucket["reset_time"].as_str().and_then(unix_seconds);
@@ -194,7 +192,7 @@ mod tests {
     fn antigravity_reports_what_is_left_for_each_family() {
         let bucket = |window, left| json!({"window": window, "remaining_fraction": left, "reset_time": "2027-01-05T07:04:17Z"});
         let found = antigravity(&json!({"command": {"data": {"groups": [
-            {"name": "Gemini Models", "buckets": [bucket("weekly", 0.75), bucket("five_hour", 1.0)]},
+            {"name": "Gemini Models", "buckets": [bucket("weekly", 0.75), bucket("five_hour", 1.0), bucket("one_hour", 0.5)]},
             {"name": "Claude and GPT models", "buckets": [bucket("weekly", 0.0)]},
             {"name": "Later", "buckets": []}
         ]}}}));

@@ -105,6 +105,7 @@ pub const LINK: i32 = 109;
 pub const LAST_LINK: i32 = LINK + 2;
 const MINIMAL: i32 = 112;
 const CLOCK: i32 = 113;
+pub const OUTLINE: i32 = 114;
 
 /// Tabs with a page, and the switch that turns each feature on.
 const PAGES: [(&str, &str, i32); 6] = [
@@ -242,10 +243,11 @@ const CONTROLS: &[Spec] = &[
     (AGENTS, 0, Label, [228, 353, 286, 20], "Transition (150–600 ms)"),
     (AGENTS, TRANSITION, Edit, [530, 347, 88, 30], ""),
     (AGENTS, SECTION, Label, section(394), "Compact notch"),
-    (AGENTS, 0, Label, [228, 424, 158, 20], "Right side of the notch"),
+    (AGENTS, 0, Label, [228, 424, 158, 20], "Compact card meter"),
     (AGENTS, METER, Segment, [391, 420, 74, 26], "5-hour"),
     (AGENTS, METER + 100, Segment, [466, 420, 74, 26], "Weekly"),
     (AGENTS, METER + 101, Segment, [541, 420, 74, 26], "Status"),
+    (AGENTS, HINT, Label, [228, 450, 390, 18], "Uses each host’s own meter; status appears when unavailable."),
 
     (CLAUDE, SECTION, Label, section(64), "Connection"),
     (CLAUDE, HOOKS, Label, [228, 94, 390, 20], "Hooks not checked"),
@@ -265,17 +267,17 @@ const CONTROLS: &[Spec] = &[
     (CLAUDE, FALLBACK, Toggle, row(409, 48), "Status line fallback\nOn Connect, only if no status line is installed"),
 
     (MORE, SECTION, Label, section(64), "Connections"),
-    (MORE, 0, Label, [228, 92, 270, 20], "Codex"),
-    (MORE, LINK_STATE, Label, [228, 112, 270, 18], ""),
-    (MORE, HINT, Label, [228, 130, 390, 18], "Run /hooks in Codex once to allow it"),
+    (MORE, 0, Label, [252, 92, 246, 20], "Codex"),
+    (MORE, LINK_STATE, Label, [252, 112, 246, 18], ""),
+    (MORE, HINT, Label, [252, 130, 366, 18], "Run /hooks in Codex once to allow it"),
     (MORE, LINK, Button, [514, 94, 104, 30], "Connect"),
-    (MORE, 0, Label, [228, 166, 270, 20], "Antigravity"),
-    (MORE, LINK_STATE + 1, Label, [228, 186, 270, 18], ""),
-    (MORE, HINT, Label, [228, 204, 390, 18], "Shows work and questions, but not permission requests"),
+    (MORE, 0, Label, [252, 166, 246, 20], "Antigravity"),
+    (MORE, LINK_STATE + 1, Label, [252, 186, 246, 18], ""),
+    (MORE, HINT, Label, [252, 204, 366, 18], "Shows work and questions, but not permission requests"),
     (MORE, LINK + 1, Button, [514, 168, 104, 30], "Connect"),
-    (MORE, 0, Label, [228, 240, 270, 20], "Oh My Pi (omp)"),
-    (MORE, LINK_STATE + 2, Label, [228, 260, 270, 18], ""),
-    (MORE, HINT, Label, [228, 278, 390, 18], "Starts to report in the next session"),
+    (MORE, 0, Label, [252, 240, 246, 20], "Oh My Pi (omp)"),
+    (MORE, LINK_STATE + 2, Label, [252, 260, 246, 18], ""),
+    (MORE, HINT, Label, [252, 278, 366, 18], "Starts to report in the next session"),
     (MORE, LINK + 2, Button, [514, 242, 104, 30], "Connect"),
     (MORE, SECTION, Label, section(318), "No prompts or answers reach the notch. Limits come from each agent."),
 
@@ -298,9 +300,10 @@ const CONTROLS: &[Spec] = &[
     (DISPLAY, OFFSET, Edit, [530, 133, 88, 30], ""),
     (DISPLAY, MINIMAL, Toggle, row(170, 48), "Minimal notch\nA smaller pill when nothing is playing"),
     (DISPLAY, CLOCK, Toggle, row(218, 48), "Date & time\nThe clock and date in the closed notch"),
-    (DISPLAY, SECTION, Label, section(278), "Notch screen"),
-    (DISPLAY, 0, Label, [228, 308, 390, 20], "Windows primary display"),
-    (DISPLAY, HINT, Label, [228, 330, 390, 36], "The notch stays centered on the primary display. Set the distance to 0 to attach it to the top edge."),
+    (DISPLAY, OUTLINE, Toggle, row(266, 48), "Contrast outline\nThin edge for dark wallpapers"),
+    (DISPLAY, SECTION, Label, section(322), "Notch screen"),
+    (DISPLAY, 0, Label, [228, 350, 244, 20], "Windows primary display"),
+    (DISPLAY, HINT, Label, [228, 374, 244, 64], "Centered on the primary display.\nPreview compares dark and light wallpapers."),
 
     (MUSIC, SECTION, Label, section(64), "Playback"),
     (MUSIC, AUDIO, Toggle, row(82, 48), "Show Music\nSee and control what Windows is playing"),
@@ -387,8 +390,8 @@ const GROUPS: &[Group] = &[
     (MORE, 82, 304, &[156, 230]),
     (ALERTS, 82, 248, &[130, 168, 208]),
     (ALERTS, 278, 398, &[318, 358]),
-    (DISPLAY, 82, 266, &[126, 170, 218]),
-    (DISPLAY, 296, 454, &[]),
+    (DISPLAY, 82, 314, &[126, 170, 218, 266]),
+    (DISPLAY, 342, 460, &[]),
     (MUSIC, 82, 178, &[130]),
     (MUSIC, 208, 304, &[256]),
     (MUSIC, 334, 460, &[]),
@@ -524,7 +527,18 @@ impl Form {
     }
 
     pub fn page(&self, selected: i32) {
-        super::skin::show_page(self.controls[0], selected, || self.show(selected));
+        self.page_at(selected, 0);
+    }
+
+    pub fn page_at(&self, selected: i32, offset: i32) {
+        super::skin::show_page(self.controls[0], selected, offset, || {
+            self.show(selected);
+            super::skin::page_offset(self, selected, offset);
+        });
+    }
+
+    pub fn page_offset(&self, page: i32, offset: i32) {
+        super::skin::page_offset(self, page, offset);
     }
 
     fn show(&self, selected: i32) {
@@ -757,6 +771,10 @@ impl Form {
         send(self.handle(id), BM_GETCHECK, 0, 0) == 1
     }
 
+    pub fn outline(&self) -> bool {
+        self.checked(OUTLINE)
+    }
+
     pub fn invalid(&self, (id, reason): Invalid) -> i32 {
         let page = CONTROLS.iter().find(|c| c.1 == id).map_or(GENERAL, |c| c.0);
         self.page(page);
@@ -777,6 +795,7 @@ impl Form {
             (SOUNDS, cfg.general.sounds),
             (MINIMAL, cfg.display.minimal),
             (CLOCK, cfg.display.clock),
+            (OUTLINE, cfg.display.outline),
             (SHOW_AGENTS, cfg.agents.enabled && shown("agents")),
             (ROTATE, cfg.agents.rotation == "auto"),
             (PROJECTS, cfg.agents.show_project_names),
@@ -891,6 +910,7 @@ impl Form {
         cfg.general.hide_in_fullscreen = self.checked(FULLSCREEN);
         cfg.display.minimal = self.checked(MINIMAL);
         cfg.display.clock = self.checked(CLOCK);
+        cfg.display.outline = self.checked(OUTLINE);
         cfg.general.hide_when_idle_minutes = IDLE_DELAYS
             .iter()
             .find(|(_, id)| self.checked(*id))

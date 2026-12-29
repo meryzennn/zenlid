@@ -2,9 +2,9 @@ use std::{f64::consts::TAU, time::Duration};
 
 use crate::{NotchMode, shape_pixels};
 
-/// Response in seconds and damping. Growing overshoots a little, closing settles at once.
+/// Response in seconds and damping. Growing overshoots; shrinking settles gently.
 const GROW: [f64; 2] = [0.42, 0.74];
-const SHRINK: [f64; 2] = [0.32, 0.92];
+const SHRINK: [f64; 2] = [0.42, 0.88];
 /// How much the closed notch grows under the pointer, before it opens.
 const SWELL: [f64; 3] = [14.0, 5.0, 2.0];
 const REST_DISTANCE: f64 = 0.1;
@@ -124,6 +124,35 @@ mod tests {
                 assert!((reference - other).abs() < 0.1);
             }
         }
+    }
+
+    #[test]
+    fn closing_notch_has_a_longer_smoother_settle() {
+        let mut motion = NotchMotion::new(NotchMode::Panel(crate::MAX_PANEL_HEIGHT));
+        motion.retarget(NotchMode::CompactIdle);
+
+        motion.advance(Duration::from_millis(600));
+        assert!(motion.moving(), "closing continues beyond 600 ms");
+        motion.advance(Duration::from_millis(200));
+        assert!(!motion.moving(), "closing settles within 800 ms");
+    }
+
+    #[test]
+    fn ending_compact_music_shrinks_before_reaching_idle() {
+        let mut motion = NotchMotion::new(NotchMode::Compact);
+        motion.retarget(NotchMode::CompactIdle);
+        motion.advance(Duration::from_millis(200));
+
+        let (width, ..) = motion.dimensions(96);
+        assert!(motion.moving(), "source-end close remains in motion");
+        assert!(
+            (244..500).contains(&width),
+            "intermediate width was {width}"
+        );
+
+        motion.advance(Duration::from_millis(600));
+        assert!(!motion.moving(), "source-end close settles within 800 ms");
+        assert_eq!(motion.dimensions(96), (244, 32, 14));
     }
 
     #[test]

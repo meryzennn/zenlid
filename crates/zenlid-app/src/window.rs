@@ -98,6 +98,17 @@ struct HoverTimer {
     action: HoverAction,
     due: Instant,
 }
+fn motion_after_visibility_change(
+    motion: NotchMotion,
+    mode: NotchMode,
+    hidden: bool,
+) -> NotchMotion {
+    if hidden {
+        NotchMotion::new(mode)
+    } else {
+        motion
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Rotation {
@@ -215,6 +226,7 @@ struct Notch {
     hidden: Cell<bool>,
     /// Hidden for lack of activity. Unlike `covered`, new activity brings the notch back.
     idle: Cell<bool>,
+    idle_hide_pending: Cell<bool>,
     idle_wait: Cell<Option<Duration>>,
     /// Suspended, on a dark display or behind a fullscreen app.
     covered: Cell<bool>,
@@ -284,6 +296,14 @@ impl Notch {
             self.preview == Preview::Live && conceal && !off && !suspended,
         )?;
         let suppress = suspended || off || (conceal && !self.peek.get().showing());
+        let idle_only =
+            self.idle.get() && !fullscreen && !off && !suspended && !self.peek.get().showing();
+        if !idle_only {
+            self.idle_hide_pending.set(false);
+        } else if self.idle_hide_pending.get() {
+            // Keep an idle-only peek visible until its close spring reaches rest.
+            return Ok(());
+        }
         if self.preview.fixed() || self.preview == Preview::Smoke {
             // SAFETY: The property on our live HWND holds a suppression code,
             // not a dereferenceable pointer or a foreground window handle.
@@ -310,6 +330,9 @@ impl Notch {
 
     fn suspend(&self, hwnd: HWND) -> Result<()> {
         self.suspended.set(true);
+        if let Some(dashboard) = &self.dashboard {
+            dashboard.borrow_mut().suspend_timer();
+        }
         self.renderer.take();
         self.update_visibility(hwnd)?;
         // Reopen only on new input after waking, preserving the selected tab.
@@ -318,12 +341,16 @@ impl Notch {
 
     fn resume(&self, hwnd: HWND) -> Result<()> {
         self.suspended.set(false);
+        if let Some(dashboard) = &self.dashboard {
+            dashboard.borrow_mut().resume_from_sleep();
+        }
         self.send(Command::Resume);
         // An automatic wake does not imply the monitor is back on. Leave its
         // visibility under the separate session-display notification.
         self.refresh_display(hwnd)?;
         self.refresh_clock(hwnd);
-        self.update_visibility(hwnd)
+        self.update_visibility(hwnd)?;
+        self.update_live(hwnd, false)
     }
 
     fn apply_visibility(&self, hwnd: HWND, hidden: bool) -> Result<()> {
@@ -340,7 +367,11 @@ impl Notch {
         self.tracking_mouse.set(false);
         self.pressed.set(None);
         self.wheel.set(None);
-        self.motion.set(NotchMotion::new(self.mode.get()));
+        self.motion.set(motion_after_visibility_change(
+            self.motion.get(),
+            self.mode.get(),
+            hidden,
+        ));
         if let Some(cell) = &self.dashboard {
             let mut d = cell.borrow_mut();
             d.cancel_motion();
@@ -452,6 +483,7 @@ impl Notch {
         if enabled {
             self.arm_cards(hwnd);
         } else {
+            self.idle_hide_pending.set(false);
             // Keep the last readable card when stopping between presented frames.
             if self.rotation.get().is_some()
                 && let Some(session) = self.readable.get()
@@ -814,6 +846,7 @@ impl Notch {
         unsafe {
             let _ = UpdateWindow(hwnd);
         }
+        self.finish_idle_hide(hwnd)?;
         Ok(())
     }
 
@@ -1674,6 +1707,7 @@ pub fn run(preview: Preview) -> Result<()> {
         suspended: Cell::new(false),
         hidden: Cell::new(!smoke),
         idle: Cell::new(false),
+        idle_hide_pending: Cell::new(false),
         idle_wait: Cell::new(None),
         covered: Cell::new(false),
         listening: Cell::new(true),
@@ -2641,6 +2675,16 @@ mod tests {
             let (mut reverse, steps) = WheelGesture::advance(Some(edge), target, -2 * delta, now);
             assert_eq!(reverse.page(page, 2, steps), 1);
         }
+    }
+
+    #[test]
+    fn idle_wake_preserves_retargeted_motion_while_hide_snaps() {
+        let mode = NotchMode::Panel(300);
+        let mut motion = NotchMotion::new(NotchMode::CompactIdle);
+        motion.retarget(mode);
+
+        assert!(motion_after_visibility_change(motion, mode, false).moving());
+        assert!(!motion_after_visibility_change(motion, mode, true).moving());
     }
 
     #[test]

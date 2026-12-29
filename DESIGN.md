@@ -35,7 +35,7 @@ Impor SVG per layar ke editor vektor seperti Inkscape, Penpot atau Figma. Untuk 
 | [09 Tasks](design/frames/09-tasks.svg) | 540 × 282 | Penghitung selesai hari ini dan centang tugas | v1.0 |
 | [10 System](design/frames/10-system.svg) | 540 × 282 | CPU, memori, GPU, disk seluruh PC. Ikon tukar menandai kartu yang bisa diklik | Sudah ada (K30) |
 | Weather, tanpa SVG | 540 × 318 | Gradasi warna langit, gambar kondisi, suhu besar, tiga rincian, enam jam. Pilihan Today, Tomorrow dan 7 days. Sumber data ada di Settings | Sudah ada (K33, K38) |
-| [11 Settings](design/frames/11-settings.svg) | 560 × 346 | Sketsa awal navigasi samping. Implementasi native memakai jendela 652 × 552 DIP, ikon kategori, dan kartu berkelompok | v0.1, hanya fitur tersedia |
+| [11 Settings](design/frames/11-settings.svg) | 560 × 346 | Implementasi native 652 × 552 DIP dengan navigasi Win32, kartu pengaturan, dan pratinjau outline di Display | v0.1, hanya fitur tersedia |
 | [12 Tanpa sesi](design/frames/12-empty.svg) | 540 × 234 | Keadaan terhubung sambil menunggu pekerjaan | v0.1 |
 
 ## 3. Komponen dan batas ukuran
@@ -43,7 +43,7 @@ Impor SVG per layar ke editor vektor seperti Inkscape, Penpot atau Figma. Untuk 
 | Komponen | Spesifikasi | Saat ruang terbatas |
 | --- | --- | --- |
 | Bentuk | Rata atas, bahu melengkung keluar 10, radius bawah 14 tertutup dan 22 terbuka. Mode pill turun 6 DIP | Kunci titik tengah atas monitor. Jangan pindah antar-monitor tanpa sebab |
-| Notch 500 | Margin 12, media dan jam 288, sela 12, agen 176, margin 12. Garis pemisah 1 × 14 di depan jam dan antara persen dan jendela. Satu sesi tanpa bidang kartu | Di 244, pusatkan tanggal, jam dan suhu. Minimal 136 × 28 hanya memuat jam dan cincin. Judul lebih dulu dipotong |
+| Notch 500 | Margin 12, media dan jam 288, sela 12, agen 176, margin 12. Garis pemisah 1 × 14 di depan jam dan antara persen dan jendela. Satu sesi tanpa bidang kartu | Di 244, pusatkan jam tepat di tengah, tanggal di kiri dan suhu/status di kanan. Minimal 136 × 28 hanya memuat jam dan cincin. Judul lebih dulu dipotong |
 | Stack | Tiga lapis maksimum. Kartu 176 × 22 tertutup atau 504 × 82 di panel. Bidang belakang tidak memuat teks | Lebih dari tiga sesi tetap punya daftar langsung. Tampilkan indeks stabil dan total |
 | Panel | Lebar 540, tinggi mengikuti isi sampai 420, padding utama 18. Empat kolom selebar 126 | Gunakan format ringkas dan tooltip. Pada skala teks tinggi, susun ulang 2 × 2 dan izinkan scroll isi |
 | Transport | Cover 22 dan 72, objek utuh tanpa elemen menumpuk, target pointer minimal 28 × 28 | Ikon generik saat thumbnail belum siap. Hilangkan kontrol yang tidak didukung |
@@ -57,6 +57,7 @@ Ukuran pada grid desain memakai DIP. Tampilan live memakai 80% dari grid pada uk
 | Peran | Token atau nilai | Aturan |
 | --- | --- | --- |
 | Latar / kartu / seleksi | `#000000` / `#171719` / `#2B2B2B` | Tanpa blur permukaan desktop. Garis 1 DIP hanya pada pemisah yang perlu |
+| Outline notch | `#77777D` | Garis 1 DIP, mati oleh pengguna bila tidak diperlukan; warna sistem menang saat kontras tinggi |
 | Teks utama / pendukung | `#FFFFFF` / `#A3A3A3` | Isi 12–14, judul 16–20 semibold, angka utama 18–36, angka tabular |
 | Agen | Codex `#89C7FF`, Claude `#FF9F45`, Antigravity `#C29DFF` | Ikon geometris orisinal. Nama aplikasi tetap ditampilkan |
 | Perhatian / gagal | `#FF9F45` / `#FF5A4F` | Label `Needs you` atau `Failed` tetap terbaca tanpa warna |
@@ -69,7 +70,9 @@ Urutan tab keyboard mengikuti pembacaan visual. Sediakan nama kontrol, state pin
 
 - **Prioritas** disembunyikan saat fullscreen kecuali dibuka sementara lewat hover di tengah tepi atas. Permintaan tertua mendahului pin, pilihan pengguna, rotasi dan jam. Perubahan visibilitas tidak menolak atau menyetujui permintaan.
 - **Gerak** baca 4 detik penuh, transisi 320 ms. Kartu depan turun, mengecil dan memudar. Tukar urutan saat teks hilang di sekitar 144 ms. Kartu berikutnya naik. Lihat [spesifikasi gerak](docs/ANIMASI-KARTU.md).
-- **Saat panel terbuka** hentikan rotasi. Kabar masuk berada di atas isi tanpa mengganti halaman pilihan. Gerak bentuk memakai pegas 0,42/0,74 saat membesar dan 0,32/0,92 saat mengecil, berbeda dari gerak kartu. Buka hover 200 ms, tutup setelah keluar 400 ms. Nonaktifkan gerak otomatis bila Windows meminta pengurangan gerak.
+- **Saat panel terbuka** hentikan rotasi. Kabar masuk berada di atas isi tanpa mengganti halaman pilihan. Gerak bentuk memakai pegas 0,42/0,74 saat membesar dan 0,42/0,88 saat mengecil, berbeda dari gerak kartu. Berakhirnya sumber aktif mengecilkan notch dari Compact ke CompactIdle dengan pegas yang sama. Peek idle menyusut sebelum disembunyikan; penutupan saat fullscreen tetap segera. Buka hover 200 ms, tutup setelah keluar 400 ms. Settings muncul dari tengah dalam 220 ms; isi halaman bergeser masuk 18 DIP selama 180 ms. Nonaktifkan gerak otomatis bila Windows meminta pengurangan gerak.
+- **Outline notch** memakai garis 1 DIP `#77777D`, bawaan aktif, dan dapat dimatikan di Display. Renderer tidak membaca wallpaper; mode kontras tinggi selalu memakai warna teks sistem.
+*** End Patch
 - **Saat sumber terputus** hapus tindakan lama, tunjukkan `Check host` untuk permintaan tak terkonfirmasi. Bedakan `Not connected` dari `No active sessions`. Status tanpa meter tetap berguna.
 - **Saat musik berganti** kosongkan sampul, lirik dan progres lama. Abaikan hasil asinkron dari generasi sebelumnya. Jangan mencari pengganti cover di internet. [Rincian media](docs/MUSIK-DAN-LIRIK.md).
 

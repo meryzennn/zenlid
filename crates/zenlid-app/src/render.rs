@@ -35,6 +35,7 @@ mod weather;
 
 const WHITE: u32 = 0xffffff;
 const MUTED: u32 = 0xa3a3a3;
+const NOTCH_OUTLINE: u32 = 0x77777d;
 const CARD: u32 = 0x171719;
 const SURFACE: u32 = 0x2b2b2b;
 const ACCENT: u32 = 0xff9f45;
@@ -416,6 +417,54 @@ impl Renderer {
         }
     }
 
+    fn outline_notch(&self, left: f32, right: f32, height: f32, radius: f32, shoulder: f32) {
+        let ink = self
+            .contrast
+            .map_or(NOTCH_OUTLINE, |contrast| contrast.text);
+        let point = |x, y| {
+            let mut point = D2D1_ELLIPSE::default().point;
+            point.X = x;
+            point.Y = y;
+            point
+        };
+        // SAFETY: The target and brush belong to this renderer and a draw batch is active.
+        unsafe {
+            self.brush.SetColor(&color(ink));
+            if shoulder > 0.0 {
+                self.shoulder_outline(left - shoulder, shoulder, shoulder);
+                self.shoulder_outline(right + shoulder, -shoulder, shoulder);
+            }
+            if radius > shoulder {
+                self.target.DrawLine(
+                    point(left, shoulder),
+                    point(left, radius),
+                    &self.brush,
+                    1.0,
+                    Some(self.icons.round()),
+                );
+                self.target.DrawLine(
+                    point(right, shoulder),
+                    point(right, radius),
+                    &self.brush,
+                    1.0,
+                    Some(self.icons.round()),
+                );
+            }
+            self.target.PushAxisAlignedClip(
+                &rect([left - 1.0, radius, right + 1.0, height + 1.0]),
+                D2D1_ANTIALIAS_MODE_ALIASED,
+            );
+            let bounds = D2D1_ROUNDED_RECT {
+                rect: rect([left, 0.0, right, height]),
+                radiusX: radius,
+                radiusY: radius,
+            };
+            self.target
+                .DrawRoundedRectangle(&bounds, &self.brush, 1.0, Some(self.icons.round()));
+            self.target.PopAxisAlignedClip();
+        }
+    }
+
     pub fn draw(&mut self, view: View<'_>) -> Result<()> {
         let scale = 96.0 / view.dpi as f32;
         let left = view.shape.left as f32 * scale;
@@ -470,6 +519,13 @@ impl Renderer {
             }
             self.shoulder(left - shoulder, shoulder, shoulder);
             self.shoulder(right + shoulder, -shoulder, shoulder);
+        }
+        if self.contrast.is_some()
+            || view
+                .dashboard
+                .is_none_or(|dashboard| dashboard.config.display.outline)
+        {
+            self.outline_notch(left, right, height, radius, shoulder);
         }
         // The shape grows from its center, so the content must not follow its left edge.
         self.shift_content(view.content_left as f32 * scale);

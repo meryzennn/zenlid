@@ -23,7 +23,7 @@ Contoh durasi dan kuota bersifat sintetis. Pada ukuran sempit, pertahankan nama 
 - **Tertutup.** Ukuran sekarang ada di [DESIGN.md](../DESIGN.md) (K38). Usulan awal: tinggi tetap 32. Pada lebar 440, sisakan 12 di kiri dan kanan, 228 untuk media, 12 jarak antarzona dan 176 untuk kartu. Sampul 22 × 22 dipusatkan vertikal. Batasi tinggi kartu utama ke 22 agar tepi belakang tetap muat. Pada 220 DIP, contoh pembagian 10 + 76 + 8 + 116 + 10. Hilangkan judul jika perlu. Ukur font aktual sebelum memilih format.
 - **Terbuka.** Lebar panel 540. Sisakan ruang isi 504. Kartu utama maksimal 504 × 82 dengan ruang susunan tambahan 14 di bawahnya. Tampilkan nama provider, host terverifikasi, alias proyek, status, durasi dan meter terpilih. Daftar sesi di bawah tetap stabil. Empat kolom statistik Claude hanya tampil bila konteks Claude dipilih dan datanya tersedia.
 - **Tampilan rapat.** Untuk empat sesi atau lebih, gambar maksimal tiga bidang dan angka `+N` untuk jumlah di luar ketiganya di panel. Indikator `i/n` di notch memakai indeks daftar stabil, tidak dihitung dari urutan lapisan layar. Sepuluh sesi tidak membutuhkan sepuluh surface.
-- **Identitas.** Gunakan ikon geometris orisinal dan nama singkat. Warna memberi aksen tambahan. Gunakan oranye untuk perhatian dan merah untuk kegagalan. Semua status punya label teks. Sediakan opsi penyamaran nama proyek saat berbagi layar.
+- **Identitas.** Gunakan ikon geometris orisinal dan nama singkat. Ring aktivitas luar berputar hanya untuk sesi `Working` yang sedang ditampilkan; tanda agen tetap diam. Warna memberi aksen tambahan. Gunakan oranye untuk perhatian dan merah untuk kegagalan. Semua status punya label teks. Sediakan opsi penyamaran nama proyek saat berbagi layar.
 
 ## 3. Koreografi selama 320 ms
 
@@ -44,7 +44,7 @@ Nilai berikut berlaku untuk panel. Untuk notch tertutup, perkecil translasi vert
 
 Arah maju mengikuti urutan `A, B, C → B, C, A`. Untuk dua kartu, A langsung berakhir di tingkat kedua. Untuk lebih dari tiga, A pindah ke akhir antrean virtual dan D masuk ke tingkat ketiga. Arah mundur memakai urutan terbalik dan mengangkat kartu terakhir dari belakang. Hindari menukar dua blok teks saat keduanya masih terbaca.
 
-Gunakan interpolasi mulus berbasis waktu monoton, misalnya kurva ease-in-out untuk translasi dan skala. DirectComposition dapat menangani transform dan opacity pada visual terpisah. Render teks dengan DirectWrite pada resolusi tujuan. Jangan menganimasikan ukuran HWND untuk berpindah kartu. Pegas PRD 0,38 detik tetap khusus untuk perubahan bentuk notch. Jangan menghitung pergerakan dari hitungan frame.
+Gunakan interpolasi mulus berbasis waktu monoton, misalnya kurva ease-in-out untuk translasi dan skala. DirectComposition dapat menangani transform dan opacity pada visual terpisah. Render teks dengan DirectWrite pada resolusi tujuan. Jangan menganimasikan ukuran HWND untuk berpindah kartu. Pegas notch memakai response 0,42 detik dengan damping berbeda menurut arah perubahan. Jangan menghitung pergerakan dari hitungan frame.
 
 ## 4. Aturan memilih kartu
 

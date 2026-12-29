@@ -40,12 +40,12 @@ Kirim versi uji hanya dengan halaman yang berfungsi. Target keluar mengikuti PRD
 
 | ID | Hasil kerja | Kondisi sebelum ditampilkan |
 | --- | --- | --- |
-| B1 | Lirik. Sudah dikerjakan lebih awal atas arahan pemilik (K35) | Geser waktu per lagu, tampilan 7 baris dan M03 dengan 10 lagu belum selesai |
-| B2 | Pomodoro, countdown dan stopwatch. Sudah dikerjakan lebih awal atas arahan pemilik (K28, K31) | Pemulihan setelah tidur dan F01; PC belum ditidurkan sungguhan |
-| B3 | Shelf. Rak file sudah dikerjakan lebih awal atas arahan pemilik (K29) | Uji lintas aplikasi dan F02; browser, Discord dan VS Code belum diuji |
-| B4 | System. Sudah dikerjakan lebih awal atas arahan pemilik (K30) | Pengukuran hanya ketika terlihat dan F03; PC dengan dua GPU atau tanpa penghitung GPU belum diuji |
-| B5 | Weather. Sudah dikerjakan lebih awal atas arahan pemilik (K33) | Pilihan lokasi, atribusi dan F04; lokasi otomatis dari Windows belum diuji |
-| B6 | Keputusan izin opsional | Desain disetujui, korelasi per permintaan, H05 dan H06 lulus untuk setiap host |
+| B1 | Lirik. Sudah dikerjakan lebih awal atas arahan pemilik (K35) | Koreksi per lagu dan tampilan fokus 7 baris tersedia; M03 dengan 10 lagu masih belum selesai |
+| B2 | Pomodoro, countdown dan stopwatch. Sudah dikerjakan lebih awal atas arahan pemilik (K28, K31) | Pemulihan resume diuji sintetis; F01 fisik masih menunggu pemilik |
+| B3 | Shelf. Rak file sudah dikerjakan lebih awal atas arahan pemilik (K29) | Drop OLE menolak hasil kosong; F02 di browser, Discord dan VS Code masih menunggu |
+| B4 | System. Sudah dikerjakan lebih awal atas arahan pemilik (K30) | Sampling saat terlihat sudah dibuktikan; F03 perbandingan Task Manager, dua GPU dan GPU tanpa penghitung masih menunggu perangkat |
+| B5 | Weather. Sudah dikerjakan lebih awal atas arahan pemilik (K33) | Offline/cache dan fitur mati diuji; izin lokasi ditolak dan refresh 30 menit masih menunggu |
+| B6 | Keputusan izin opsional | Preview pasif dan korelasi per sesi tetap; H05–H06 untuk keputusan langsung masih tergate v0.5 |
 | B7 | Pengaturan fitur dan urutan tab. Sudah dikerjakan lebih awal atas arahan pemilik (K34) | Fitur mati tidak membuat pekerjaan latar belakang |
 
 Anggaran diam tetap berlaku dengan semua fitur aktif. Fitur keputusan tetap mati jika alur kembali ke host belum terbukti. Penundaan fitur yang menjadi syarat keluar perlu keputusan pemilik.

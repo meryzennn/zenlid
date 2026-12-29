@@ -9,6 +9,7 @@ use std::{
     io,
     sync::mpsc::{self, Receiver},
     thread,
+    time::{Duration, Instant},
 };
 use windows::{
     Win32::{
@@ -37,7 +38,15 @@ const COMPLETED: u32 = WM_APP + 1;
 const LAYOUT: u32 = WM_APP + 2;
 const FOUND: u32 = WM_APP + 3;
 const SEARCH_TIMER: usize = 1;
+const PAGE_TIMER: usize = 2;
 const SEARCH_DELAY_MS: u32 = 300;
+const PAGE_SLIDE_DIP: i32 = 18;
+const PAGE_SLIDE_MS: u64 = 180;
+
+fn page_slide_offset(elapsed: Duration) -> i32 {
+    let progress = (elapsed.as_secs_f32() * 1000.0 / PAGE_SLIDE_MS as f32).clamp(0.0, 1.0);
+    (PAGE_SLIDE_DIP as f32 * (1.0 - progress).powi(3)).round() as i32
+}
 
 // State never leaves the owning GUI thread. Native control callbacks can be reentrant.
 thread_local! { static UI: RefCell<Option<Settings>> = const { RefCell::new(None) }; }
@@ -47,6 +56,7 @@ struct Settings {
     form: Form,
     fonts: skin::Fonts,
     page: i32,
+    page_motion: Option<(i32, Instant)>,
     current: Option<Box<Config>>,
     startup: Option<bool>,
     pending: Option<Receiver<io::Result<Outcome>>>,
@@ -58,6 +68,42 @@ struct Settings {
 impl Settings {
     fn writable(&self) -> bool {
         self.current.as_ref().is_some_and(|cfg| !cfg.read_only())
+    }
+
+    fn navigate(&mut self, page: i32) {
+        if let Some((previous, _)) = self.page_motion.take() {
+            // SAFETY: This timer belongs to the live Settings window on this thread.
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), PAGE_TIMER);
+            }
+            self.form.page_offset(previous, 0);
+        }
+        let animate = skin::animations_enabled();
+        self.form
+            .page_at(page, if animate { PAGE_SLIDE_DIP } else { 0 });
+        if animate {
+            // SAFETY: This timer posts to our live window and has no callback.
+            if unsafe { SetTimer(Some(self.hwnd), PAGE_TIMER, 16, None) } != 0 {
+                self.page_motion = Some((page, Instant::now()));
+            } else {
+                self.form.page_offset(page, 0);
+            }
+        }
+    }
+
+    fn page_frame(&mut self) {
+        let Some((page, started)) = self.page_motion else {
+            return;
+        };
+        let offset = page_slide_offset(started.elapsed());
+        self.form.page_offset(page, offset);
+        if offset == 0 {
+            self.page_motion = None;
+            // SAFETY: This timer belongs to the live Settings window on this thread.
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), PAGE_TIMER);
+            }
+        }
     }
 
     fn start(&mut self, action: Action, progress: &str) {
@@ -284,8 +330,10 @@ impl Settings {
             }
             form::MORE..=form::ABOUT => {
                 let leaving = matches!(self.page, form::CLAUDE | form::MORE) && id != self.page;
-                self.page = id;
-                self.form.page(id);
+                if self.page != id {
+                    self.page = id;
+                    self.navigate(id);
+                }
                 if self.writable() {
                     if id == form::CLAUDE {
                         self.inspect(false);
@@ -349,7 +397,19 @@ impl Settings {
             form::DISCONNECT if self.writable() && self.confirm("Remove Zenlid’s hooks and status line from the current Claude Code profile?") => {
                 self.start(Action::Disconnect, "Disconnecting Claude Code…");
             }
-            _ => self.form.mirror(id),
+            _ => {
+                self.form.mirror(id);
+                if id == form::OUTLINE {
+                    // SAFETY: The parent window is live on this UI thread.
+                    unsafe {
+                        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                            Some(self.hwnd),
+                            None,
+                            true,
+                        );
+                    }
+                }
+            }
         }
     }
 }
@@ -360,7 +420,13 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
     unsafe {
         match msg {
             WM_ERASEBKGND => {
-                skin::background(HDC(w.0 as _));
+                let outline = UI.with(|slot| {
+                    slot.try_borrow()
+                        .ok()
+                        .and_then(|state| state.as_ref().map(|ui| ui.form.outline()))
+                        .unwrap_or(true)
+                });
+                skin::background(HDC(w.0 as _), outline);
                 return LRESULT(1);
             }
             WM_CTLCOLORSTATIC | WM_CTLCOLORBTN | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
@@ -400,7 +466,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
             }
             WM_COMMAND if w.0 >> 16 != BN_CLICKED as usize => return LRESULT(0),
             WM_COMMAND | WM_CLOSE | WM_TIMER | COMPLETED | LAYOUT | FOUND => {
-                if msg == WM_TIMER {
+                if msg == WM_TIMER && w.0 == SEARCH_TIMER {
                     let _ = KillTimer(Some(hwnd), SEARCH_TIMER);
                 }
                 UI.with(|slot| {
@@ -410,6 +476,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                     let Some(ui) = state.as_mut() else { return };
                     match msg {
                         COMPLETED => ui.completed(),
+                        WM_TIMER if w.0 == PAGE_TIMER => ui.page_frame(),
                         WM_TIMER => ui.find_city(),
                         FOUND => ui.found_city(),
                         LAYOUT => {
@@ -486,11 +553,15 @@ pub fn run() -> Result<()> {
             startup: None,
             pending: None,
             search: None,
+            page_motion: None,
             places: Vec::new(),
         };
         ui.start(Action::Load, "Loading settings…");
         UI.with(|slot| slot.replace(Some(ui)));
-        let _ = ShowWindow(hwnd, SW_SHOW);
+        if !skin::animations_enabled() || AnimateWindow(hwnd, 220, AW_CENTER | AW_ACTIVATE).is_err()
+        {
+            let _ = ShowWindow(hwnd, SW_SHOW);
+        }
         // Show focus outlines from the start only when the keyboard opened this window.
         SendMessageW(
             hwnd,
@@ -537,4 +608,19 @@ pub fn run() -> Result<()> {
         UI.with(|slot| slot.take());
     }
     Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_page_slide_starts_offset_and_settles() {
+        assert_eq!(page_slide_offset(Duration::ZERO), PAGE_SLIDE_DIP);
+        assert!(page_slide_offset(Duration::from_millis(60)) < PAGE_SLIDE_DIP);
+        assert!(
+            page_slide_offset(Duration::from_millis(60))
+                > page_slide_offset(Duration::from_millis(120))
+        );
+        assert_eq!(page_slide_offset(Duration::from_millis(PAGE_SLIDE_MS)), 0);
+    }
 }

@@ -5,10 +5,10 @@ use std::{
 };
 
 use windows::Win32::{
-    Foundation::{HANDLE, HWND, LPARAM, RECT, WPARAM},
+    Foundation::{HANDLE, HWND, LPARAM, POINT, RECT, WPARAM},
     Graphics::{
-        Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
-        Gdi::{MONITOR_DEFAULTTONULL, MonitorFromWindow},
+        Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
+        Gdi::{ClientToScreen, MONITOR_DEFAULTTONULL, MonitorFromWindow},
     },
     System::{
         Power::{
@@ -99,10 +99,6 @@ impl Watcher {
             {
                 return false;
             }
-            let style = GetWindowLongPtrW(active, GWL_STYLE) as u32;
-            if style & WS_CAPTION.0 == WS_CAPTION.0 {
-                return false;
-            }
             let mut cloaked = 0u32;
             if DwmGetWindowAttribute(
                 active,
@@ -115,19 +111,7 @@ impl Watcher {
             {
                 return false;
             }
-            let mut frame = RECT::default();
-            let has_bounds = if style & WS_THICKFRAME.0 != 0 {
-                DwmGetWindowAttribute(
-                    active,
-                    DWMWA_EXTENDED_FRAME_BOUNDS,
-                    (&raw mut frame).cast(),
-                    size_of::<RECT>() as u32,
-                )
-                .is_ok()
-            } else {
-                GetWindowRect(active, &mut frame).is_ok()
-            };
-            has_bounds && covers_monitor(frame, bounds)
+            client_covers_monitor(active, bounds)
         }
     }
 
@@ -219,6 +203,36 @@ fn is_desktop_worker(window: HWND) -> bool {
         .iter()
         .copied()
         .eq("WorkerW".encode_utf16())
+}
+
+fn client_covers_monitor(window: HWND, monitor: RECT) -> bool {
+    let mut client = RECT::default();
+    let mut top_left = POINT::default();
+    let mut bottom_right = POINT::default();
+    // SAFETY: The live HWND and local coordinate buffers are queried synchronously.
+    unsafe {
+        if GetClientRect(window, &mut client).is_err() {
+            return false;
+        }
+        top_left.x = client.left;
+        top_left.y = client.top;
+        bottom_right.x = client.right;
+        bottom_right.y = client.bottom;
+        if !ClientToScreen(window, &mut top_left).as_bool()
+            || !ClientToScreen(window, &mut bottom_right).as_bool()
+        {
+            return false;
+        }
+    }
+    covers_monitor(
+        RECT {
+            left: top_left.x,
+            top: top_left.y,
+            right: bottom_right.x,
+            bottom: bottom_right.y,
+        },
+        monitor,
+    )
 }
 
 fn covers_monitor(frame: RECT, monitor: RECT) -> bool {
@@ -342,6 +356,21 @@ mod tests {
             let notch = create();
             let app = create();
             SetLayeredWindowAttributes(app, Default::default(), 0, LWA_ALPHA).unwrap();
+            let captioned = CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                w!("STATIC"),
+                w!("Zenlid captioned borderless test"),
+                WS_OVERLAPPEDWINDOW,
+                0,
+                0,
+                1,
+                1,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
             let check = |screen: RECT, expected| {
                 SetWindowPos(
                     app,
@@ -369,6 +398,34 @@ mod tests {
                 },
                 false,
             );
+            SetWindowPos(
+                captioned,
+                None,
+                primary.left,
+                primary.top,
+                primary.right - primary.left,
+                primary.bottom - primary.top,
+                SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW,
+            )
+            .unwrap();
+            assert!(!Watcher::is_fullscreen(captioned, notch, primary));
+            let mut client = RECT {
+                right: primary.right - primary.left,
+                bottom: primary.bottom - primary.top,
+                ..Default::default()
+            };
+            AdjustWindowRect(&mut client, WS_OVERLAPPEDWINDOW, false).unwrap();
+            SetWindowPos(
+                captioned,
+                None,
+                primary.left + client.left,
+                primary.top + client.top,
+                client.right - client.left,
+                client.bottom - client.top,
+                SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW,
+            )
+            .unwrap();
+            assert!(Watcher::is_fullscreen(captioned, notch, primary));
 
             unsafe extern "system" fn plain(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 // SAFETY: Forwards the arguments Windows supplied, unchanged.
@@ -396,6 +453,7 @@ mod tests {
             .unwrap();
             assert!(!Watcher::is_fullscreen(desktop, notch, primary));
             DestroyWindow(desktop).unwrap();
+            DestroyWindow(captioned).unwrap();
             DestroyWindow(app).unwrap();
             DestroyWindow(notch).unwrap();
         }

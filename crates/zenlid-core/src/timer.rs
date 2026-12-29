@@ -177,6 +177,20 @@ impl Timer {
 
     /// Returns what ended, once. `day` numbers the day of a moment in milliseconds.
     pub fn finish(&mut self, now: i64, day: impl FnOnce(i64) -> u32) -> Option<Alarm> {
+        self.finish_with_auto_next(now, day, true)
+    }
+
+    /// Finishes an overdue phase after sleep without automatically starting the next one.
+    pub fn finish_after_sleep(&mut self, now: i64, day: impl FnOnce(i64) -> u32) -> Option<Alarm> {
+        self.finish_with_auto_next(now, day, false)
+    }
+
+    fn finish_with_auto_next(
+        &mut self,
+        now: i64,
+        day: impl FnOnce(i64) -> u32,
+        allow_auto_next: bool,
+    ) -> Option<Alarm> {
         let ended = self.clock().ends_at()?;
         if !self.clock_mut().finish(now) {
             return None;
@@ -185,7 +199,8 @@ impl Timer {
             return Some(Alarm::Countdown(self.countdown.minutes));
         }
         let alarm = self.pomodoro.complete(day(ended));
-        if self.pomodoro.plan().auto_next && now.saturating_sub(ended) < ON_TIME {
+        if allow_auto_next && self.pomodoro.plan().auto_next && now.saturating_sub(ended) < ON_TIME
+        {
             self.toggle(now);
         }
         Some(alarm)

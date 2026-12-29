@@ -20,7 +20,7 @@ use zenlid_core::{
     LimitWindow, Meter, NotchMode, Notice, NoticeQueue, SessionNotice,
     agents::{Host, Links},
     card_frame,
-    config::Config,
+    config::{Config, LYRICS_OFFSET_CAPACITY, LYRICS_OFFSET_LIMIT_MS},
     lyrics::{self, Lyrics, Track},
     pomodoro::Phase,
     shelf::Shelf,
@@ -48,6 +48,10 @@ pub enum Action {
     Lyrics,
     /// Play from a line of the lyrics.
     Line(u64, usize),
+    /// Adjust the current recording's lyric timing by 100 ms.
+    LyricsOffset(i16),
+    /// Expand or collapse the synchronized lyrics view.
+    LyricsExpand,
     Timer(TimerControl),
     Shelf(ShelfAction),
     /// Show another GPU or drive.
@@ -146,6 +150,10 @@ pub const LYRICS_TOP: f32 = 225.0;
 pub const LYRIC_ROW: f32 = 26.0;
 /// Letters that fit beside the cover in the closed notch.
 const CLOSED_COLUMNS: usize = 25;
+/// A small, reversible step when correcting lyrics.
+pub const LYRICS_OFFSET_STEP_MS: i16 = 100;
+/// Extra height for four additional synchronized lyric rows.
+const LYRICS_EXPANDED_EXTRA: f32 = 4.0 * LYRIC_ROW;
 /// Seconds after which a temperature is too old for the closed notch.
 const WEATHER_CLOSED_AGE: i64 = 3 * 3600;
 /// Shelf items that fit side by side.
@@ -328,6 +336,14 @@ impl Effects {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum TimerSleep {
+    #[default]
+    Awake,
+    Suspended,
+    Resumed,
+}
+
 #[derive(Default)]
 pub struct Dashboard {
     pub runtime: Option<Runtime>,
@@ -351,6 +367,10 @@ pub struct Dashboard {
     pub seek: Option<f64>,
     pub track: Option<Track>,
     pub words: Words,
+    /// Positive values delay lyric highlighting relative to playback.
+    pub lyrics_offset_ms: i16,
+    /// Show seven synchronized lyric rows instead of three.
+    pub lyrics_expanded: bool,
     /// The line being sung, while the Music page shows it.
     pub line: Option<usize>,
     /// The part of the line being sung that fits, while the closed notch shows it.
@@ -366,6 +386,7 @@ pub struct Dashboard {
     pub paused: Option<Instant>,
     pub timer: Timer,
     timer_tick: Option<Instant>,
+    timer_sleep: TimerSleep,
     pub shelf: Shelf,
     pub shelf_offset: usize,
     pub looks: HashMap<u64, Look>,
@@ -616,6 +637,12 @@ impl Dashboard {
         }
     }
     /// The countdown keeps going behind fullscreen apps and on a dark display.
+    pub(crate) fn suspend_timer(&mut self) {
+        self.timer_sleep = TimerSleep::Suspended;
+    }
+    pub(crate) fn resume_from_sleep(&mut self) {
+        self.timer_sleep = TimerSleep::Resumed;
+    }
     pub fn timer_deadline(&self) -> Option<Instant> {
         self.timer_tick
     }
@@ -672,7 +699,15 @@ impl Dashboard {
             Page::System => 282.0,
             Page::Music if self.audio.app.is_empty() => 234.0,
             Page::Music if self.config.audio.online_lyrics && self.wordless() => 314.0,
-            Page::Music if self.config.audio.online_lyrics => 280.0 + LYRICS,
+            Page::Music if self.config.audio.online_lyrics => {
+                280.0
+                    + LYRICS
+                    + if self.lyrics_expanded {
+                        LYRICS_EXPANDED_EXTRA
+                    } else {
+                        0.0
+                    }
+            }
             Page::Music => 280.0,
         };
         NotchMode::Panel((height + self.top()) as u16)
@@ -804,12 +839,52 @@ impl Dashboard {
         if track == self.track {
             return;
         }
+        self.lyrics_expanded = false;
+        self.lyrics_offset_ms = track
+            .as_ref()
+            .map(|next| format!("{:016x}", next.fingerprint()))
+            .and_then(|key| {
+                self.config
+                    .audio
+                    .lyrics_offsets
+                    .iter()
+                    .find(|(known, _)| known == &key)
+                    .map(|(_, offset)| *offset)
+            })
+            .unwrap_or_default();
         self.words = Words::Searching;
         self.words_offset = 0;
         if let Some(track) = track.clone() {
             self.send(Command::Lyrics(track));
         }
         self.track = track;
+    }
+    fn remember_lyrics_offset(&mut self, fingerprint: u64, offset_ms: i16) {
+        let key = format!("{fingerprint:016x}");
+        let offsets = &mut self.config.audio.lyrics_offsets;
+        offsets.retain(|(known, _)| known != &key);
+        if offset_ms != 0 {
+            offsets.insert(0, (key, offset_ms));
+            offsets.truncate(LYRICS_OFFSET_CAPACITY);
+        }
+        self.send(Command::LyricsOffset(fingerprint, offset_ms));
+    }
+    /// Adjusts and stores the current song's timing by its opaque local fingerprint.
+    pub fn adjust_lyrics_offset(&mut self, change_ms: i16) {
+        let Some(fingerprint) = self.track.as_ref().map(Track::fingerprint) else {
+            return;
+        };
+        let offset = self
+            .lyrics_offset_ms
+            .saturating_add(change_ms)
+            .clamp(-LYRICS_OFFSET_LIMIT_MS, LYRICS_OFFSET_LIMIT_MS);
+        if offset != self.lyrics_offset_ms {
+            self.lyrics_offset_ms = offset;
+            self.remember_lyrics_offset(fingerprint, offset);
+            self.line = None;
+            self.sung = None;
+            self.line_tick = None;
+        }
     }
     /// Keeps the visible lyrics in step with the player.
     pub fn follow(&mut self, now: Instant, page: bool, closed: bool) {
@@ -822,7 +897,8 @@ impl Dashboard {
         if !(page || closed) || self.audio.duration.is_none() {
             return;
         }
-        let at = self.audio.position(now);
+        let offset = f64::from(self.lyrics_offset_ms) / 1000.0;
+        let at = (self.audio.position(now) - offset).max(0.0);
         self.line = lyrics::current(lines, at);
         let (sung, next) = if closed {
             lyrics::sung(lines, at, CLOSED_COLUMNS)
@@ -831,7 +907,7 @@ impl Dashboard {
             (None, next.map(|line| line.at))
         };
         self.sung = sung;
-        self.line_tick = next.and_then(|at| self.audio.reaches(at, now));
+        self.line_tick = next.and_then(|at| self.audio.reaches(at + offset, now));
         let singing = self
             .line
             .is_some_and(|i| !lines[i].text.is_empty() && at < lines[i].end());
@@ -853,7 +929,8 @@ impl Dashboard {
         if !self.fx.enabled {
             return Some((text, text.len(), text.len(), 1.0));
         }
-        let (start, end, part) = line.progress(self.audio.position(now));
+        let at = (self.audio.position(now) - f64::from(self.lyrics_offset_ms) / 1000.0).max(0.0);
+        let (start, end, part) = line.progress(at);
         let within = |at: usize| at.clamp(shown.start, shown.end) - shown.start;
         // A word without its own times can span more than the shown part.
         let (from, to) = (within(start), within(end));
@@ -872,6 +949,9 @@ impl Dashboard {
             Words::Found(Lyrics::Missing | Lyrics::Instrumental)
         )
     }
+    pub fn toggle_lyrics_expanded(&mut self) {
+        self.lyrics_expanded = !self.lyrics_expanded;
+    }
     pub fn toggle_lyrics(&mut self) {
         let on = !self.config.audio.online_lyrics;
         self.config.audio.online_lyrics = on;
@@ -885,7 +965,8 @@ impl Dashboard {
             && let Words::Found(Lyrics::Synced(lines)) = &self.words
             && let Some(line) = lines.get(line)
         {
-            self.send(Command::Media(generation, MediaCommand::Seek(line.at)));
+            let at = (line.at + f64::from(self.lyrics_offset_ms) / 1000.0).max(0.0);
+            self.send(Command::Media(generation, MediaCommand::Seek(at)));
         }
     }
     pub fn over_list(&self, page: Page, y: f32) -> bool {
@@ -1269,12 +1350,25 @@ impl Dashboard {
             self.next_tick = None;
         }
         let wall = unix_ms();
-        if let Some(alarm) = self.timer.finish(wall, |at| clock::day(at / 1000)) {
+        let alarm = match self.timer_sleep {
+            TimerSleep::Suspended => None,
+            TimerSleep::Resumed => {
+                self.timer_sleep = TimerSleep::Awake;
+                self.timer
+                    .finish_after_sleep(wall, |at| clock::day(at / 1000))
+            }
+            TimerSleep::Awake => self.timer.finish(wall, |at| clock::day(at / 1000)),
+        };
+        if let Some(alarm) = alarm {
             self.send(Command::SaveTimer(self.timer));
             self.queue.retain(|n| !matches!(n, Notice::Timer(_)));
             self.notify(Notice::Timer(alarm), false);
         }
-        self.timer_tick = self.timer.next_change(wall).map(|left| now + left);
+        self.timer_tick = if self.timer_sleep == TimerSleep::Suspended {
+            None
+        } else {
+            self.timer.next_change(wall).map(|left| now + left)
+        };
         // A paused notch shows no banner, so its time must not run out unseen.
         let held = hover || self.paused.is_some();
         let mut current = self.queue.current(&self.sessions, now, held).cloned();
@@ -1511,6 +1605,21 @@ impl Dashboard {
                 .timer_buttons()
                 .find(|(_, [l, t, r, b])| (*l..*r).contains(&x) && (*t..*b).contains(&y))
                 .map(|(control, _)| Action::Timer(control));
+        } else if page == Page::Music
+            && self.config.audio.online_lyrics
+            && self.track.is_some()
+            && matches!(self.words, Words::Found(Lyrics::Synced(_)))
+            && (205.0..227.0).contains(&y)
+        {
+            return if (352.0..422.0).contains(&x) {
+                Some(Action::LyricsExpand)
+            } else if (424.0..456.0).contains(&x) {
+                Some(Action::LyricsOffset(-LYRICS_OFFSET_STEP_MS))
+            } else if (484.0..516.0).contains(&x) {
+                Some(Action::LyricsOffset(LYRICS_OFFSET_STEP_MS))
+            } else {
+                None
+            };
         } else if let Some(action) = self.aside_at(x, y) {
             return Some(action);
         } else {
@@ -1525,16 +1634,20 @@ impl Dashboard {
                     .0
             } else if (87.0..113.0).contains(&y) && (106.0..415.0).contains(&x) {
                 Control::Cycle
-            } else if (LYRICS_TOP..LYRICS_TOP + 3.0 * LYRIC_ROW).contains(&y)
+            } else if (LYRICS_TOP
+                ..LYRICS_TOP + if self.lyrics_expanded { 7.0 } else { 3.0 } * LYRIC_ROW)
+                .contains(&y)
                 && (24.0..516.0).contains(&x)
                 && self.config.audio.online_lyrics
                 && self.control(Control::Seek)
                 && let Words::Found(Lyrics::Synced(lines)) = &self.words
             {
                 // The line being sung is in the middle.
-                let row = ((y - LYRICS_TOP) / LYRIC_ROW) as usize;
-                return (self.line.map_or(0, |line| line + 1) + row)
-                    .checked_sub(2)
+                let row = ((y - LYRICS_TOP) / LYRIC_ROW) as isize;
+                let span = if self.lyrics_expanded { 3 } else { 1 };
+                let first = self.line.map_or(-span, |line| line as isize - span);
+                return usize::try_from(first + row)
+                    .ok()
                     .filter(|line| *line < lines.len())
                     .map(|line| Action::Line(self.audio.generation, line));
             } else {
@@ -2051,6 +2164,191 @@ mod tests {
             d.target(NotchMode::Compact, Page::Agents, 20.0, 16.0),
             Some(Action::Settings)
         ));
+    }
+
+    #[test]
+    fn lyric_offsets_are_bounded_and_follow_the_recording() {
+        let mut d = Dashboard::default();
+        d.config.audio.online_lyrics = true;
+        d.audio.app = "Player".into();
+        d.audio.title = "Song A".into();
+        d.audio.artist = "Band".into();
+        d.audio.duration = Some(180.0);
+        d.audio.can_seek = true;
+        d.look_up();
+        assert_eq!(d.lyrics_offset_ms, 0);
+        d.words = Words::Found(
+            Lyrics::parse(br#"{"syncedLyrics":"[00:00.20]first"}"#)
+                .expect("synthetic synchronized lyrics are valid"),
+        );
+        d.adjust_lyrics_offset(300);
+        assert_eq!(d.lyrics_offset_ms, 300);
+        assert_eq!(
+            d.config.audio.lyrics_offsets,
+            vec![(
+                format!(
+                    "{:016x}",
+                    d.track.as_ref().expect("track is set").fingerprint()
+                ),
+                300
+            )]
+        );
+        d.follow(Instant::now(), true, false);
+        assert_eq!(d.line, None, "positive correction delays the first line");
+
+        d.audio.title = "Song B".into();
+        d.look_up();
+        assert_eq!(d.lyrics_offset_ms, 0, "a new recording starts at zero");
+        d.adjust_lyrics_offset(-200);
+        assert_eq!(d.lyrics_offset_ms, -200);
+        d.words = Words::Found(
+            Lyrics::parse(br#"{"syncedLyrics":"[00:00.20]second"}"#)
+                .expect("synthetic synchronized lyrics are valid"),
+        );
+        d.follow(Instant::now(), true, false);
+        assert_eq!(d.line, Some(0), "negative correction advances the line");
+
+        d.audio.title = "Song A".into();
+        d.look_up();
+        assert_eq!(
+            d.lyrics_offset_ms, 300,
+            "the previous song keeps its correction"
+        );
+        assert_eq!(d.config.audio.lyrics_offsets.len(), 2);
+        d.adjust_lyrics_offset(10_000);
+        assert_eq!(
+            d.lyrics_offset_ms, 5_000,
+            "corrections are capped at five seconds"
+        );
+        d.adjust_lyrics_offset(100);
+        assert_eq!(d.lyrics_offset_ms, 5_000);
+
+        let panel = d.panel(Page::Music);
+        d.line = Some(1);
+        d.words = Words::Found(
+            Lyrics::parse(
+                br#"{"syncedLyrics":"[00:00.00]one\n[00:01.00]two\n[00:02.00]three\n[00:03.00]four"}"#,
+            )
+                .expect("synthetic synchronized lyrics are valid"),
+        );
+        assert!(
+            d.target(panel, Page::Music, 440.0, 216.0)
+                == Some(Action::LyricsOffset(-LYRICS_OFFSET_STEP_MS)),
+            "the minus button reduces the timing correction"
+        );
+        assert!(
+            d.target(panel, Page::Music, 500.0, 216.0)
+                == Some(Action::LyricsOffset(LYRICS_OFFSET_STEP_MS)),
+            "the plus button increases the timing correction"
+        );
+        assert!(
+            d.target(panel, Page::Music, 270.0, LYRICS_TOP + 1.5 * LYRIC_ROW)
+                == Some(Action::Line(d.audio.generation, 1)),
+            "clicking the highlighted line seeks that same line"
+        );
+        assert!(
+            d.target(panel, Page::Music, 270.0, LYRICS_TOP + 2.5 * LYRIC_ROW)
+                == Some(Action::Line(d.audio.generation, 2)),
+            "the next visible line remains clickable"
+        );
+        assert!(
+            d.target(
+                panel,
+                Page::Music,
+                270.0,
+                LYRICS_TOP + 3.0 * LYRIC_ROW + 1.0
+            )
+            .is_none(),
+            "rows below the three-line view are not clickable"
+        );
+    }
+
+    #[test]
+    fn timer_resumed_from_sleep_does_not_auto_start_next_phase() {
+        let mut d = Dashboard::default();
+        d.timer.apply(zenlid_core::pomodoro::Plan {
+            auto_next: true,
+            ..Default::default()
+        });
+        d.timer.toggle(unix_now() - 25 * 60_000 - 100);
+        d.suspend_timer();
+
+        d.update(Instant::now(), NotchMode::Panel(262), false, false);
+        assert!(d.timer.running(), "a suspended timer waits for resume");
+        assert!(
+            d.timer_deadline().is_none(),
+            "suspend removes stale timer wakes"
+        );
+
+        d.resume_from_sleep();
+        d.update(Instant::now(), NotchMode::Panel(262), false, false);
+        assert!(
+            !d.timer.running(),
+            "resuming past the focus deadline leaves the break stopped"
+        );
+    }
+
+    #[test]
+    fn expanded_lyrics_view_shows_seven_rows_and_resets_on_track_change() {
+        let mut d = Dashboard::default();
+        d.config.audio.enabled = true;
+        d.config.audio.online_lyrics = true;
+        d.audio.app = "Player".into();
+        d.audio.title = "Song A".into();
+        d.audio.artist = "Band".into();
+        d.audio.duration = Some(180.0);
+        d.audio.can_seek = true;
+        d.look_up();
+        d.words = Words::Found(
+            Lyrics::parse(
+                br#"{"syncedLyrics":"[00:00]one\n[00:01]two\n[00:02]three\n[00:03]four\n[00:04]five\n[00:05]six\n[00:06]seven"}"#,
+            )
+            .expect("synthetic synchronized lyrics are valid"),
+        );
+        d.line = Some(3);
+
+        assert!(matches!(d.panel(Page::Music), NotchMode::Panel(366)));
+        let panel = d.panel(Page::Music);
+        assert!(
+            d.target(panel, Page::Music, 270.0, LYRICS_TOP + 1.5 * LYRIC_ROW)
+                == Some(Action::Line(d.audio.generation, 3)),
+            "the current lyric stays centered in the compact view"
+        );
+        assert!(
+            d.target(
+                panel,
+                Page::Music,
+                270.0,
+                LYRICS_TOP + 3.0 * LYRIC_ROW + 1.0
+            )
+            .is_none(),
+            "the compact view does not accept clicks below its third row"
+        );
+
+        d.toggle_lyrics_expanded();
+        assert!(matches!(d.panel(Page::Music), NotchMode::Panel(470)));
+        assert!(
+            d.target(d.panel(Page::Music), Page::Music, 387.0, 216.0) == Some(Action::LyricsExpand),
+            "the header control toggles the seven-line view"
+        );
+        for (row, line) in [(0.5, 0), (3.5, 3), (6.5, 6)] {
+            assert!(
+                d.target(
+                    d.panel(Page::Music),
+                    Page::Music,
+                    270.0,
+                    LYRICS_TOP + row * LYRIC_ROW,
+                ) == Some(Action::Line(d.audio.generation, line)),
+                "expanded row {row} maps to lyric {line}"
+            );
+        }
+
+        d.audio.title = "Song B".into();
+        d.look_up();
+        assert!(
+            !d.lyrics_expanded,
+            "a new recording returns to the compact view"
+        );
     }
 
     #[test]

@@ -11,6 +11,10 @@ pub const TABS: [&str; 7] = [
 ];
 /// Choices for hiding an idle notch, in minutes. Zero keeps it visible.
 pub const IDLE_MINUTES: [u32; 4] = [0, 1, 5, 10];
+/// Maximum number of per-recording lyric corrections kept in settings.
+pub const LYRICS_OFFSET_CAPACITY: usize = 32;
+/// Maximum lyric timing correction in either direction.
+pub const LYRICS_OFFSET_LIMIT_MS: i16 = 5_000;
 
 // Each object keeps its own unknown keys, including nested provider and notification settings.
 macro_rules! section {
@@ -73,6 +77,8 @@ section!(Display {
     scale: u32 = 100,
     offset_top: u32 = 0,
     style: String = "notch".into(),
+    /// Draws a thin edge around the notch for contrast.
+    outline: bool = true,
     /// Shrinks the closed notch to a clock while nothing plays.
     minimal: bool = false,
     clock: bool = true,
@@ -121,6 +127,8 @@ section!(Audio {
     /// Shows lyrics from LRCLIB, which gets the names and length of each song.
     online_lyrics: bool = false,
     lyrics_closed: bool = false,
+    /// Opaque local fingerprints and timing corrections; never stores song names or lyrics.
+    lyrics_offsets: Vec<(String, i16)> = Vec::new(),
 });
 
 impl Audio {
@@ -361,6 +369,20 @@ impl Config {
         {
             return Err(invalid("Enter an app name or ID on each line."));
         }
+        let offsets = &self.audio.lyrics_offsets;
+        if offsets.len() > LYRICS_OFFSET_CAPACITY
+            || offsets.iter().enumerate().any(|(i, (key, offset))| {
+                key.len() != 16
+                    || !key
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+                    || *offset == 0
+                    || !(-LYRICS_OFFSET_LIMIT_MS..=LYRICS_OFFSET_LIMIT_MS).contains(offset)
+                    || offsets[..i].iter().any(|(known, _)| known == key)
+            })
+        {
+            return Err(invalid("Lyric timing preferences are invalid."));
+        }
         if self
             .claude
             .cli_path
@@ -427,6 +449,19 @@ mod tests {
     }
 
     #[test]
+    fn notch_outline_defaults_on_and_round_trips() {
+        let old = Config::from_json(br#"{"version":2,"display":{"scale":125}}"#)
+            .expect("older settings load");
+        assert!(old.display.outline);
+
+        let mut config = old;
+        config.display.outline = false;
+        let saved = serde_json::to_vec(&config).expect("settings serialize");
+        let restored = Config::from_json(&saved).expect("saved outline restores");
+        assert!(!restored.display.outline);
+    }
+
+    #[test]
     fn unknown_idle_delay_falls_back_without_losing_other_settings() {
         for (saved, expected) in [("0", 0), ("10", 10), ("7", 5), ("-1", 5), ("\"soon\"", 5)] {
             let json = format!(
@@ -447,6 +482,32 @@ mod tests {
         assert_eq!(config.agents.dwell_ms, 4000);
         assert_eq!(config.agents.transition_ms, 320);
         assert!(!config.agents.enabled);
+    }
+
+    #[test]
+    fn lyric_offsets_accept_only_bounded_unique_fingerprints() {
+        let mut config = Config::default();
+        config.audio.lyrics_offsets = vec![("0123456789abcdef".into(), 5_000)];
+        assert!(config.validate().is_ok());
+        let saved = serde_json::to_vec(&config).expect("settings serialize");
+        let restored = Config::from_json(&saved).expect("saved lyric correction restores");
+        assert_eq!(restored.audio.lyrics_offsets, config.audio.lyrics_offsets);
+
+        for offsets in [
+            vec![("0123456789abcdef".into(), -5_001)],
+            vec![("0123456789abcdef".into(), i16::MIN)],
+            vec![("not-a-fingerprint".into(), 100)],
+            vec![
+                ("0123456789abcdef".into(), 100),
+                ("0123456789abcdef".into(), 200),
+            ],
+            (0..=LYRICS_OFFSET_CAPACITY)
+                .map(|index| (format!("{index:016x}"), 100))
+                .collect(),
+        ] {
+            config.audio.lyrics_offsets = offsets;
+            assert!(config.validate().is_err());
+        }
     }
 
     #[test]

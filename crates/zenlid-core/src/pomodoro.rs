@@ -280,6 +280,25 @@ mod tests {
     }
 
     #[test]
+    fn a_resume_never_auto_starts_a_break_for_an_overdue_focus() {
+        let mut t = Timer::default();
+        t.apply(Plan {
+            auto_next: true,
+            ..Plan::default()
+        });
+        t.toggle(NOW);
+        let end = NOW + 25 * MINUTE;
+        assert_eq!(
+            t.finish_after_sleep(end + 300, |_| 7),
+            Some(Alarm::Focus {
+                rest: 5,
+                long: false
+            })
+        );
+        assert_eq!(at(&t), (Phase::ShortBreak, 1, 5, false));
+    }
+
+    #[test]
     fn reset_repeats_the_phase_and_then_the_round() {
         let mut t = Timer::default();
         t.skip(NOW);
