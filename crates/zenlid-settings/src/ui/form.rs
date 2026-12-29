@@ -21,7 +21,8 @@ pub const ALERTS: i32 = 13;
 pub const DISPLAY: i32 = 14;
 pub const MUSIC: i32 = 15;
 pub const TIMER: i32 = 16;
-pub const ABOUT: i32 = 17;
+pub const SHELF: i32 = 17;
+pub const ABOUT: i32 = 18;
 pub const HEADING: i32 = 21;
 pub const MESSAGE: i32 = 22;
 pub const SAVE: i32 = 23;
@@ -63,6 +64,9 @@ pub const LOGS: i32 = 63;
 pub const RELEASES: i32 = 64;
 const IDLE: i32 = 65;
 const COUNTDOWN: i32 = 66;
+const SHOW_SHELF: i32 = 67;
+const CAPACITY: i32 = 68;
+const AFTER_DRAG: i32 = 69;
 
 /// Supporting text inside a card, and its label above the card.
 pub const HINT: i32 = -1;
@@ -122,6 +126,7 @@ const CONTROLS: &[Spec] = &[
     (0, ALERTS, Button, [10, 170, 172, 30], "Alerts"),
     (0, MUSIC, Button, [10, 202, 172, 30], "Music"),
     (0, TIMER, Button, [10, 234, 172, 30], "Timer"),
+    (0, SHELF, Button, [10, 266, 172, 30], "Shelf"),
     (0, ABOUT, Button, [10, 508, 172, 30], "About"),
     (0, HEADING, Label, [214, 20, 418, 26], "General"),
 
@@ -207,6 +212,12 @@ const CONTROLS: &[Spec] = &[
     (TIMER, SECTION, Label, section(64), "Countdown"),
     (TIMER, COUNTDOWN, Toggle, row(82, 48), "Show Timer\nTurning this off also stops a running timer"),
 
+    (SHELF, SECTION, Label, section(64), "Files"),
+    (SHELF, SHOW_SHELF, Toggle, row(82, 48), "Show Shelf\nDrag files to the notch to keep them at hand"),
+    (SHELF, 0, Label, [228, 140, 280, 20], "Items to keep (1–30)"),
+    (SHELF, CAPACITY, Edit, [530, 135, 88, 30], ""),
+    (SHELF, AFTER_DRAG, Toggle, row(170, 48), "Remove after dragging out\nClears the shelf entry, never the original file"),
+
     (ABOUT, SECTION, Label, section(64), "Application"),
     (ABOUT, 0, Label, [228, 95, 210, 20], "Zenlid for Windows"),
     (ABOUT, 0, Value, [460, 95, 158, 20], env!("CARGO_PKG_VERSION")),
@@ -243,6 +254,7 @@ const GROUPS: &[Group] = &[
     (MUSIC, 82, 178, &[130]),
     (MUSIC, 208, 420, &[]),
     (TIMER, 82, 130, &[]),
+    (SHELF, 82, 218, &[130, 170]),
     (ABOUT, 82, 187, &[]),
     (ABOUT, 218, 371, &[]),
 ];
@@ -448,6 +460,8 @@ impl Form {
             (AUDIO, cfg.audio.enabled),
             (ARTWORK, cfg.audio.show_artwork),
             (COUNTDOWN, cfg.timer.enabled),
+            (SHOW_SHELF, cfg.shelf.enabled),
+            (AFTER_DRAG, cfg.shelf.remove_after_drag),
         ] {
             send(self.handle(id), BM_SETCHECK, usize::from(checked), 0);
         }
@@ -456,6 +470,7 @@ impl Form {
             (TRANSITION, cfg.agents.transition_ms),
             (SCALE, cfg.display.scale),
             (OFFSET, cfg.display.offset_top),
+            (CAPACITY, cfg.shelf.max_items),
         ] {
             self.set(id, &value.to_string());
         }
@@ -572,6 +587,9 @@ impl Form {
         cfg.audio.enabled = self.checked(AUDIO);
         cfg.audio.show_artwork = self.checked(ARTWORK);
         cfg.timer.enabled = self.checked(COUNTDOWN);
+        cfg.shelf.enabled = self.checked(SHOW_SHELF);
+        cfg.shelf.max_items = number(CAPACITY, "Items to keep", 1, 30)?;
+        cfg.shelf.remove_after_drag = self.checked(AFTER_DRAG);
         cfg.audio.ignored_apps = self
             .text(IGNORE)
             .lines()

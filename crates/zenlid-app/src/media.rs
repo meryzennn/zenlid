@@ -20,6 +20,7 @@ use windows::Media::Control::{
 use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
 use windows::core::{Result, RuntimeType};
 
+pub use images::thumbnail;
 use player::Timeline;
 use sources::{Catalog, Selection, Sources};
 

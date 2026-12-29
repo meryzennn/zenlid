@@ -31,7 +31,7 @@ Impor SVG per layar ke editor vektor seperti Inkscape, Penpot atau Figma. Untuk 
 | [05 Music](design/frames/05-music.svg) | 540 × 280 | Contoh cover, identitas pemutar, timeline, kontrol | v0.1 |
 | [06 Lirik](design/frames/06-lyrics.svg) | 540 × 280 | Tiga baris, sorot baris aktif, materi lokal | v0.5 |
 | [07 Timer](design/frames/07-timer.svg) | 540 × 262 | Fase, sisa waktu dan status jeda | Hitung mundur sudah ada (K28). Fase Pomodoro v0.5 |
-| [08 Shelf](design/frames/08-shelf.svg) | 540 × 262 | Area lepas file dan penjelasan lokasi asli | v0.5 |
+| [08 Shelf](design/frames/08-shelf.svg) | 540 × 262 | Area lepas file dan penjelasan lokasi asli. Saat terisi: lima item per layar, Clear all dan penanda gulir | Sudah ada (K29) |
 | [09 Tasks](design/frames/09-tasks.svg) | 540 × 282 | Penghitung selesai hari ini dan centang tugas | v1.0 |
 | [10 System](design/frames/10-system.svg) | 540 × 282 | CPU, memori, GPU, disk seluruh PC | v0.5 |
 | [11 Settings](design/frames/11-settings.svg) | 560 × 346 | Sketsa awal navigasi samping. Implementasi native memakai jendela 652 × 552 DIP, ikon kategori, dan kartu berkelompok | v0.1, hanya fitur tersedia |

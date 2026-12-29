@@ -421,6 +421,7 @@ fn nav_icon(id: i32) -> (Option<Icon>, u32) {
         form::ALERTS => (Some(Icon::Speaker), 0x5b3f9e),
         form::MUSIC => (Some(Icon::Music), 0x693db1),
         form::TIMER => (Some(Icon::Timer), 0xc45a75),
+        form::SHELF => (Some(Icon::Shelf), 0x2f7fa8),
         _ => (Some(Icon::About), 0x625e62),
     }
 }

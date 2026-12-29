@@ -624,6 +624,10 @@ Cincin dan equalizer digerakkan DirectComposition. Selama transisi, keduanya dil
 
 Pemilik melaporkan bunyi awal hanya memakai bunyi bawaan Windows. Timer kini memakai nada buatan sendiri yang dihitung saat dijalankan: tiga nada naik, dua kali, sekitar 2,8 detik. Pada build rilis, meter sesi audio proses Zenlid membaca puncak 0,5 dan dua rangkaian nada saat timer habis. Dengan Notification sounds dimatikan, sesi itu tetap senyap. Kabar lain masih memakai bunyi Windows. Gate yang sama lulus lagi dengan 61 tes core.
 
+**B3 · Rak file (K29).** Build rilis MSVC, profil terisolasi, 96 DPI, dengan kursor sintetis dan operasi OLE asli. Menyeret file dari jendela uji dan dari File Explorer ke notch membuka panel 433 × 210 di halaman Shelf. Sumber yang menawarkan Copy, Move dan Link hanya menerima Copy, dan file asal tetap ada. Menyeret item ke folder Explorer menyalinnya. Dengan Shift, file berpindah dan item hilang dari rak. Lepas di notch sendiri ditolak, dan Esc membatalkan tanpa mengubah isi. File yang diganti namanya tampil `Missing`. Klik dua kali, Show in folder, Copy, Copy path, Remove, tombol hapus, gulir sepuluh item, batas jumlah, Remove after dragging out, mematikan Shelf dan isi setelah aplikasi dibuka ulang berjalan sesuai harapan. Clear all mengosongkan rak tanpa menghapus file asli. Saat notch tersembunyi karena idle, menahan file di tepi atas membukanya dan notch sembunyi lagi setelahnya. Settings menolak batas 31 dan menyimpan 12.
+
+Pemuatan pratinjau pertama dapat memakan lebih dari satu detik karena Windows memuat komponen Explorer, jadi status file dikirim lebih dulu. Komponen itu tinggal di proses: pada satu sesi, working set privat 15,5 MB saat baru dibuka dan 29,9 MB setelah rak dipakai lalu dikosongkan. Ini cek singkat, bukan baseline. F02 belum selesai: browser, Discord, VS Code, file jaringan dan aplikasi yang berjalan sebagai administrator belum diuji.
+
 ### Checklist menunggu pemilik
 
 - [ ] P0-02: catat angka dan waktu reset CLI serta Claude Desktop berdampingan. Pemilik sudah melaporkan cocok pada profil asli.

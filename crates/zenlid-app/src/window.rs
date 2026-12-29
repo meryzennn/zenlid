@@ -3,7 +3,7 @@ use std::mem::size_of;
 use std::time::{Duration, Instant};
 
 use crate::{
-    dashboard::{Action, Control, Dashboard},
+    dashboard::{Action, Control, Dashboard, ShelfAction},
     runtime::{self, Command, Runtime},
 };
 use windows::Win32::{
@@ -40,6 +40,7 @@ use zenlid_core::{
 use zenlid_hook::pipe::{Listener, Update};
 mod live;
 mod peek;
+mod shelf;
 mod tray;
 
 use peek::{IDLE_TIMER, PEEK_TIMER, Peek};
@@ -141,6 +142,7 @@ enum Target {
 enum WheelTarget {
     Volume,
     Timer,
+    Shelf,
     Sessions,
     ClaudePages,
     Tabs,
@@ -219,6 +221,10 @@ struct Notch {
     listening: Cell<bool>,
     peek: Cell<Peek>,
     menu_open: Cell<bool>,
+    /// A shelf item is on its way to another program.
+    dragging: Cell<bool>,
+    press_at: Cell<POINT>,
+    last_click: Cell<Option<(u64, Instant)>>,
     mode: Cell<NotchMode>,
     page: Cell<Page>,
     sessions: Cell<DemoSessions>,
@@ -565,7 +571,7 @@ impl Notch {
             && self.sessions.get().priority().is_none()
             && match self.page.get() {
                 Page::Agents => self.claude.get().is_none_or(|snapshot| snapshot.total == 0),
-                Page::Music | Page::Timer => self
+                _ => self
                     .claude
                     .get()
                     .is_none_or(|snapshot| snapshot.waiting == 0),
@@ -587,6 +593,8 @@ impl Notch {
         if !mode.is_panel() {
             self.list_only.set(false);
             self.claude_page.set(0);
+        } else if !self.mode.get().is_panel() {
+            self.inspect_shelf();
         }
         if self.hidden.get() {
             self.mode.set(mode);
@@ -978,7 +986,7 @@ impl Notch {
 
     fn start_hover(&self, hwnd: HWND, action: HoverAction, now: Instant) {
         self.cancel_timer(hwnd);
-        if self.peek.get().showing() {
+        if self.peek.get().showing() || self.menu_open.get() || self.dragging.get() {
             return;
         }
         let id = self.next_timer.get();
@@ -996,11 +1004,12 @@ impl Notch {
     }
 
     fn refresh_hover(&self, hwnd: HWND, inside: bool) {
-        let next = if self.hidden.get() || self.preview.fixed() || self.seeking() {
-            None
-        } else {
-            HoverAction::at(self.mode.get(), inside)
-        };
+        let next =
+            if self.hidden.get() || self.preview.fixed() || self.seeking() || self.dragging.get() {
+                None
+            } else {
+                HoverAction::at(self.mode.get(), inside)
+            };
         if self
             .timer
             .get()
@@ -1110,9 +1119,13 @@ impl Notch {
         if self.seeking() {
             return self.release_seek(hwnd, position);
         }
+        let held = self.holding();
         let Some((target, readable)) = self.pressed.take() else {
             return Ok(());
         };
+        if held {
+            self.let_go(hwnd);
+        }
         // SAFETY: Repaint this live window without the pressed control.
         unsafe {
             let _ = InvalidateRect(Some(hwnd), None, false);
@@ -1268,7 +1281,7 @@ impl Notch {
             WheelTarget::Tabs if steps % 2 != 0 => {
                 self.page.set(match self.page.get() {
                     Page::Agents => Page::Music,
-                    Page::Music | Page::Timer => Page::Agents,
+                    _ => Page::Agents,
                 });
                 // SAFETY: The live panel is owned by the message thread.
                 unsafe {
@@ -1411,6 +1424,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             }
             Ok(())
         }
+        WM_MOUSEMOVE if state.starts_drag(l) => state.drag_out(hwnd),
         WM_MOUSEMOVE => {
             let entering = !state.hidden.get() && !state.tracking_mouse.get();
             if entering {
@@ -1442,7 +1456,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 }
             })
         }
-        WM_MOUSELEAVE if state.seeking() => {
+        WM_MOUSELEAVE if state.seeking() || state.holding() || state.dragging.get() => {
             state.tracking_mouse.set(false);
             Ok(())
         }
@@ -1497,7 +1511,12 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             state.fire_hover(hwnd, w.0, pointer_inside(hwnd), Instant::now())
         }
         WM_LBUTTONUP => state.release(hwnd, l),
-        WM_RBUTTONUP if state.preview == Preview::Live => state.menu(hwnd),
+        WM_RBUTTONUP if state.preview == Preview::Live => match state.target(l) {
+            Some(Target::Live(Action::Shelf(ShelfAction::Item(id) | ShelfAction::Remove(id)))) => {
+                state.shelf_menu(hwnd, id)
+            }
+            _ => state.menu(hwnd),
+        },
         WM_RBUTTONUP if state.preview == Preview::Claude => Ok(()),
         WM_RBUTTONUP => state.toggle_demo_notice(hwnd),
         WM_TIMECHANGE => {
@@ -1525,6 +1544,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
         WM_DESTROY => {
             if state.preview == Preview::Live {
                 tray::remove(hwnd);
+                shelf::unregister(hwnd);
             }
             state.watcher.take();
             let _ = state.watch_top_edge(hwnd, false);
@@ -1620,6 +1640,9 @@ pub fn run(preview: Preview) -> Result<()> {
         listening: Cell::new(true),
         peek: Cell::new(Peek::Off),
         menu_open: Cell::new(false),
+        dragging: Cell::new(false),
+        press_at: Cell::new(POINT::default()),
+        last_click: Cell::new(None),
         mode: Cell::new(initial_mode),
         page: Cell::new(Page::Agents),
         sessions: Cell::new(DemoSessions::default()),
@@ -1709,6 +1732,8 @@ pub fn run(preview: Preview) -> Result<()> {
             // The shell can dispatch messages to us here, so no dashboard borrow may be held.
             if preview == Preview::Live {
                 tray::show(hwnd, state.display_dpi.get());
+                // Everything else still works if another component blocks drag and drop.
+                let _ = shelf::register(hwnd);
             }
             if let Some(primary) = &state.primary {
                 primary.announce(hwnd)?;

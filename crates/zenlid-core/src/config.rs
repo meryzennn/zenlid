@@ -37,6 +37,7 @@ section!(Config {
     tabs: Tabs = Tabs::default(),
     audio: Audio = Audio::default(),
     timer: Timer = Timer::default(),
+    shelf: Shelf = Shelf::default(),
     #[serde(skip)]
     recovered: bool = false,
 });
@@ -102,6 +103,12 @@ section!(Timer {
     enabled: bool = true,
 });
 
+section!(Shelf {
+    enabled: bool = true,
+    max_items: u32 = 30,
+    remove_after_drag: bool = false,
+});
+
 fn invalid(reason: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, reason)
 }
@@ -128,6 +135,7 @@ impl Config {
             config.agents.enabled = false;
             config.audio.enabled = false;
             config.timer.enabled = false;
+            config.shelf.enabled = false;
             config.claude.enabled = false;
             return Ok(config);
         }
@@ -223,9 +231,7 @@ impl Config {
                 return Err(invalid("Tab names must be known and unique."));
             }
         }
-        if let Some(max) = self.extra.get("shelf").and_then(|s| s.get("max_items"))
-            && !max.as_u64().is_some_and(|n| (1..=30).contains(&n))
-        {
+        if !(1..=30).contains(&self.shelf.max_items) {
             return Err(invalid("Shelf capacity must be between 1 and 30 items."));
         }
         if self

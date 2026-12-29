@@ -8,11 +8,16 @@ use zenlid_core::icons::{ALL, Step};
 pub(super) struct Icons {
     shapes: Vec<ID2D1PathGeometry>,
     round: ID2D1StrokeStyle,
+    dashed: ID2D1StrokeStyle,
 }
 
 impl Icons {
     pub(super) fn round(&self) -> &ID2D1StrokeStyle {
         &self.round
+    }
+
+    pub(super) fn dashed(&self) -> &ID2D1StrokeStyle {
+        &self.dashed
     }
 
     pub(super) fn new(target: &ID2D1DeviceContext) -> Result<Self> {
@@ -74,7 +79,19 @@ impl Icons {
                 },
                 None,
             )?;
-            Ok(Self { shapes, round })
+            let dashed = factory.CreateStrokeStyle(
+                &D2D1_STROKE_STYLE_PROPERTIES {
+                    dashStyle: D2D1_DASH_STYLE_CUSTOM,
+                    miterLimit: 1.0,
+                    ..Default::default()
+                },
+                Some(&[3.6, 3.6]),
+            )?;
+            Ok(Self {
+                shapes,
+                round,
+                dashed,
+            })
         }
     }
 }

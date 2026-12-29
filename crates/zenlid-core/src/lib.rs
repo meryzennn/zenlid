@@ -12,6 +12,7 @@ pub mod icons;
 mod limits;
 mod motion;
 mod notices;
+pub mod shelf;
 pub mod timer;
 pub mod tokens;
 

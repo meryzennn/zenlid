@@ -533,6 +533,7 @@ Selesai kalau ganti lagu tampil di bawah 1 detik, dan kontrol yang didukung berf
 - Isi rak tetap ada setelah app atau PC dinyalakan ulang.
 - Tombol `Files` dan `Clipboard` di kepala. `Clipboard` baru muncul di v1.0.
 - Selesai kalau bisa menerima dari dan menyeret ke File Explorer, browser, Discord, dan VS Code.
+- Catatan penerapan (K29): panel terbuka saat file diseret ke bentuk notch yang terlihat, atau ditahan 200 ms di tengah tepi atas saat notch tersembunyi. Area 300 x 60 px tidak dipantau karena butuh pemantauan mouse global. Lokasi file disimpan di `%LOCALAPPDATA%\Zenlid\shelf.json`.
 
 **Sistem**
 

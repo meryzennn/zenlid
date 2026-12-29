@@ -1,4 +1,5 @@
 use crate::{
+    files::{Inspect, Look},
     media::{MediaCommand, MediaSnapshot},
     quota::{QuotaCommand, QuotaUpdate},
     render::Page,
@@ -6,6 +7,7 @@ use crate::{
     transcripts::UsageSnapshot,
 };
 use std::{
+    collections::HashMap,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -13,6 +15,7 @@ use zenlid_core::{
     CARD_TRANSITION_MS, ClaudeRow, ClaudeSessions, ClaudeSnapshot, ClaudeStatus, LimitAlertKind,
     LimitWindow, Meter, NotchMode, Notice, NoticeQueue, SessionNotice, card_frame,
     config::Config,
+    shelf::Shelf,
     timer::{Countdown, PRESETS},
 };
 use zenlid_hook::pipe::LiveEvent;
@@ -32,6 +35,15 @@ pub enum Action {
     Settings,
     Player(u64, Control),
     Timer(TimerControl),
+    Shelf(ShelfAction),
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ShelfAction {
+    /// The body of an item: double-click to open, or drag.
+    Item(u64),
+    Remove(u64),
+    Scroll(i32),
+    Clear,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum TimerControl {
@@ -74,6 +86,13 @@ const TIMER_BUTTONS: [(TimerControl, [f32; 4]); 8] = [
     (TimerControl::Step(1), [344.0, 133.0, 388.0, 163.0]),
     (TimerControl::Reset, [292.0, 133.0, 367.0, 163.0]),
 ];
+/// Shelf items that fit side by side.
+pub const TILES: usize = 5;
+/// Bounds of a visible shelf item.
+pub fn tile(index: usize) -> [f32; 4] {
+    let left = 32.0 + 96.0 * index as f32;
+    [left, 57.0, left + 92.0, 163.0]
+}
 const TRANSPORT_Y: std::ops::Range<f32> = 171.0..215.0;
 pub const TIMELINE: std::ops::Range<f32> = 74.0..458.0;
 pub const LIST_TOP: f32 = 154.0;
@@ -221,6 +240,13 @@ pub struct Dashboard {
     pub paused: Option<Instant>,
     pub timer: Countdown,
     timer_tick: Option<Instant>,
+    pub shelf: Shelf,
+    pub shelf_offset: usize,
+    pub looks: HashMap<u64, Look>,
+    /// Items dragged out as a move. They leave the shelf once their file is gone.
+    moved: Vec<u64>,
+    /// Files are being dragged over the notch.
+    pub dropping: bool,
     pub slide: Option<(Page, Instant)>,
     pub rotation: Option<(u64, Instant)>,
     pub readable: Option<u64>,
@@ -282,12 +308,13 @@ impl Dashboard {
             Page::Agents => self.config.agents.enabled,
             Page::Music => self.config.audio.enabled,
             Page::Timer => self.config.timer.enabled,
+            Page::Shelf => self.config.shelf.enabled,
         };
         on && !self.config.tabs.hidden.iter().any(|s| s == page.id())
     }
     pub fn tabs(&self) -> impl Iterator<Item = Page> + '_ {
         let order = &self.config.tabs.order;
-        let mut pages = [Page::Agents, Page::Music, Page::Timer];
+        let mut pages = [Page::Agents, Page::Music, Page::Timer, Page::Shelf];
         pages.sort_by_key(|p| {
             order
                 .iter()
@@ -335,6 +362,62 @@ impl Dashboard {
             self.send(Command::SaveTimer(self.timer));
         }
     }
+    fn shelf_changed(&mut self) {
+        let shelf = &self.shelf;
+        self.looks.retain(|id, _| shelf.get(*id).is_some());
+        self.moved.retain(|id| shelf.get(*id).is_some());
+        self.shelf_scroll(0);
+        self.send(Command::SaveShelf(self.shelf.paths()));
+    }
+    pub fn shelf_scroll(&mut self, steps: i32) {
+        let last = self.shelf.items().len().saturating_sub(TILES);
+        self.shelf_offset = self
+            .shelf_offset
+            .saturating_add_signed(steps as isize)
+            .min(last);
+    }
+    pub fn shelf_add(&mut self, paths: Vec<String>) {
+        self.shelf.add(paths, self.config.shelf.max_items as usize);
+        self.shelf_offset = 0;
+        self.shelf_changed();
+        self.inspect();
+    }
+    pub fn shelf_control(&mut self, action: ShelfAction) {
+        match action {
+            ShelfAction::Item(_) => return,
+            ShelfAction::Scroll(steps) => return self.shelf_scroll(steps),
+            ShelfAction::Remove(id) => self.shelf.remove(id),
+            ShelfAction::Clear => self.shelf.clear(),
+        }
+        self.shelf_changed();
+    }
+    pub fn shelf_dragged(&mut self, id: u64, dropped: bool, moving: bool) {
+        if dropped && self.config.shelf.remove_after_drag {
+            self.shelf_control(ShelfAction::Remove(id));
+            return;
+        }
+        // Explorer reports its own moves as no effect, so only the file can tell.
+        if moving && !self.moved.contains(&id) {
+            self.moved.push(id);
+        }
+        self.inspect();
+    }
+    /// Check which files still exist, and fetch pictures that are not here yet.
+    pub fn inspect(&self) {
+        let items: Vec<_> = self
+            .shelf
+            .items()
+            .iter()
+            .map(|item| Inspect {
+                id: item.id,
+                path: item.path.clone(),
+                picture: self.looks.get(&item.id).is_none_or(|l| l.art.is_none()),
+            })
+            .collect();
+        if !items.is_empty() {
+            self.send(Command::Inspect(items));
+        }
+    }
     /// The countdown keeps going behind fullscreen apps and on a dark display.
     pub fn timer_deadline(&self) -> Option<Instant> {
         self.timer_tick
@@ -380,7 +463,7 @@ impl Dashboard {
             }
             Page::Agents if self.showing_detail() => 304.0,
             Page::Agents => 218.0 + self.visible_rows() as f32 * ROW,
-            Page::Timer => 262.0,
+            Page::Timer | Page::Shelf => 262.0,
             Page::Music if self.audio.app.is_empty() => 234.0,
             Page::Music => 280.0,
         };
@@ -615,6 +698,9 @@ impl Dashboard {
                     if !self.config.timer.enabled && self.timer.active() {
                         self.timer_control(TimerControl::Reset);
                     }
+                    if self.shelf.limit(self.config.shelf.max_items as usize) {
+                        self.shelf_changed();
+                    }
                     self.project(Instant::now());
                 }
                 Change::Hook(LiveEvent::Hook(bytes), at) if self.connected => {
@@ -679,6 +765,18 @@ impl Dashboard {
                 }
                 Change::Timer(timer) if self.config.timer.enabled && !self.timer.active() => {
                     self.timer = timer;
+                }
+                Change::Shelf(paths) if self.shelf.items().is_empty() => {
+                    self.shelf.add(paths, self.config.shelf.max_items as usize);
+                }
+                Change::Look(id, mut look) if self.shelf.get(id).is_some() => {
+                    if look.missing && self.moved.contains(&id) {
+                        self.shelf_control(ShelfAction::Remove(id));
+                    } else {
+                        let known = self.looks.remove(&id).and_then(|old| old.art);
+                        look.art = look.art.or(known);
+                        self.looks.insert(id, look);
+                    }
                 }
                 Change::Error(e) => self.status = e,
                 _ => continue,
@@ -924,6 +1022,27 @@ impl Dashboard {
                 let row = self.others().nth(self.offset + index)?;
                 return Some(Action::Select(row.number));
             }
+        } else if page == Page::Shelf {
+            let items = self.shelf.items();
+            if items.is_empty() {
+                return None;
+            }
+            if x >= 440.0 && (182.0..208.0).contains(&y) {
+                return Some(Action::Shelf(ShelfAction::Clear));
+            }
+            if items.len() > TILES && (163.0..177.0).contains(&y) {
+                let step = if x < 270.0 { -1 } else { 1 };
+                return Some(Action::Shelf(ShelfAction::Scroll(step * TILES as i32)));
+            }
+            let (index, [_, top, right, _]) = (0..TILES)
+                .map(|i| (i, tile(i)))
+                .find(|(_, [l, t, r, b])| (*l..*r).contains(&x) && (*t..*b).contains(&y))?;
+            let id = items.get(self.shelf_offset + index)?.id;
+            return Some(Action::Shelf(if x >= right - 22.0 && y < top + 22.0 {
+                ShelfAction::Remove(id)
+            } else {
+                ShelfAction::Item(id)
+            }));
         } else if page == Page::Timer {
             return self
                 .timer_buttons()
@@ -1240,13 +1359,55 @@ mod tests {
             at(&d, 330.0, 148.0),
             Some(Action::Timer(TimerControl::Reset))
         ));
-        assert_eq!(d.neighbor(Page::Agents, -1), Some(Page::Timer));
-        assert_eq!(d.neighbor(Page::Timer, 1), Some(Page::Agents));
+        assert_eq!(d.neighbor(Page::Agents, -1), Some(Page::Shelf));
+        assert_eq!(d.neighbor(Page::Shelf, 1), Some(Page::Agents));
         d.config.tabs.order = vec!["timer".into(), "music".into()];
-        assert!(d.tabs().eq([Page::Timer, Page::Music, Page::Agents]));
+        assert!(
+            d.tabs()
+                .eq([Page::Timer, Page::Music, Page::Agents, Page::Shelf])
+        );
         d.config.audio.enabled = false;
         d.config.agents.enabled = false;
+        d.config.shelf.enabled = false;
         assert_eq!(d.neighbor(Page::Timer, 1), None);
+    }
+
+    #[test]
+    fn shelf_tiles_scroll_and_a_smaller_shelf_stays_in_range() {
+        let mut d = Dashboard::default();
+        let at = |d: &Dashboard, x, y| match d.target(d.panel(Page::Shelf), Page::Shelf, x, y) {
+            Some(Action::Shelf(action)) => Some(action),
+            _ => None,
+        };
+        assert!(at(&d, 78.0, 100.0).is_none() && at(&d, 480.0, 195.0).is_none());
+        d.shelf_add((0..7).map(|n| format!("C:\\{n}.txt")).collect());
+        let ids: Vec<_> = d.shelf.items().iter().map(|item| item.id).collect();
+        assert!(at(&d, 78.0, 100.0) == Some(ShelfAction::Item(ids[0])));
+        assert!(at(&d, 120.0, 60.0) == Some(ShelfAction::Remove(ids[0])));
+        assert!(at(&d, 126.0, 100.0).is_none());
+        assert!(at(&d, 400.0, 170.0) == Some(ShelfAction::Scroll(5)));
+        d.shelf_control(ShelfAction::Scroll(5));
+        assert!(at(&d, 78.0, 100.0) == Some(ShelfAction::Item(ids[2])));
+        d.shelf_control(ShelfAction::Remove(ids[6]));
+        assert!(at(&d, 78.0, 100.0) == Some(ShelfAction::Item(ids[1])));
+        d.shelf_control(at(&d, 480.0, 195.0).unwrap());
+        assert!(d.shelf.items().is_empty() && d.shelf_offset == 0);
+    }
+
+    #[test]
+    fn a_dragged_item_only_leaves_the_shelf_when_asked() {
+        let mut d = Dashboard::default();
+        d.shelf_add(vec!["C:\\a.txt".into(), "C:\\b.txt".into()]);
+        let [a, b] = [d.shelf.items()[0].id, d.shelf.items()[1].id];
+        d.shelf_dragged(a, true, false);
+        d.shelf_dragged(b, false, true);
+        assert_eq!(d.shelf.items().len(), 2);
+        assert_eq!(d.moved, [b]);
+        d.config.shelf.remove_after_drag = true;
+        d.shelf_dragged(a, false, false);
+        assert!(d.shelf.get(a).is_some());
+        d.shelf_dragged(a, true, false);
+        assert!(d.shelf.get(a).is_none() && d.shelf.get(b).is_some());
     }
 
     #[test]
@@ -1301,6 +1462,8 @@ mod tests {
         d.config.agents.enabled = false;
         assert!(d.page(Page::Music) == Page::Timer);
         d.config.timer.enabled = false;
+        assert!(d.page(Page::Music) == Page::Shelf);
+        d.config.shelf.enabled = false;
         assert!(matches!(
             d.target(NotchMode::Compact, Page::Agents, 20.0, 16.0),
             Some(Action::Settings)

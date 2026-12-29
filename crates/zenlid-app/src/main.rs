@@ -5,6 +5,8 @@ mod clock;
 #[cfg(windows)]
 mod dashboard;
 #[cfg(windows)]
+mod files;
+#[cfg(windows)]
 mod instance;
 #[cfg(windows)]
 mod media;

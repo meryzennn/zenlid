@@ -24,10 +24,13 @@ pub enum Icon {
     Display,
     About,
     Timer,
+    Shelf,
+    Down,
+    Close,
 }
 
 /// Every icon, in the order of its discriminant.
-pub const ALL: [Icon; 20] = [
+pub const ALL: [Icon; 23] = [
     Icon::Agents,
     Icon::Music,
     Icon::Settings,
@@ -48,6 +51,9 @@ pub const ALL: [Icon; 20] = [
     Icon::Display,
     Icon::About,
     Icon::Timer,
+    Icon::Shelf,
+    Icon::Down,
+    Icon::Close,
 ];
 
 #[derive(Clone, Copy)]
@@ -292,6 +298,43 @@ impl Icon {
                 Move(12.0, 10.0),
                 Line(12.0, 15.0),
                 Line(15.0, 16.0),
+            ]],
+            Self::Shelf => &[&[
+                Move(2.0, 9.0),
+                Line(2.0, 5.0),
+                Arc(3.0, 4.0, 1.0, 1.0, false),
+                Line(9.0, 4.0),
+                Line(12.0, 7.0),
+                Line(21.0, 7.0),
+                Line(22.0, 9.0),
+                Line(22.0, 19.0),
+                Line(21.0, 20.0),
+                Line(3.0, 20.0),
+                Line(2.0, 19.0),
+                Close,
+                Move(2.0, 12.0),
+                Line(8.0, 12.0),
+                Line(10.0, 15.0),
+                Line(14.0, 15.0),
+                Line(16.0, 12.0),
+                Line(22.0, 12.0),
+            ]],
+            Self::Down => &[&[
+                Move(12.0, 3.0),
+                Line(12.0, 14.0),
+                Move(7.0, 9.0),
+                Line(12.0, 14.0),
+                Line(17.0, 9.0),
+                Move(4.0, 16.0),
+                Line(4.0, 20.0),
+                Line(20.0, 20.0),
+                Line(20.0, 16.0),
+            ]],
+            Self::Close => &[&[
+                Move(5.0, 5.0),
+                Line(19.0, 19.0),
+                Move(19.0, 5.0),
+                Line(5.0, 19.0),
             ]],
         }
     }

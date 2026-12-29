@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    dashboard::{SLIDE, TIMELINE, TimerControl},
+    dashboard::{SLIDE, TILES, TIMELINE, TimerControl},
     media::MediaCommand,
     quota::QuotaCommand,
 };
@@ -138,14 +138,27 @@ impl Notch {
         }
         Ok(())
     }
-    fn navigate(&self, hwnd: HWND, page: Page) -> Result<()> {
+    /// Files can change while the shelf is out of sight.
+    pub(super) fn inspect_shelf(&self) {
+        if let Some(cell) = &self.dashboard
+            && self.page.get() == Page::Shelf
+        {
+            cell.borrow().inspect();
+        }
+    }
+    pub(super) fn navigate(&self, hwnd: HWND, page: Page) -> Result<()> {
+        let mut turned = false;
         if let Some(cell) = &self.dashboard {
             let mut d = cell.borrow_mut();
             let old = self.page.replace(d.page(page));
-            if old != self.page.get() && self.mode.get().is_panel() && self.animate.get() {
+            turned = old != self.page.get() && self.mode.get().is_panel();
+            if turned && self.animate.get() {
                 d.slide = Some((old, Instant::now()));
             }
             d.hover = None;
+        }
+        if turned {
+            self.inspect_shelf();
         }
         self.change_mode(hwnd, self.panel_mode())?;
         self.update_live(hwnd, false)
@@ -194,6 +207,8 @@ impl Notch {
                 return self.navigate(hwnd, page);
             }
             Action::Timer(control) => cell.borrow_mut().timer_control(control),
+            Action::Shelf(ShelfAction::Item(id)) => self.click_item(id),
+            Action::Shelf(action) => cell.borrow_mut().shelf_control(action),
             Action::Select(id) => cell.borrow_mut().select(id, false),
             Action::Pin(id) => cell.borrow_mut().select(id, true),
             Action::List(steps) => cell.borrow_mut().list_step(steps),
@@ -216,6 +231,9 @@ impl Notch {
                 let _ = SetCapture(hwnd);
             }
             return self.live_pointer(hwnd, l);
+        }
+        if self.holding() {
+            self.hold_item(hwnd, l);
         }
         // Show the pressed control.
         self.update_live(hwnd, false)
@@ -295,6 +313,12 @@ impl Notch {
             WheelTarget::ClaudePages
         } else if mode.is_panel() && self.page.get() == Page::Timer && x < 160.0 && y < 200.0 {
             WheelTarget::Timer
+        } else if mode.is_panel()
+            && self.page.get() == Page::Shelf
+            && (51.0..177.0).contains(&(y - cell.borrow().top()))
+            && cell.borrow().shelf.items().len() > TILES
+        {
+            WheelTarget::Shelf
         } else if mode == NotchMode::Compact && x >= 246.0 {
             WheelTarget::Sessions
         } else if mode.is_panel() {
@@ -319,6 +343,7 @@ impl Notch {
             }
             WheelTarget::ClaudePages => cell.borrow_mut().list_step(steps),
             WheelTarget::Timer => cell.borrow_mut().timer_control(TimerControl::Step(-steps)),
+            WheelTarget::Shelf => cell.borrow_mut().shelf_scroll(steps),
             WheelTarget::Sessions => cell.borrow_mut().step(steps, now, false),
             WheelTarget::Tabs => {
                 let next = cell.borrow().neighbor(self.page.get(), steps);
@@ -344,31 +369,24 @@ impl Notch {
         self.send(Command::Settings);
         Ok(())
     }
-    pub(super) fn menu(&self, hwnd: HWND) -> Result<()> {
+    /// Shows a menu at the pointer and returns the chosen position, counting from 1.
+    pub(super) fn popup(&self, hwnd: HWND, items: &[(PCWSTR, bool)]) -> Result<i32> {
         self.cancel_timer(hwnd);
-        let Some(cell) = &self.dashboard else {
-            return Ok(());
-        };
-        let paused = cell.borrow().paused.is_some();
         let mut point = POINT::default();
         // SAFETY: All labels are static. TrackPopupMenu returns an integer command; the
         // menu remains owned here until the modal operation has ended.
-        let choice = unsafe {
+        unsafe {
             GetCursorPos(&mut point)?;
             let menu = CreatePopupMenu()?;
             let selected = (|| -> Result<i32> {
-                AppendMenuW(menu, MF_STRING, 1, w!("Settings"))?;
-                AppendMenuW(
-                    menu,
-                    MF_STRING,
-                    2,
-                    if paused {
-                        w!("Resume")
+                for (id, &(label, enabled)) in (1..).zip(items) {
+                    let flags = if enabled {
+                        MF_STRING
                     } else {
-                        w!("Pause for 1 hour")
-                    },
-                )?;
-                AppendMenuW(menu, MF_STRING, 3, w!("Quit"))?;
+                        MF_STRING | MF_GRAYED
+                    };
+                    AppendMenuW(menu, flags, id, label)?;
+                }
                 self.menu_open.set(true);
                 let choice = TrackPopupMenu(
                     menu,
@@ -384,9 +402,21 @@ impl Notch {
                 Ok(choice)
             })();
             let _ = DestroyMenu(menu);
-            selected?
+            selected
+        }
+    }
+    pub(super) fn menu(&self, hwnd: HWND) -> Result<()> {
+        let Some(cell) = &self.dashboard else {
+            return Ok(());
         };
-        match choice {
+        let paused = cell.borrow().paused.is_some();
+        let pause = if paused {
+            w!("Resume")
+        } else {
+            w!("Pause for 1 hour")
+        };
+        let items = [(w!("Settings"), true), (pause, true), (w!("Quit"), true)];
+        match self.popup(hwnd, &items)? {
             1 => self.send(Command::Settings),
             2 => {
                 let mut d = cell.borrow_mut();

@@ -8,13 +8,17 @@ use windows::Storage::Streams::{
     Buffer, DataReader, IRandomAccessStreamReference, IRandomAccessStreamWithContentType,
     InputStreamOptions,
 };
+use windows::Win32::Foundation::SIZE;
+use windows::Win32::Graphics::Gdi::{DeleteObject, HPALETTE};
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICBitmapSource, IWICImagingFactory,
     WICBitmapDitherTypeNone, WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom,
-    WICDecodeMetadataCacheOnDemand,
+    WICBitmapUsePremultipliedAlpha, WICDecodeMetadataCacheOnDemand,
 };
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
-use windows::Win32::UI::Shell::ExtractIconExW;
+use windows::Win32::UI::Shell::{
+    ExtractIconExW, IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_RESIZETOFIT,
+};
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON};
 use windows::core::{AgileReference, HSTRING, Interface};
 
@@ -126,6 +130,38 @@ pub(super) fn executable(path: &Path, edge: u32) -> Option<Artwork> {
         result.ok()?
     };
     pixels(&factory, &bitmap, edge)
+}
+
+/// The picture that Explorer shows for a file or folder: a preview, or else its icon.
+pub fn thumbnail(path: &Path, edge: u32) -> Option<Artwork> {
+    let factory = factory()?;
+    let size = SIZE {
+        cx: edge as i32,
+        cy: edge as i32,
+    };
+    // SAFETY: The calling thread initialized COM. The shell hands over one bitmap, which
+    // WIC copies before it is deleted.
+    let bitmap = unsafe {
+        let item: IShellItemImageFactory =
+            SHCreateItemFromParsingName(&HSTRING::from(path.as_os_str()), None).ok()?;
+        let handle = item.GetImage(size, SIIGBF_RESIZETOFIT).ok()?;
+        let copied = factory.CreateBitmapFromHBITMAP(
+            handle,
+            HPALETTE::default(),
+            WICBitmapUsePremultipliedAlpha,
+        );
+        let _ = DeleteObject(handle.into());
+        copied.ok()?
+    };
+    let mut art = pixels(&factory, &bitmap, edge)?;
+    // Some preview handlers leave the alpha channel empty instead of opaque.
+    let (pixels, _) = art.bgra.as_chunks_mut::<4>();
+    if pixels.iter().all(|p| p[3] == 0) {
+        for p in pixels {
+            p[3] = 255;
+        }
+    }
+    Some(art)
 }
 
 pub(super) fn decode(bytes: &[u8], edge: u32) -> Option<Artwork> {

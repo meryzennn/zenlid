@@ -1,5 +1,6 @@
 //! The window never waits for files, child processes, COM or named pipes.
 use crate::{
+    files::{self, Inspect, Look},
     media::{Media, MediaCommand, MediaSnapshot},
     quota::{Quota, QuotaCommand, QuotaUpdate},
     transcripts::{Transcripts, UsageSnapshot},
@@ -43,6 +44,15 @@ pub enum Command {
     Media(u64, MediaCommand),
     Diagnostics(Diagnostics),
     SaveTimer(Countdown),
+    SaveShelf(Vec<String>),
+    Inspect(Vec<Inspect>),
+    Open(String),
+    Reveal(String),
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedShelf {
+    paths: Vec<String>,
 }
 
 #[derive(Default, Clone, PartialEq, serde::Serialize)]
@@ -74,6 +84,8 @@ pub enum Change {
     Usage(UsageSnapshot),
     Audio(MediaSnapshot),
     Timer(Countdown),
+    Shelf(Vec<String>),
+    Look(u64, Look),
     Error(&'static str),
 }
 
@@ -163,12 +175,14 @@ fn run(rx: Receiver<Command>, out: Publisher) {
         .map(std::path::PathBuf::from)
         .filter(|p| p.is_absolute())
         .map(|p| p.join("Zenlid"));
-    if let Some(timer) = local
-        .as_ref()
-        .and_then(|dir| fs::read(dir.join("timer.json")).ok())
-        .and_then(|bytes| Countdown::from_json(&bytes))
-    {
+    let saved = |name| fs::read(local.as_ref()?.join(name)).ok();
+    if let Some(timer) = saved("timer.json").and_then(|bytes| Countdown::from_json(&bytes)) {
         out.post(Change::Timer(timer));
+    }
+    if let Some(shelf) =
+        saved("shelf.json").and_then(|bytes| serde_json::from_slice::<SavedShelf>(&bytes).ok())
+    {
+        out.post(Change::Shelf(shelf.paths));
     }
     let profile_settings = connection::profile_dir().map(|p| p.join("settings.json"));
     let stamp = || {
@@ -378,6 +392,17 @@ fn run(rx: Receiver<Command>, out: Publisher) {
                     store(dir, "timer.json", &timer);
                 }
             }
+            Command::SaveShelf(paths) => {
+                if let Some(dir) = &local {
+                    store(dir, "shelf.json", &SavedShelf { paths });
+                }
+            }
+            Command::Inspect(items) => {
+                let p = out.clone();
+                files::inspect(items, art, move |id, look| p.post(Change::Look(id, look)));
+            }
+            Command::Open(path) => files::open(path),
+            Command::Reveal(path) => files::reveal(&path),
         }
     }
 }

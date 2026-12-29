@@ -75,7 +75,8 @@ impl Notch {
                 && (at_top_edge(self.monitor_bounds.get(), point, width, depth)
                     || (peek.showing() && WindowFromPoint(point) == hwnd))
         };
-        let occupied = peek.showing() && (self.seeking() || self.menu_open.get());
+        let occupied = peek.showing()
+            && (self.seeking() || self.menu_open.get() || self.dragging.get() || self.holding());
         self.advance_peek(hwnd, inside || occupied, Instant::now())
     }
 

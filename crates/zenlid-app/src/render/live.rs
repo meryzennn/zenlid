@@ -1,11 +1,13 @@
 use super::{
     icons::Icon,
+    shelf::SHELF,
     timer::TIMER,
     r#type::Anchor::{End, Middle, Start},
     *,
 };
 use crate::{
     dashboard::{Action, BANNER, Control, Dashboard, LIST_TOP, ROW, SLIDE, TIMELINE, TRANSPORT},
+    media::Artwork,
     runtime::unix_now,
 };
 use std::sync::Arc;
@@ -210,7 +212,7 @@ impl Renderer {
         }
     }
     /// The faint wash under a control that the pointer is over.
-    fn glow(&self, bounds: [f32; 4], level: f32) {
+    pub(super) fn glow(&self, bounds: [f32; 4], level: f32) {
         if level > 0.0 {
             self.card_alpha(bounds, 13.0, WHITE, 0.055 * level);
         }
@@ -270,6 +272,11 @@ impl Renderer {
             "Music".into()
         } else if v.page == Page::Timer {
             "Timer".into()
+        } else if v.page == Page::Shelf {
+            match d.shelf.items().len() {
+                0 => "Shelf".into(),
+                count => format!("Shelf  ·  {count}"),
+            }
         } else {
             format!(
                 "Agents  ·  {}{}",
@@ -361,6 +368,7 @@ impl Renderer {
                 Page::Agents => (Icon::Agents, ACCENT),
                 Page::Music => (Icon::Music, MUSIC),
                 Page::Timer => (Icon::Timer, TIMER),
+                Page::Shelf => (Icon::Shelf, SHELF),
             };
             let bounds = [x, y + 3.0, x + 36.0, y + 33.0];
             let color = if page == v.page {
@@ -522,6 +530,8 @@ impl Renderer {
             self.music(v, d);
         } else if page == Page::Timer {
             self.timer(v, d);
+        } else if page == Page::Shelf {
+            self.shelf(v, d);
         } else if d.idle() {
             self.ring([270.0, 83.0], 15.0, MUTED, false);
             let hint = "Activity appears when a connected agent starts work.";
@@ -920,36 +930,8 @@ impl Renderer {
         let radius = if edge < 40.0 { 5.0 } else { 9.0 };
         if self.artwork.is_none()
             && let Some(a) = &d.audio.artwork
-            && a.width > 0
-            && a.height > 0
-            && a.bgra.len() as u64 == u64::from(a.width) * u64::from(a.height) * 4
         {
-            let props = D2D1_BITMAP_PROPERTIES1 {
-                pixelFormat: D2D1_PIXEL_FORMAT {
-                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-                },
-                dpiX: 96.0,
-                dpiY: 96.0,
-                ..Default::default()
-            };
-            // SAFETY: The worker owns the checked, tightly packed BGRA buffer through the
-            // synchronous copy. The brush retains the bitmap on the same device.
-            self.artwork = unsafe {
-                self.target
-                    .CreateBitmap(
-                        D2D_SIZE_U {
-                            width: a.width,
-                            height: a.height,
-                        },
-                        Some(a.bgra.as_ptr().cast()),
-                        4 * a.width,
-                        &props,
-                    )
-                    .and_then(|bitmap| self.target.CreateBitmapBrush(&bitmap, None, None))
-            }
-            .ok()
-            .map(|brush| (a.clone(), brush));
+            self.artwork = self.upload(a).map(|brush| (a.clone(), brush));
         }
         let shown = self.artwork.as_ref().map_or(0.0, |_| d.fx.cover(now));
         if shown < 1.0 {
@@ -959,35 +941,77 @@ impl Renderer {
             self.icon(Icon::Music, center, icon, self.ink(MUSIC), 1.0 - shown);
         }
         if let Some((a, brush)) = &self.artwork {
-            let scale = edge / a.width.max(a.height) as f32;
-            let dx = (edge - scale * a.width as f32) / 2.0;
-            let dy = (edge - scale * a.height as f32) / 2.0;
-            // Show the whole picture. A plain square keeps the cover's place when it is wider.
-            let radius = if dx.max(dy) >= 1.0 {
+            // A plain square keeps the cover's place when the picture is wider or taller.
+            let radius = if a.width == a.height {
+                radius
+            } else {
                 self.card_alpha([x, y, x + edge, y + edge], radius, CARD, shown);
                 0.0
-            } else {
-                radius
             };
-            let bounds = D2D1_ROUNDED_RECT {
-                rect: rect([x + dx, y + dy, x + edge - dx, y + edge - dy]),
-                radiusX: radius,
-                radiusY: radius,
-            };
-            let mut transform = Default::default();
-            // SAFETY: The brush belongs to this device and stays cached until after EndDraw.
-            // Its transform maps bitmap pixels to the cover, before the context's own.
-            unsafe {
-                self.target.GetTransform(&mut transform);
-                transform.M11 = scale;
-                transform.M22 = scale;
-                transform.M31 = x + dx;
-                transform.M32 = y + dy;
-                brush.SetTransform(&transform);
-                brush.SetInterpolationMode1(D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
-                brush.SetOpacity(shown * self.brush.GetOpacity());
-                self.target.FillRoundedRectangle(&bounds, brush);
-            }
+            self.picture(a, brush, [x, y], edge, radius, shown);
+        }
+    }
+    /// Copies a decoded picture to the graphics device.
+    pub(super) fn upload(&self, a: &Artwork) -> Option<ID2D1BitmapBrush1> {
+        if a.width == 0
+            || a.height == 0
+            || a.bgra.len() as u64 != u64::from(a.width) * u64::from(a.height) * 4
+        {
+            return None;
+        }
+        let props = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            ..Default::default()
+        };
+        let size = D2D_SIZE_U {
+            width: a.width,
+            height: a.height,
+        };
+        // SAFETY: The worker owns the checked, tightly packed BGRA buffer through the
+        // synchronous copy. The brush retains the bitmap on the same device.
+        unsafe {
+            self.target
+                .CreateBitmap(size, Some(a.bgra.as_ptr().cast()), 4 * a.width, &props)
+                .and_then(|bitmap| self.target.CreateBitmapBrush(&bitmap, None, None))
+        }
+        .ok()
+    }
+    /// Draws a whole picture centered in a square, without cropping it.
+    pub(super) fn picture(
+        &self,
+        a: &Artwork,
+        brush: &ID2D1BitmapBrush1,
+        [x, y]: [f32; 2],
+        edge: f32,
+        radius: f32,
+        alpha: f32,
+    ) {
+        let scale = edge / a.width.max(a.height) as f32;
+        let dx = (edge - scale * a.width as f32) / 2.0;
+        let dy = (edge - scale * a.height as f32) / 2.0;
+        let bounds = D2D1_ROUNDED_RECT {
+            rect: rect([x + dx, y + dy, x + edge - dx, y + edge - dy]),
+            radiusX: radius,
+            radiusY: radius,
+        };
+        let mut transform = Default::default();
+        // SAFETY: The brush belongs to this device and stays cached until after EndDraw.
+        // Its transform maps bitmap pixels to the picture, before the context's own.
+        unsafe {
+            self.target.GetTransform(&mut transform);
+            transform.M11 = scale;
+            transform.M22 = scale;
+            transform.M31 = x + dx;
+            transform.M32 = y + dy;
+            brush.SetTransform(&transform);
+            brush.SetInterpolationMode1(D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+            brush.SetOpacity(alpha * self.brush.GetOpacity());
+            self.target.FillRoundedRectangle(&bounds, brush);
         }
     }
 }
