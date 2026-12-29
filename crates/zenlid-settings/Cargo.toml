@@ -3,6 +3,7 @@ name = "zenlid-settings"
 edition.workspace = true
 version.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 serde.workspace = true
