@@ -403,7 +403,11 @@ pub fn background(dc: HDC, outline: bool) {
             (Icon::Omp, 242),
         ] {
             let [x, y, size, _] = scaled_page([228, y, 16, 16]);
-            canvas.icon(icon, [x, y], size, color(ACCENT, COLOR_WINDOWTEXT));
+            if SYSTEM.get() {
+                canvas.icon(icon, [x, y], size, color(ACCENT, COLOR_WINDOWTEXT));
+            } else {
+                canvas.brand_icon(icon, [x, y], size, color(ACCENT, COLOR_WINDOWTEXT));
+            }
         }
     }
     // SAFETY: These queries only read focus state on this thread.

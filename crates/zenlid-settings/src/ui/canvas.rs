@@ -136,6 +136,22 @@ impl Canvas {
     }
 
     pub fn icon(&self, icon: Icon, [left, top]: [f32; 2], size: f32, color: COLORREF) {
+        self.icon_with(icon, [left, top], size, color, false);
+    }
+
+    /// Draws an agent mark using its SVG colors (for dark surfaces outside high contrast).
+    pub fn brand_icon(&self, icon: Icon, [left, top]: [f32; 2], size: f32, fallback: COLORREF) {
+        self.icon_with(icon, [left, top], size, fallback, true);
+    }
+
+    fn icon_with(
+        &self,
+        icon: Icon,
+        [left, top]: [f32; 2],
+        size: f32,
+        color: COLORREF,
+        brand: bool,
+    ) {
         let scale = size / 24.0;
         let map = |x: f32, y: f32| (left + x * scale, top + y * scale);
         self.path(
@@ -184,6 +200,49 @@ impl Canvas {
                 }
             },
             |path| {
+                if brand {
+                    match icon {
+                        Icon::Claude => {
+                            self.fill(path, COLORREF(0x0057_77d9));
+                            return;
+                        }
+                        Icon::Codex => {
+                            self.fill(path, COLORREF(0x00ff_ffff));
+                            return;
+                        }
+                        Icon::Antigravity => {
+                            self.fill_antigravity(path, [left, top], size);
+                            return;
+                        }
+                        Icon::Omp => {
+                            self.fill(path, COLORREF(0x00fa_fafa));
+                            self.plate(
+                                [
+                                    left + 14.42 * scale,
+                                    top + 14.2 * scale,
+                                    4.4 * scale,
+                                    3.52 * scale,
+                                ],
+                                0.66 * scale,
+                                COLORREF(0x0016_73f9),
+                            );
+                            for lx in [15.52, 16.84] {
+                                self.plate(
+                                    [
+                                        left + lx * scale,
+                                        top + 15.08 * scale,
+                                        0.66 * scale,
+                                        1.76 * scale,
+                                    ],
+                                    0.22 * scale,
+                                    COLORREF(0x000d_0d0d),
+                                );
+                            }
+                            return;
+                        }
+                        _ => {}
+                    }
+                }
                 if icon.filled() {
                     self.fill(path, color);
                 }
@@ -192,6 +251,39 @@ impl Canvas {
                 }
             },
         );
+    }
+
+    fn fill_antigravity(&self, path: *mut GpPath, [left, top]: [f32; 2], size: f32) {
+        let mut brush = ptr::null_mut();
+        let start = PointF {
+            X: left,
+            Y: top + size * 0.25,
+        };
+        let end = PointF {
+            X: left + size,
+            Y: top + size * 0.85,
+        };
+        let colors = [0xff00_b95c_u32, 0xffff_e432, 0xfffc_413d, 0xff31_86ff];
+        let positions = [0.0_f32, 0.34, 0.62, 1.0];
+        // SAFETY: The brush lives for one synchronous fill of the caller's live path.
+        unsafe {
+            GdipCreateLineBrush(
+                &start,
+                &end,
+                colors[0],
+                colors[3],
+                WrapModeTileFlipX,
+                &mut brush,
+            );
+            GdipSetLinePresetBlend(
+                brush,
+                colors.as_ptr(),
+                positions.as_ptr(),
+                colors.len() as i32,
+            );
+            GdipFillPath(self.0, brush.cast(), path);
+            GdipDeleteBrush(brush.cast());
+        }
     }
 }
 

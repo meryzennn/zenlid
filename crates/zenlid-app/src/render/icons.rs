@@ -13,6 +13,8 @@ pub(super) struct Icons {
     shoulder: ID2D1PathGeometry,
     /// The visible arc of a shoulder, without the filled shape’s internal edges.
     shoulder_edge: ID2D1PathGeometry,
+    /// Multi-color radial gradient layers for the Antigravity mark in its 24×24 grid.
+    antigravity: [ID2D1RadialGradientBrush; 4],
 }
 
 impl Icons {
@@ -129,12 +131,54 @@ impl Icons {
                 },
                 Some(&[3.6, 3.6]),
             )?;
+            let radial = |rgb: u32,
+                          cx: f32,
+                          cy: f32,
+                          rx: f32,
+                          ry: f32,
+                          strength: f32|
+             -> Result<ID2D1RadialGradientBrush> {
+                let stops = [
+                    D2D1_GRADIENT_STOP {
+                        position: 0.0,
+                        color: with_alpha(rgb, strength),
+                    },
+                    D2D1_GRADIENT_STOP {
+                        position: 0.55,
+                        color: with_alpha(rgb, strength * 0.55),
+                    },
+                    D2D1_GRADIENT_STOP {
+                        position: 1.0,
+                        color: with_alpha(rgb, 0.0),
+                    },
+                ];
+                let rt: &ID2D1RenderTarget = target;
+                let list = rt.CreateGradientStopCollection(
+                    &stops,
+                    D2D1_GAMMA_2_2,
+                    D2D1_EXTEND_MODE_CLAMP,
+                )?;
+                let props = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
+                    center: point(cx, cy),
+                    gradientOriginOffset: point(0.0, 0.0),
+                    radiusX: rx,
+                    radiusY: ry,
+                };
+                target.CreateRadialGradientBrush(&props, None, &list)
+            };
+            let antigravity = [
+                radial(0x00b95c, 4.0, 12.0, 11.5, 11.5, 1.0)?,
+                radial(0xffe432, 8.8, 3.2, 10.0, 8.5, 1.0)?,
+                radial(0xfc413d, 16.5, 5.2, 10.8, 9.5, 0.98)?,
+                radial(0x749bff, 19.2, 18.0, 10.0, 9.0, 0.9)?,
+            ];
             Ok(Self {
                 shapes,
                 round,
                 dashed,
                 shoulder,
                 shoulder_edge,
+                antigravity,
             })
         }
     }
@@ -155,7 +199,7 @@ impl Renderer {
             self.target.DrawGeometry(
                 &self.icons.shoulder_edge,
                 &self.brush,
-                1.0,
+                1.0 / width.abs().max(height.abs()).max(1.0),
                 Some(self.icons.round()),
             );
             self.target.SetTransform(&previous);
@@ -180,9 +224,74 @@ impl Renderer {
         }
     }
 
-    /// Draws an icon centered on a point. `ink` is used as is, also in high contrast.
+    /// Draws an icon centered on a point. Agent marks use their SVG colors outside high contrast.
     pub(super) fn icon(&self, icon: Icon, at: [f32; 2], size: f32, ink: u32, alpha: f32) {
+        if self.contrast.is_none()
+            && matches!(
+                icon,
+                Icon::Claude | Icon::Codex | Icon::Antigravity | Icon::Omp
+            )
+        {
+            self.brand_icon(icon, at, size, alpha);
+            return;
+        }
         self.outlined(icon, at, size, ink, alpha, [icon.filled(), icon.stroked()]);
+    }
+
+    fn brand_icon(&self, icon: Icon, [x, y]: [f32; 2], size: f32, alpha: f32) {
+        let shape = &self.icons.shapes[icon as usize];
+        let mut previous = Default::default();
+        // SAFETY: Geometries, brushes and context share one factory. The transform is restored.
+        unsafe {
+            self.target.GetTransform(&mut previous);
+            let scale = size / 24.0;
+            let mut transform = previous;
+            transform.M11 *= scale;
+            transform.M22 *= scale;
+            transform.M31 += x - size / 2.0;
+            transform.M32 += y - size / 2.0;
+            self.target.SetTransform(&transform);
+            match icon {
+                Icon::Claude => {
+                    self.brush.SetColor(&with_alpha(0xd97757, alpha));
+                    self.target.FillGeometry(shape, &self.brush, None);
+                }
+                Icon::Codex => {
+                    self.brush.SetColor(&with_alpha(0xffffff, alpha));
+                    self.target.FillGeometry(shape, &self.brush, None);
+                }
+                Icon::Antigravity => {
+                    self.brush.SetColor(&with_alpha(0x3186ff, alpha));
+                    self.target.FillGeometry(shape, &self.brush, None);
+                    for layer in &self.icons.antigravity {
+                        layer.SetOpacity(alpha);
+                        self.target.FillGeometry(shape, layer, None);
+                    }
+                }
+                Icon::Omp => {
+                    self.brush.SetColor(&with_alpha(0xfafafa, alpha));
+                    self.target.FillGeometry(shape, &self.brush, None);
+                    let plug = D2D1_ROUNDED_RECT {
+                        rect: rect([14.42, 14.2, 18.82, 17.72]),
+                        radiusX: 0.66,
+                        radiusY: 0.66,
+                    };
+                    self.brush.SetColor(&with_alpha(0xf97316, alpha));
+                    self.target.FillRoundedRectangle(&plug, &self.brush);
+                    self.brush.SetColor(&with_alpha(0x0d0d0d, alpha));
+                    for [l, r] in [[15.52, 16.18], [16.84, 17.5]] {
+                        let pin = D2D1_ROUNDED_RECT {
+                            rect: rect([l, 15.08, r, 16.84]),
+                            radiusX: 0.22,
+                            radiusY: 0.22,
+                        };
+                        self.target.FillRoundedRectangle(&pin, &self.brush);
+                    }
+                }
+                _ => {}
+            }
+            self.target.SetTransform(&previous);
+        }
     }
 
     /// Fills the area of an icon, without its line.
