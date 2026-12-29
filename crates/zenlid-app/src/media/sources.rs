@@ -47,7 +47,10 @@ fn media_stream(stream: &Stream, players: &[Player]) -> bool {
 pub(super) struct Player {
     pub key: u64,
     pub app: String,
+    /// Replaced on every refresh, because Windows can keep an older session ten seconds behind.
     pub session: Session,
+    /// The session that reports changes.
+    origin: Session,
     pub untitled: bool,
     playing: bool,
     recent: u64,
@@ -57,13 +60,14 @@ pub(super) struct Player {
 impl Drop for Player {
     fn drop(&mut self) {
         if let Some(token) = self.playback {
-            let _ = self.session.RemovePlaybackInfoChanged(token);
+            let _ = self.origin.RemovePlaybackInfoChanged(token);
         }
     }
 }
 
+/// Reports changes of the selected player.
 pub(super) struct Selection {
-    pub session: Session,
+    session: Session,
     metadata: Option<i64>,
     timeline: Option<i64>,
 }
@@ -82,10 +86,6 @@ impl Selection {
             metadata,
             timeline,
         }
-    }
-
-    pub fn needs_refresh(&self) -> bool {
-        self.metadata.is_none() || self.timeline.is_none()
     }
 }
 
@@ -118,10 +118,6 @@ impl Catalog {
             current,
         }
     }
-
-    pub fn needs_refresh(&self) -> bool {
-        self.sessions.is_none() || self.current.is_none()
-    }
 }
 
 impl Drop for Catalog {
@@ -146,12 +142,12 @@ pub(super) struct Sources {
 impl Sources {
     pub fn refresh(
         &mut self,
-        catalog: &Catalog,
+        manager: &Manager,
         ignored: &[String],
         tx: &Sender<Event>,
     ) -> Result<()> {
-        let sessions = catalog.manager.GetSessions()?;
-        let current = catalog.manager.GetCurrentSession().ok();
+        let sessions = manager.GetSessions()?;
+        let current = manager.GetCurrentSession().ok();
         let mut next = Vec::new();
         self.current = None;
         for index in 0..sessions.Size()? {
@@ -163,16 +159,19 @@ impl Sources {
             if !media_session(&app) || ignored.iter().any(|s| audio::same_executable(s, &app)) {
                 continue;
             }
-            let mut player = if let Some(i) = self.players.iter().position(|p| p.session == session)
-            {
-                self.players.swap_remove(i)
+            // Sessions of another manager never compare equal. An app rarely has more than one.
+            let mut player = if let Some(i) = self.players.iter().position(|p| p.app == app) {
+                let mut player = self.players.remove(i);
+                player.session = session;
+                player
             } else {
                 let key = ticket();
                 let playback = session
-                    .PlaybackInfoChanged(&handler(tx, Change::Playback(key)))
+                    .PlaybackInfoChanged(&handler(tx, Change::Sources))
                     .ok();
                 Player {
                     key,
+                    origin: session.clone(),
                     session,
                     app,
                     playing: false,
@@ -202,10 +201,6 @@ impl Sources {
         }
         self.players = next;
         Ok(())
-    }
-
-    pub fn needs_refresh(&self) -> bool {
-        self.players.iter().any(|p| p.playback.is_none())
     }
 
     pub fn scan_audio(&mut self, ignored: &[String]) {

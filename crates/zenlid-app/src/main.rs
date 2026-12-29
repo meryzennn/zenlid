@@ -9,6 +9,8 @@ mod files;
 #[cfg(windows)]
 mod instance;
 #[cfg(windows)]
+mod lyrics;
+#[cfg(windows)]
 mod media;
 #[cfg(windows)]
 mod quota;

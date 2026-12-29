@@ -50,7 +50,7 @@ pub enum Change {
 // Re-serializing arbitrary user settings as Value can silently round their numbers.
 // Only decode objects we edit, keeping all other JSON (including foreign hooks) raw.
 #[derive(Default)]
-struct Object<'a>(Vec<(String, Cow<'a, RawValue>)>);
+pub(crate) struct Object<'a>(Vec<(String, Cow<'a, RawValue>)>);
 
 impl<'de> Deserialize<'de> for Object<'de> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -92,7 +92,8 @@ impl Object<'_> {
             .map(|(_, v)| v.as_ref())
     }
 
-    fn put(&mut self, name: &str, value: Option<Box<RawValue>>) {
+    /// Replaces, adds or removes one entry.
+    pub(crate) fn put(&mut self, name: &str, value: Option<Box<RawValue>>) {
         let index = self.0.iter().position(|(key, _)| key == name);
         match (index, value) {
             (Some(i), Some(value)) => self.0[i].1 = Cow::Owned(value),
@@ -104,7 +105,15 @@ impl Object<'_> {
         }
     }
 
-    fn hooks(&self) -> io::Result<Object<'_>> {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(crate) fn value(&self, name: &str) -> io::Result<Option<serde_json::Value>> {
+        self.get(name).map(decode).transpose()
+    }
+
+    pub(crate) fn hooks(&self) -> io::Result<Object<'_>> {
         self.get("hooks")
             .map_or_else(|| Ok(Object::default()), decode)
     }
@@ -119,14 +128,56 @@ impl Object<'_> {
     }
 }
 
-fn document(input: &[u8]) -> io::Result<Object<'_>> {
+pub(crate) fn document(input: &[u8]) -> io::Result<Object<'_>> {
     serde_json::from_slice(input.strip_prefix(b"\xef\xbb\xbf").unwrap_or(input)).map_err(invalid)
+}
+
+/// Keeps the byte order mark of the original file.
+pub(crate) fn encode_document(input: &[u8], settings: &Object<'_>) -> io::Result<Vec<u8>> {
+    let mut output = Vec::new();
+    if input.starts_with(b"\xef\xbb\xbf") {
+        output.extend_from_slice(b"\xef\xbb\xbf");
+    }
+    serde_json::to_writer_pretty(&mut output, settings)?;
+    output.push(b'\n');
+    Ok(output)
+}
+
+/// Leaves exactly one copy of our group behind an event, or none. Returns whether it changed.
+pub(crate) fn place<T: Serialize + for<'de> Deserialize<'de> + PartialEq>(
+    hooks: &mut Object<'_>,
+    event: &str,
+    group: &T,
+    want: bool,
+) -> io::Result<bool> {
+    let added = to_raw_value(group)?;
+    let mut groups = hooks.groups(event)?;
+    let before = groups.len();
+    let mut kept = false;
+    groups.retain(|raw| {
+        if decode::<T>(raw).ok().as_ref() != Some(group) {
+            return true;
+        }
+        let keep = want && !kept;
+        kept = true;
+        keep
+    });
+    if want && !kept {
+        groups.push(&added);
+    } else if groups.len() == before {
+        return Ok(false);
+    }
+    let value = (!groups.is_empty())
+        .then(|| to_raw_value(&groups))
+        .transpose()?;
+    hooks.put(event, value);
+    Ok(true)
 }
 
 fn invalid(_: serde_json::Error) -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidData,
-        "Invalid Claude settings.json. Check the JSON and hooks structure.",
+        "Invalid agent settings. Check the JSON and hooks structure.",
     )
 }
 
@@ -260,31 +311,10 @@ impl Installation {
             Change::Disconnect => (false, false, false),
         };
         let mut hooks = settings.hooks()?;
-        let group = to_raw_value(&self.group)?;
         let mut changed = false;
         for event in EVENTS.into_iter().chain(["Interrupt"]) {
             let want = install && (event != "Interrupt" || interrupt);
-            let mut groups = hooks.groups(event)?;
-            let before = groups.len();
-            let mut kept = false;
-            groups.retain(|g| {
-                if !self.owns_group(g) {
-                    return true;
-                }
-                let keep = want && !kept;
-                kept = true;
-                keep
-            });
-            if want && !kept {
-                groups.push(&group);
-            } else if groups.len() == before {
-                continue;
-            }
-            let value = (!groups.is_empty())
-                .then(|| to_raw_value(&groups))
-                .transpose()?;
-            hooks.put(event, value);
-            changed = true;
+            changed |= place(&mut hooks, event, &self.group, want)?;
         }
         if changed {
             let value = (!hooks.0.is_empty())
@@ -315,13 +345,7 @@ impl Installation {
         if !changed {
             return Ok(None);
         }
-        let mut output = Vec::new();
-        if input.starts_with(b"\xef\xbb\xbf") {
-            output.extend_from_slice(b"\xef\xbb\xbf");
-        }
-        serde_json::to_writer_pretty(&mut output, &settings)?;
-        output.push(b'\n');
-        Ok(Some(output))
+        encode_document(input, &settings).map(Some)
     }
 
     /// Prove an untouched installation before restoring original whitespace and

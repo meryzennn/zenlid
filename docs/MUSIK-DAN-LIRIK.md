@@ -34,6 +34,8 @@ Pada 150%, gambar 72 DIP menjadi 108 × 108 piksel. Satu bitmap BGRA 8 bit per k
 
 ## 3. Batas Spotify dan sumber lirik
 
+**Keputusan pemilik (K35).** Lirik LRCLIB juga berlaku untuk Spotify dan browser. Bagian ini tetap mencatat risiko yang perlu ditinjau sebelum distribusi luas.
+
 [Spotify Developer Policy](https://developer.spotify.com/policy) berlaku untuk penggunaan Spotify Platform. Bagian II.4 membahas atribusi dan tautan konten. Bagian III.5 membatasi integrasi dengan konten layanan lain termasuk lirik. Bagian III.6 membahas sinkronisasi dengan media visual. [Panduan desain](https://developer.spotify.com/documentation/design) menjelaskan integritas artwork dan identitas sumber. Tinjau seluruh ketentuan sebelum menambahkan SDK atau Web API. Pemisahan jalur Windows hanya menjelaskan asal teknis data. Itu tidak memberi izin otomatis untuk penggunaan konten.
 
 [Dukungan Spotify](https://support.spotify.com/us/article/lyrics/) menjelaskan lirik di aplikasi Spotify dan variasi ketersediaan. Referensi publik yang ditinjau belum menetapkan API lirik Spotify untuk Zenlid. Jangan mengakses endpoint internal, cookie, tampilan privat atau rekaman audio. Jangan mengirim metadata Spotify ke LRCLIB untuk mencocokkan lirik. Jika sesi browser tidak dapat dipastikan sumbernya, matikan permintaan lirik eksternal untuk sesi tersebut.
@@ -52,6 +54,8 @@ Pada 150%, gambar 72 DIP menjadi 108 × 108 piksel. Satu bitmap BGRA 8 bit per k
 - Pengujian cukup menggunakan baris sintetis berlabel A, B dan C pada detik 1, 3 dan 5. Jangan menyertakan lirik berhak cipta, cuplikan lagu atau data pengguna di repo.
 
 ### Ketepatan waktu
+
+Baca status, judul dan posisi dari sesi yang baru diminta. Objek sesi lama dan kabarnya bisa tertinggal 10 detik pada sebagian pemutar, jadi kabar hanya memicu pembacaan ulang.
 
 [Timeline Windows](https://learn.microsoft.com/en-us/uwp/api/windows.media.control.globalsystemmediatransportcontrolssessiontimelineproperties) menyatakan posisi berlaku pada `LastUpdatedTime`. Gunakan waktu sumber tersebut saat mengukur usia sampel, kemudian jam monoton selama playback. Hindari menghitung latensi dua kali.
 

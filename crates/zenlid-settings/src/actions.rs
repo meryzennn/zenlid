@@ -24,8 +24,8 @@ use windows::{
     },
     core::{HSTRING, PCWSTR, w},
 };
-use zenlid_core::config::Config;
-use zenlid_hook::{config, connection};
+use zenlid_core::{agents::Host, config::Config};
+use zenlid_hook::{config, connection, links};
 
 pub enum Action {
     Load,
@@ -43,6 +43,9 @@ pub enum Action {
         fallback: bool,
     },
     Disconnect,
+    /// Connect or disconnect another agent.
+    Link(Host, bool),
+    Links,
     OpenLogs,
     InstallGuide,
     Releases,
@@ -53,6 +56,8 @@ pub enum Outcome {
     Saved(Box<Config>, Option<bool>),
     Inspected(Diagnostics),
     HooksChanged,
+    /// Found and connected, in the order of `Host::OTHERS`.
+    Links([(bool, bool); 3], Option<(Host, bool)>),
     Opened,
 }
 
@@ -139,6 +144,12 @@ impl Action {
                 notify();
                 Ok(Outcome::HooksChanged)
             }
+            Self::Link(host, connect) => {
+                links::set(host, connect)?;
+                notify();
+                Ok(Outcome::Links(link_states(), Some((host, connect))))
+            }
+            Self::Links => Ok(Outcome::Links(link_states(), None)),
             Self::OpenLogs => {
                 let logs = local()?.join("logs");
                 fs::create_dir_all(&logs)?;
@@ -148,6 +159,10 @@ impl Action {
             Self::Releases => open(w!("https://github.com/meryzennn/zenlid/releases")),
         }
     }
+}
+
+fn link_states() -> [(bool, bool); 3] {
+    Host::OTHERS.map(|host| (links::is_installed(host), links::is_connected(host)))
 }
 
 fn notify() {

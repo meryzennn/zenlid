@@ -418,6 +418,7 @@ pub fn set_claude_icon(button: HWND, icon: Option<ClaudeIcon>) {
 
 fn nav_icon(id: i32) -> (Option<Icon>, u32) {
     match id {
+        form::MORE => (Some(Icon::Codex), 0x8f6a2e),
         form::TABS => (Some(Icon::Switch), 0x4a7d3f),
         form::GENERAL => (Some(Icon::Settings), 0x777477),
         form::DISPLAY => (Some(Icon::Display), 0xa75158),
@@ -439,7 +440,7 @@ pub fn button(item: &DRAWITEMSTRUCT) {
 
 fn paint_button(dc: HDC, item: &DRAWITEMSTRUCT) {
     let id = item.CtlID as i32;
-    let nav = (form::TABS..=form::ABOUT).contains(&id);
+    let nav = (form::MORE..=form::ABOUT).contains(&id);
     let has = |state: windows::Win32::UI::Controls::ODS_FLAGS| item.itemState.0 & state.0 != 0;
     // SAFETY: The selection flag belongs to this live button.
     let active = nav && unsafe { GetWindowLongPtrW(item.hwndItem, GWLP_USERDATA) } != 0;

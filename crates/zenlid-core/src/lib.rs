@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod agents;
 pub mod chime;
 mod claude;
 pub mod claude_settings;
@@ -10,6 +11,7 @@ mod demo_event;
 mod demo_sessions;
 pub mod icons;
 mod limits;
+pub mod lyrics;
 mod motion;
 mod notices;
 pub mod pomodoro;
@@ -17,11 +19,12 @@ pub mod shelf;
 pub mod system;
 pub mod timer;
 pub mod tokens;
+mod url;
 pub mod weather;
 
 pub use claude::{
     ClaudeRow, ClaudeSessions, ClaudeSnapshot, ClaudeStatus, ClaudeTool, SessionNotice,
-    encode_claude_hook, valid_claude_message,
+    encode_hook, valid_claude_message,
 };
 pub use demo_event::{DemoEvent, MAX_EVENT_BYTES};
 pub use demo_sessions::{

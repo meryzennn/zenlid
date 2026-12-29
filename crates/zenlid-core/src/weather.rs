@@ -76,13 +76,7 @@ pub fn forecast_path(latitude: f64, longitude: f64) -> String {
 #[must_use]
 pub fn search_path(query: &str) -> String {
     let mut path = String::from("/v1/search?count=10&language=en&format=json&name=");
-    for byte in query.bytes() {
-        if byte.is_ascii_alphanumeric() {
-            path.push(byte.into());
-        } else {
-            let _ = write!(path, "%{byte:02X}");
-        }
-    }
+    crate::url::escape(&mut path, query);
     path
 }
 

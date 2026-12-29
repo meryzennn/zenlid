@@ -14,7 +14,9 @@ Dokumen ini mendefinisikan persyaratan implementasi. Setiap klaim privasi publik
 | Pengaturan Claude | Connect dan Disconnect mulai v0.1 | Maksimal tiga backup lokal dengan perlindungan akses setara file asli. Jangan lampirkan ke laporan |
 | Media | Kontrol lokal melalui Windows | Sampul sementara. Hanya untuk sumber sah dan pilihan eksplisit. Cache maksimal 20 MB bila hak penyimpanan jelas |
 | Shelf | Menampilkan referensi berkas | Simpan lokasi lokal. Remove dan Clear tidak menghapus sumber |
-| Cuaca | Prakiraan untuk lokasi pilihan. Mati secara bawaan | Koordinat yang dibulatkan ke dua desimal dikirim ke Open-Meteo.com dua kali per jam. Teks pencarian kota dikirim ke layanan yang sama. Prakiraan terakhir di `weather.json`, dihapus saat cuaca dimatikan. Kota dan koordinat pilihan ada di konfigurasi |
+| Lirik | Teks lagu yang sedang diputar. Mati secara bawaan | Judul, artis, album dan durasi dikirim ke LRCLIB.net sekali per lagu, sampai lima permintaan bila namanya perlu dicoba ulang. Berlaku untuk semua pemutar, termasuk Spotify dan browser. Hasilnya hanya di memori |
+| Codex, Antigravity, omp | Status sesi setelah pengguna menekan Connect | Helper membaca payload hook dari agen lalu meneruskan hanya nama event, ID sesi, nama folder terakhir dan jenis alat yang dikenal. Prompt, jawaban dan perintah dibuang di helper dan tidak ditulis. Tidak ada permintaan jaringan. Ekstensi omp sendiri tidak mengirim prompt ke helper |
+| Cuaca | Prakiraan untuk lokasi pilihan. Tampil secara bawaan, tetapi tidak ada permintaan sebelum lokasi dipilih | Koordinat yang dibulatkan ke dua desimal dikirim ke Open-Meteo.com dua kali per jam. Teks pencarian kota dikirim ke layanan yang sama. Prakiraan terakhir di `weather.json`, dihapus saat cuaca dimatikan. Kota dan koordinat pilihan ada di konfigurasi |
 | Clipboard v1.0 | Riwayat lokal opsional | Maksimal 20 item, DPAPI per pengguna, hormati penanda pengecualian dan sediakan Clear |
 | Diagnostik | Kategori gagal, versi dan durasi | Tiga file maksimal 1 MB per file. Tidak ada pengiriman otomatis |
 
@@ -36,7 +38,7 @@ Zenlid tidak memerlukan port masuk atau telemetri. Permintaan `/usage` dapat men
 
 Gunakan konteks profil berbeda untuk setiap adapter. Jangan membaca auth.json, menyalin kunci, memindai percakapan atau merekam layar. Buang prompt, jawaban model, argumen alat dan identitas pribadi di batas penerimaan. Setiap permintaan kuota melalui CLI atau App Server dapat memicu jaringan dari aplikasi tersebut. Jelaskan sebelum opt-in. Jangan mengakses akun hanya untuk menemukan jenis host.
 
-Jangan mengirim metadata Spotify ke penyedia lirik. Untuk sesi ambigu, tidak ada pencarian otomatis. Hindari cache permanen cover dan pisahkan data pemutar dari event agen. Lihat [batas sumber](MUSIK-DAN-LIRIK.md).
+Pemilik mengizinkan pencarian lirik untuk lagu dari Spotify (K35). Lagu tanpa artis atau durasi tidak dicari. Hindari cache permanen cover dan pisahkan data pemutar dari event agen. Lihat [batas sumber](MUSIK-DAN-LIRIK.md).
 
 ## Keputusan izin khusus Claude v0.5
 

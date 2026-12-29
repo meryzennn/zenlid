@@ -35,7 +35,7 @@ Status **dasar** mengikuti PRD 1.3. **Penjelasan** menyelesaikan ketidakjelasan 
 | Akhir Fase 0 | Perlu dukungan WSL2? | Kebutuhan pemilik dan bukti komunikasi lokal yang aman |
 | Sebelum v0.5 | Apakah keputusan langsung aman per host? | H05 dan H06, urutan callback dan perilaku host setelah pembatalan |
 | Setelah pembuktian | Host Codex dan Antigravity mana yang siap? | Uji event, kuota, keluaran pasif dan overhead per versi |
-| Sebelum distribusi publik | Lisensi dan model gratis atau Pro? | Hak distribusi aset, dependensi dan syarat tiap layanan |
+| Sebelum distribusi publik | Lisensi MIT dan gratis sudah diputuskan (K36). Periksa dependensi dan syarat layanan | Hak distribusi aset, dependensi dan syarat tiap layanan |
 | Sebelum v1.0 | Bagaimana penandatanganan rilis? | Identitas penerbit, biaya, verifikasi installer dan pembaruan |
 
 Catat perubahan keputusan dengan tanggal, pilihan, alasan, dampak, bukti dan persetujuan pemilik. Pertahankan riwayat jika hasil pengukuran mengubah asumsi awal.
@@ -73,4 +73,6 @@ Catat perubahan keputusan dengan tanggal, pilihan, alasan, dampak, bukti dan per
 | K32 | Arah pemilik | Cuaca (B5) disetujui, dengan lokasi diatur dari Settings |
 | K33 | Arah pemilik | Cuaca (B5) dikerjakan sebelum v0.5. Ini tidak membuka fitur v0.5 lain. Halamannya sendiri dan mati secara bawaan. Layanan gratis Open-Meteo hanya untuk pemakaian nonkomersial, jadi versi berbayar atau beriklan memerlukan langganan atau sumber lain |
 | K34 | Arah pemilik | Pengaturan tab (B7) dikerjakan sebelum v0.5. Satu sakelar per fitur, ditampilkan di halaman Tabs dan di halaman fiturnya, supaya tidak ada tab yang tersembunyi tetapi masih bekerja |
-| K35 | Arah pemilik | Lirik boleh memakai internet dan lagu dari Spotify ikut dicarikan di LRCLIB. Ini menggantikan batas K14 untuk lirik. Pemilik sudah diberi tahu bahwa aturan pengembang Spotify melarang integrasi dengan lirik layanan lain; Zenlid tidak memakai Spotify Platform, dan penerapannya belum jelas. Tinjau lagi sebelum distribusi luas atau komersial |
+| K35 | Arah pemilik | Lirik boleh memakai internet dan lagu dari Spotify ikut dicarikan di LRCLIB. Ini menggantikan batas K14 dan K25 untuk lirik, dan dikerjakan sebelum v0.5 tanpa membuka fitur v0.5 lain. Tetap mati sampai diaktifkan (K07). Lirik tidak ditulis ke disk. Pemilik sudah diberi tahu bahwa aturan pengembang Spotify melarang integrasi dengan lirik layanan lain; Zenlid tidak memakai Spotify Platform, dan penerapannya belum jelas. Tinjau lagi sebelum distribusi luas atau komersial |
+| K36 | Arah pemilik | Cuaca tampil secara bawaan. Tanpa lokasi pilihan tidak ada permintaan jaringan, dan halamannya mengarahkan ke Settings. Zenlid gratis, open source dan tidak dijual, sesuai batas nonkomersial Open-Meteo pada K33. Lisensinya MIT |
+| K37 | Arah pemilik | Codex, Antigravity dan Oh My Pi (omp) dikerjakan sebelum v0.5 untuk status sesi. Masing-masing disambungkan lewat klik di halaman Other agents. Kuota, token dan jawaban izin dari notch tidak termasuk. `agents.providers` di konfigurasi tidak dipakai; berkas hook di tiap agen yang menentukan sambungan |

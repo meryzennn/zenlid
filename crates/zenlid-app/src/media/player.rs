@@ -1,5 +1,5 @@
 use std::sync::mpsc::Sender;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
@@ -104,6 +104,13 @@ impl Timeline {
     pub fn position(self, now: Instant) -> f64 {
         let elapsed = now.saturating_duration_since(self.at).as_secs_f64();
         (self.base + elapsed * self.rate).clamp(0.0, self.duration)
+    }
+
+    pub fn reaches(self, seconds: f64, now: Instant) -> Option<Instant> {
+        let left = (seconds - self.position(now)) / self.rate;
+        // Also fails for a paused player, where nothing is left or the wait is endless.
+        let left = Duration::try_from_secs_f64(left).ok()?;
+        now.checked_add(left)
     }
 
     fn seek(self, seconds: f64) -> Option<i64> {
@@ -234,7 +241,6 @@ pub(super) fn apply_seek(state: &mut MediaSnapshot, sought: Timeline) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     const WALL: i64 = 100_000_000_000;
     const READING: Sample = Sample {

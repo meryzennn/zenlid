@@ -70,6 +70,12 @@ impl Notch {
             self.refresh_layout(hwnd)?;
         }
         self.watch_system();
+        let mode = self.mode.get();
+        cell.borrow_mut().follow(
+            Instant::now(),
+            !self.hidden.get() && mode.is_panel() && self.page.get() == Page::Music,
+            !self.hidden.get() && mode == NotchMode::Compact,
+        );
         if !self.hidden.get() {
             // SAFETY: The live window is owned by the current message loop.
             unsafe {
@@ -228,6 +234,8 @@ impl Notch {
             Action::List(steps) => cell.borrow_mut().list_step(steps),
             Action::Refresh => self.send(Command::Quota(QuotaCommand::Manual)),
             Action::Settings => self.send(Command::Settings),
+            Action::Lyrics => cell.borrow_mut().toggle_lyrics(),
+            Action::Line(g, line) => cell.borrow().sing_from(g, line),
             Action::Player(g, c) => cell.borrow().player(g, c),
         }
         self.update_live(hwnd, false)
@@ -281,6 +289,7 @@ impl Notch {
         let hover = (self.mode.get().is_panel()
             && self.page.get() == Page::Agents
             && d.showing_detail()
+            && !d.plain_detail()
             && (118.0..200.0).contains(&(y - d.top()))
             && (18.0..522.0).contains(&x))
         .then_some(((x - 18.0) / 126.0) as usize);
@@ -338,6 +347,8 @@ impl Notch {
             && cell.borrow().shelf.items().len() > TILES
         {
             WheelTarget::Shelf
+        } else if mode.is_panel() && cell.borrow().over_words(self.page.get(), y) {
+            WheelTarget::Words
         } else if mode == NotchMode::Compact && x >= 246.0 {
             WheelTarget::Sessions
         } else if mode.is_panel() {
@@ -362,6 +373,7 @@ impl Notch {
             }
             WheelTarget::ClaudePages => cell.borrow_mut().list_step(steps),
             WheelTarget::Timer => cell.borrow_mut().timer_control(TimerControl::Step(-steps)),
+            WheelTarget::Words => cell.borrow_mut().words_scroll(steps),
             WheelTarget::Shelf => cell.borrow_mut().shelf_scroll(steps),
             WheelTarget::Sessions => cell.borrow_mut().step(steps, now, false),
             WheelTarget::Tabs => {

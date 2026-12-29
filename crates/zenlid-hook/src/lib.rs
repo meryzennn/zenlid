@@ -5,6 +5,8 @@ pub mod connection;
 #[cfg(windows)]
 pub mod http;
 #[cfg(windows)]
+pub mod links;
+#[cfg(windows)]
 pub mod pipe;
 
 #[cfg(windows)]

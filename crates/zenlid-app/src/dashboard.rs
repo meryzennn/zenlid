@@ -10,13 +10,17 @@ use crate::{
 };
 use std::{
     collections::HashMap,
+    ops::Range,
     sync::Arc,
     time::{Duration, Instant},
 };
 use zenlid_core::{
     CARD_TRANSITION_MS, ClaudeRow, ClaudeSessions, ClaudeSnapshot, ClaudeStatus, LimitAlertKind,
-    LimitWindow, Meter, NotchMode, Notice, NoticeQueue, SessionNotice, card_frame,
+    LimitWindow, Meter, NotchMode, Notice, NoticeQueue, SessionNotice,
+    agents::{Host, Links},
+    card_frame,
     config::Config,
+    lyrics::{self, Lyrics, Track},
     shelf::Shelf,
     system::{Part, System},
     timer::{Mode, PRESETS, Timer},
@@ -38,6 +42,10 @@ pub enum Action {
     Refresh,
     Settings,
     Player(u64, Control),
+    /// Turn lyrics on or off.
+    Lyrics,
+    /// Play from a line of the lyrics.
+    Line(u64, usize),
     Timer(TimerControl),
     Shelf(ShelfAction),
     /// Show another GPU or drive.
@@ -116,6 +124,20 @@ pub enum Outlook {
     Offline,
     NoLocation,
 }
+/// The lyrics of the current song.
+#[derive(Default)]
+pub enum Words {
+    #[default]
+    Searching,
+    Found(Lyrics),
+    Offline,
+}
+/// Extra height of the Music page for three lines of lyrics.
+const LYRICS: f32 = 86.0;
+pub const LYRICS_TOP: f32 = 225.0;
+pub const LYRIC_ROW: f32 = 26.0;
+/// Letters that fit beside the cover in the closed notch.
+const CLOSED_COLUMNS: usize = 25;
 /// Seconds after which a temperature is too old for the closed notch.
 const WEATHER_CLOSED_AGE: i64 = 3 * 3600;
 /// Shelf items that fit side by side.
@@ -131,8 +153,10 @@ pub fn gauge(index: usize) -> [f32; 4] {
     let top = 49.0 + 86.0 * (index / 2) as f32;
     [left, top, left + 247.0, top + 78.0]
 }
+/// Vertical center of the cover and of the buttons beside the title.
+pub const ASIDE_Y: f32 = 85.0;
 const TRANSPORT_Y: std::ops::Range<f32> = 171.0..215.0;
-pub const TIMELINE: std::ops::Range<f32> = 74.0..458.0;
+pub const TIMELINE: std::ops::Range<f32> = 74.0..466.0;
 pub const LIST_TOP: f32 = 154.0;
 pub const ROW: f32 = 43.0;
 pub const BANNER: f32 = 40.0;
@@ -140,6 +164,11 @@ pub const SLIDE: Duration = Duration::from_millis(200);
 const ENTER: Duration = Duration::from_millis(180);
 const TURN: Duration = Duration::from_millis(CARD_TRANSITION_MS);
 const HOVER: Duration = Duration::from_millis(120);
+const LINE: Duration = Duration::from_millis(250);
+/// Time between two steps of the color that follows the singing.
+/// Some players name a new song seconds before its length.
+const PATIENCE: Duration = Duration::from_secs(8);
+const SWEEP: Duration = Duration::from_millis(33);
 
 /// Short transitions in the live view. Each start is cleared once its time is over, so
 /// nothing keeps the frame clock running afterwards.
@@ -152,6 +181,7 @@ pub struct Effects {
     card: Option<(u64, Instant)>,
     track: Option<Instant>,
     cover: Option<Instant>,
+    line: Option<Instant>,
     banner: Option<Instant>,
     hot: Option<Action>,
     heating: Option<Instant>,
@@ -204,6 +234,7 @@ impl Effects {
             self.card.map(|(_, at)| at),
             self.track,
             self.cover,
+            self.line,
             self.banner,
             self.heating,
             self.cooling.map(|(_, at)| at),
@@ -217,6 +248,7 @@ impl Effects {
             (&mut self.view, SLIDE),
             (&mut self.track, ENTER),
             (&mut self.cover, ENTER),
+            (&mut self.line, LINE),
             (&mut self.banner, SLIDE),
             (&mut self.heating, HOVER),
         ] {
@@ -244,6 +276,9 @@ impl Effects {
     pub fn cover(&self, now: Instant) -> f32 {
         eased(self.cover, ENTER, now)
     }
+    pub fn line(&self, now: Instant) -> f32 {
+        eased(self.line, LINE, now)
+    }
     /// How strongly a control is highlighted, from 0 to 1.
     pub fn hover(&self, action: Action, now: Instant) -> f32 {
         if self.hot == Some(action) {
@@ -260,7 +295,7 @@ impl Effects {
 pub struct Dashboard {
     pub runtime: Option<Runtime>,
     pub config: Config,
-    pub connected: bool,
+    pub links: Links,
     pub status: &'static str,
     pub sessions: ClaudeSessions,
     pub snapshot: ClaudeSnapshot,
@@ -275,6 +310,20 @@ pub struct Dashboard {
     pub limits: QuotaUpdate,
     pub audio: MediaSnapshot,
     pub seek: Option<f64>,
+    pub track: Option<Track>,
+    pub words: Words,
+    /// The line being sung, while the Music page shows it.
+    pub line: Option<usize>,
+    /// The part of the line being sung that fits, while the closed notch shows it.
+    pub sung: Option<Range<usize>>,
+    /// First visible line of lyrics without times.
+    pub words_offset: usize,
+    line_tick: Option<Instant>,
+    /// When to stop waiting for a player that names a song without its length.
+    patience: Option<Instant>,
+    awaited: String,
+    /// The player shares too little to look for lyrics, such as during a live stream.
+    pub unknown: bool,
     pub paused: Option<Instant>,
     pub timer: Timer,
     timer_tick: Option<Instant>,
@@ -319,7 +368,10 @@ fn enabled(config: &Config, notice: &Notice) -> bool {
 impl Dashboard {
     pub fn benchmark(working: bool, panel: bool) -> Self {
         let mut d = Self {
-            connected: true,
+            links: Links {
+                claude: true,
+                ..Links::default()
+            },
             ..Self::default()
         };
         if working || panel {
@@ -543,14 +595,17 @@ impl Dashboard {
             return NotchMode::ExpandedEmpty;
         }
         let height = match page {
-            Page::Agents if !self.connected || self.idle() => {
+            Page::Agents if !self.links.any() || self.idle() => {
                 return NotchMode::ExpandedEmpty;
             }
+            Page::Agents if self.plain_detail() => 206.0,
             Page::Agents if self.showing_detail() => 304.0,
             Page::Agents => 218.0 + self.visible_rows() as f32 * ROW,
             Page::Timer | Page::Shelf | Page::Weather => 262.0,
             Page::System => 282.0,
             Page::Music if self.audio.app.is_empty() => 234.0,
+            Page::Music if self.config.audio.online_lyrics && self.wordless() => 314.0,
+            Page::Music if self.config.audio.online_lyrics => 280.0 + LYRICS,
             Page::Music => 280.0,
         };
         NotchMode::Panel((height + self.top()) as u16)
@@ -593,7 +648,147 @@ impl Dashboard {
         (270.0 - width / 2.0, width)
     }
     pub fn over_volume(&self, page: Page, x: f32, y: f32) -> bool {
-        page == Page::Music && x >= 456.0 && TRANSPORT_Y.contains(&(y - self.top()))
+        let mute = Action::Player(self.audio.generation, Control::Mute);
+        page == Page::Music && self.aside_at(x, y - self.top()) == Some(mute)
+    }
+    /// Buttons beside the title with their horizontal centers, from right to left. The row of
+    /// transport buttons stays symmetric whatever the player supports.
+    pub fn aside(&self) -> impl Iterator<Item = (Action, f32)> {
+        let player = |control| {
+            self.control(control)
+                .then_some(Action::Player(self.audio.generation, control))
+        };
+        let buttons = [
+            (!self.audio.app.is_empty()).then_some(Action::Lyrics),
+            player(Control::Mute),
+            player(Control::Cycle),
+        ];
+        buttons.into_iter().flatten().zip([510.0, 472.0, 434.0])
+    }
+    fn aside_at(&self, x: f32, y: f32) -> Option<Action> {
+        (ASIDE_Y - 20.0..ASIDE_Y + 20.0)
+            .contains(&y)
+            .then(|| self.aside().find(|(_, center)| (x - center).abs() < 19.0))?
+            .map(|(action, _)| action)
+    }
+    pub fn over_words(&self, page: Page, y: f32) -> bool {
+        page == Page::Music
+            && matches!(self.words, Words::Found(Lyrics::Plain(_)))
+            && (LYRICS_TOP..LYRICS_TOP + 3.0 * LYRIC_ROW).contains(&(y - self.top()))
+    }
+    pub fn words_scroll(&mut self, steps: i32) {
+        if let Words::Found(Lyrics::Plain(lines)) = &self.words {
+            self.words_offset = self
+                .words_offset
+                .saturating_add_signed(steps as isize)
+                .min(lines.len().saturating_sub(3));
+        }
+    }
+    /// Asks for the lyrics once the player shows another song.
+    fn look_up(&mut self) {
+        let wanted = self.config.audio.online_lyrics && self.page_enabled(Page::Music);
+        let track = self.audio.track().filter(|_| wanted);
+        // The length can be missing for a moment, such as after a seek.
+        let unsure = wanted && track.is_none() && !self.audio.title.is_empty();
+        let known = self.track.as_ref();
+        if unsure && known.is_some_and(|t| t.title() == self.audio.title) {
+            return;
+        }
+        if track.is_some() {
+            self.patience = None;
+            self.awaited.clear();
+        } else if known.is_some() || self.awaited != self.audio.title {
+            let named = !self.audio.title.is_empty() && !self.audio.artist.is_empty();
+            self.unknown = !named;
+            self.patience = named.then(|| Instant::now() + PATIENCE);
+            self.awaited.clone_from(&self.audio.title);
+        }
+        if track == self.track {
+            return;
+        }
+        self.words = Words::Searching;
+        self.words_offset = 0;
+        if let Some(track) = track.clone() {
+            self.send(Command::Lyrics(track));
+        }
+        self.track = track;
+    }
+    /// Keeps the visible lyrics in step with the player.
+    pub fn follow(&mut self, now: Instant, page: bool, closed: bool) {
+        let old = (self.line.take(), self.sung.take());
+        self.line_tick = None;
+        let closed = closed && self.config.audio.lyrics_closed && self.audio.playing;
+        let Words::Found(Lyrics::Synced(lines)) = &self.words else {
+            return;
+        };
+        if !(page || closed) || self.audio.duration.is_none() {
+            return;
+        }
+        let at = self.audio.position(now);
+        self.line = lyrics::current(lines, at);
+        let (sung, next) = if closed {
+            lyrics::sung(lines, at, CLOSED_COLUMNS)
+        } else {
+            let next = lines.get(self.line.map_or(0, |line| line + 1));
+            (None, next.map(|line| line.at))
+        };
+        self.sung = sung;
+        self.line_tick = next.and_then(|at| self.audio.reaches(at, now));
+        let singing = self
+            .line
+            .is_some_and(|i| !lines[i].text.is_empty() && at < lines[i].end());
+        if singing && self.fx.enabled && self.audio.playing {
+            let frame = now + SWEEP;
+            self.line_tick = Some(self.line_tick.map_or(frame, |tick| tick.min(frame)));
+        }
+        if (self.line, &self.sung) != (old.0, &old.1) {
+            self.fx.line = self.fx.begin(now);
+        }
+    }
+    /// The line being sung with the sung part of `shown`, or all of it without animations.
+    pub fn sweep(&self, shown: Range<usize>, now: Instant) -> Option<(&str, usize, usize, f32)> {
+        let Words::Found(Lyrics::Synced(lines)) = &self.words else {
+            return None;
+        };
+        let line = lines.get(self.line?)?;
+        let text = line.text.get(shown.clone())?;
+        if !self.fx.enabled {
+            return Some((text, text.len(), text.len(), 1.0));
+        }
+        let (start, end, part) = line.progress(self.audio.position(now));
+        let within = |at: usize| at.clamp(shown.start, shown.end) - shown.start;
+        // A word without its own times can span more than the shown part.
+        let (from, to) = (within(start), within(end));
+        let whole = (end - start).max(1) as f32;
+        let done =
+            (start as f32 + whole * part - (shown.start + from) as f32) / (to - from).max(1) as f32;
+        Some((text, from, to, done.clamp(0.0, 1.0)))
+    }
+    /// This song will not get any lines, so a short note is enough.
+    pub fn wordless(&self) -> bool {
+        if self.track.is_none() {
+            return self.unknown;
+        }
+        matches!(
+            self.words,
+            Words::Found(Lyrics::Missing | Lyrics::Instrumental)
+        )
+    }
+    pub fn toggle_lyrics(&mut self) {
+        let on = !self.config.audio.online_lyrics;
+        self.config.audio.online_lyrics = on;
+        // Saved first, because that also starts the search that the next song goes to.
+        self.send(Command::ShowLyrics(on));
+        self.look_up();
+    }
+    pub fn sing_from(&self, generation: u64, line: usize) {
+        if generation == self.audio.generation
+            && self.control(Control::Seek)
+            && let Words::Found(Lyrics::Synced(lines)) = &self.words
+            && let Some(line) = lines.get(line)
+        {
+            self.send(Command::Media(generation, MediaCommand::Seek(line.at)));
+        }
     }
     pub fn over_list(&self, page: Page, y: f32) -> bool {
         page == Page::Agents
@@ -619,6 +814,10 @@ impl Dashboard {
     }
     pub fn others(&self) -> impl Iterator<Item = &ClaudeRow> {
         self.rows.iter().filter(|r| Some(r.number) != self.front)
+    }
+    /// Another agent than Claude Code, which has no usage to show.
+    pub fn plain_detail(&self) -> bool {
+        self.showing_detail() && self.selected().is_some_and(|r| r.host != Host::Claude)
     }
     pub fn scopes(&self) -> impl Iterator<Item = &Meter> {
         self.limits
@@ -753,7 +952,7 @@ impl Dashboard {
             .and_then(|r| r.changes.try_recv().ok())
         {
             match change {
-                Change::Config(config, online, status) => {
+                Change::Config(config, links, status) => {
                     if self.config.claude.cli_path != config.claude.cli_path
                         || self.config.claude.statusline_fallback
                             != config.claude.statusline_fallback
@@ -761,17 +960,23 @@ impl Dashboard {
                         self.limits = QuotaUpdate::default();
                         self.queue.retain(|n| !matches!(n, Notice::Limit(_)));
                     }
-                    if self.connected != online {
-                        self.sessions = ClaudeSessions::default();
-                        self.queue.retain(|n| matches!(n, Notice::Timer(_)));
+                    if self.links != links {
+                        self.sessions.keep(links);
+                        self.queue.retain(|n| match n {
+                            Notice::Session(_) => false,
+                            Notice::Limit(_) => links.claude,
+                            Notice::Timer(_) => true,
+                        });
                         self.notice = None;
+                    }
+                    if self.links.claude != links.claude {
                         self.limits = QuotaUpdate::default();
                         self.usage = UsageSnapshot::default();
                         self.selection = (None, None);
                         self.diagnostics = Diagnostics::default();
                         diagnostics = true;
                     }
-                    if self.config.audio != config.audio {
+                    if self.config.audio.restarts(&config.audio) {
                         self.audio = MediaSnapshot::default();
                         self.seek = None;
                     }
@@ -780,7 +985,7 @@ impl Dashboard {
                         self.outlook = Outlook::Checking;
                     }
                     self.config = *config;
-                    self.connected = online;
+                    self.links = links;
                     self.status = status;
                     self.sessions
                         .set_done_minimum(self.config.claude.done_min_seconds);
@@ -792,15 +997,18 @@ impl Dashboard {
                     if self.shelf.limit(self.config.shelf.max_items as usize) {
                         self.shelf_changed();
                     }
+                    self.look_up();
                     self.project(Instant::now());
                 }
-                Change::Hook(LiveEvent::Hook(bytes), at) if self.connected => {
+                Change::Hook(LiveEvent::Hook(bytes), at) if self.links.any() => {
                     let prior = self
                         .rows
                         .iter()
                         .filter(|r| matches!(r.status, ClaudeStatus::Done | ClaudeStatus::Failed))
                         .count();
                     self.sessions.receive(&bytes, at);
+                    // An agent can still report for a moment after it was disconnected.
+                    self.sessions.keep(self.links);
                     self.project(at);
                     if self
                         .rows
@@ -816,15 +1024,15 @@ impl Dashboard {
                         self.notify(Notice::Session(n), visible);
                     }
                     self.diagnostics.last_event_at = Some(unix_now());
-                    self.diagnostics.last_event_source = "Claude Code (unknown host)";
+                    self.diagnostics.last_event_source = "Connected agent";
                     diagnostics = true;
                 }
                 Change::Hook(LiveEvent::StatusLine(readings), _)
-                    if self.connected && self.config.claude.statusline_fallback =>
+                    if self.links.claude && self.config.claude.statusline_fallback =>
                 {
                     self.send(Command::Quota(QuotaCommand::StatusLine(readings)))
                 }
-                Change::Limits(mut q) if self.connected => {
+                Change::Limits(mut q) if self.links.claude => {
                     for a in q.alerts.drain(..) {
                         self.notify(Notice::Limit(a), visible);
                     }
@@ -833,7 +1041,7 @@ impl Dashboard {
                     diagnostics = true;
                     self.limits = q;
                 }
-                Change::Usage(u) if self.connected => self.usage = u,
+                Change::Usage(u) if self.links.claude => self.usage = u,
                 Change::Audio(m) if self.config.audio.enabled => {
                     // Loudness alone changes many times a second and is not drawn.
                     self.audio.peak = m.peak;
@@ -853,6 +1061,11 @@ impl Dashboard {
                         self.fx.cover = self.fx.begin(now);
                     }
                     self.audio = m;
+                    self.look_up();
+                }
+                // An answer for an earlier song can still arrive.
+                Change::Lyrics(track, found) if self.track.as_ref() == Some(&track) => {
+                    self.words = found.map_or(Words::Offline, Words::Found);
                 }
                 Change::Timer(timer)
                     if self.config.timer.enabled && !self.timer.clock().active() =>
@@ -910,6 +1123,10 @@ impl Dashboard {
     pub fn update(&mut self, now: Instant, mode: NotchMode, hover: bool, animate: bool) {
         self.fx.enabled = animate;
         let banner = self.banner();
+        if self.patience.is_some_and(|at| now >= at) {
+            self.patience = None;
+            self.unknown = self.track.is_none();
+        }
         if self.paused.is_some_and(|at| now >= at) {
             self.paused = None;
         }
@@ -1019,6 +1236,8 @@ impl Dashboard {
         [
             self.paused,
             self.timer_tick,
+            self.line_tick,
+            self.patience,
             self.next_rotation,
             self.next_tick,
             self.snapshot.next_change,
@@ -1101,12 +1320,12 @@ impl Dashboard {
             return Some(Action::Banner(self.banner_id));
         }
         if mode == NotchMode::ExpandedEmpty {
-            return (!self.connected && (60.0..165.0).contains(&y)).then_some(Action::Settings);
+            return (!self.links.any() && (60.0..165.0).contains(&y)).then_some(Action::Settings);
         }
         let y = y - self.top();
         if page == Page::Agents {
             if self.showing_detail() {
-                if x < 200.0 && (212.0..240.0).contains(&y) {
+                if x < 200.0 && (212.0..240.0).contains(&y) && !self.plain_detail() {
                     return Some(Action::Refresh);
                 }
                 return (self.rows.len() > 1 && x < 330.0 && (52.0..104.0).contains(&y))
@@ -1168,22 +1387,32 @@ impl Dashboard {
                 .timer_buttons()
                 .find(|(_, [l, t, r, b])| (*l..*r).contains(&x) && (*t..*b).contains(&y))
                 .map(|(control, _)| Action::Timer(control));
+        } else if let Some(action) = self.aside_at(x, y) {
+            return Some(action);
         } else {
             let control = if (134.0..162.0).contains(&y)
                 && (TIMELINE.start - 6.0..TIMELINE.end + 6.0).contains(&x)
             {
                 Control::Seek
-            } else if TRANSPORT_Y.contains(&y) && x >= 456.0 {
-                Control::Mute
             } else if TRANSPORT_Y.contains(&y) {
                 TRANSPORT
                     .into_iter()
                     .find(|(_, center)| (x - center).abs() < 26.0)?
                     .0
-            } else if ((62.0..107.0).contains(&y) && (468.0..516.0).contains(&x))
-                || ((87.0..113.0).contains(&y) && (110.0..462.0).contains(&x))
-            {
+            } else if (87.0..113.0).contains(&y) && (106.0..415.0).contains(&x) {
                 Control::Cycle
+            } else if (LYRICS_TOP..LYRICS_TOP + 3.0 * LYRIC_ROW).contains(&y)
+                && (24.0..516.0).contains(&x)
+                && self.config.audio.online_lyrics
+                && self.control(Control::Seek)
+                && let Words::Found(Lyrics::Synced(lines)) = &self.words
+            {
+                // The line being sung is in the middle.
+                let row = ((y - LYRICS_TOP) / LYRIC_ROW) as usize;
+                return (self.line.map_or(0, |line| line + 1) + row)
+                    .checked_sub(2)
+                    .filter(|line| *line < lines.len())
+                    .map(|line| Action::Line(self.audio.generation, line));
             } else {
                 return None;
             };
@@ -1201,7 +1430,7 @@ mod tests {
 
     fn hook(d: &mut Dashboard, now: Instant, event: &str, id: &str) {
         let line = format!("{{\"hook_event_name\":\"{event}\",\"session_id\":\"{id}\"}}");
-        let bytes = zenlid_core::encode_claude_hook(line.as_bytes(), 5).unwrap();
+        let bytes = zenlid_core::encode_hook(Host::Claude, line.as_bytes(), 5).unwrap();
         d.sessions.receive(&bytes, now);
         d.project(now);
         for n in d.sessions.take_notices() {
@@ -1255,7 +1484,8 @@ mod tests {
             let line = format!(
                 r#"{{"hook_event_name":"{event}","session_id":"{session}","agent_id":"{child}","tool_name":"Read"}}"#
             );
-            let bytes = zenlid_core::encode_claude_hook(line.as_bytes(), i as u64 + 1).unwrap();
+            let bytes =
+                zenlid_core::encode_hook(Host::Claude, line.as_bytes(), i as u64 + 1).unwrap();
             d.sessions.receive(&bytes, now);
             d.project(now);
             for n in d.sessions.take_notices() {
@@ -1317,7 +1547,10 @@ mod tests {
     fn one_session_opens_its_usage_and_several_open_the_list() {
         let now = Instant::now();
         let mut d = Dashboard {
-            connected: true,
+            links: Links {
+                claude: true,
+                ..Links::default()
+            },
             ..Dashboard::default()
         };
         assert_eq!(d.panel(Page::Agents), NotchMode::ExpandedEmpty);
@@ -1499,8 +1732,6 @@ mod tests {
             at(&d, 330.0, 148.0),
             Some(Action::Timer(TimerControl::Reset))
         ));
-        assert_eq!(d.neighbor(Page::Agents, -1), Some(Page::System));
-        d.config.weather.enabled = true;
         assert_eq!(d.neighbor(Page::Agents, -1), Some(Page::Weather));
         d.config.weather.enabled = false;
         assert_eq!(d.neighbor(Page::System, 1), Some(Page::Agents));
@@ -1614,14 +1845,23 @@ mod tests {
         let at = |d: &Dashboard, x, y| d.target(d.panel(Page::Music), Page::Music, x, y);
         d.audio.sources = 1;
         assert!(at(&d, 180.0, 99.0).is_none());
-        assert!(at(&d, 492.0, 83.0).is_none());
+        assert!(at(&d, 472.0, 85.0).is_none());
         d.audio.sources = 2;
-        for (x, y) in [(180.0, 99.0), (492.0, 83.0)] {
+        for (x, y) in [(180.0, 99.0), (472.0, 85.0)] {
             assert!(matches!(
                 at(&d, x, y),
                 Some(Action::Player(_, Control::Cycle))
             ));
         }
+        d.audio.volume = Some(0.5);
+        let beside: Vec<_> = d.aside().map(|(_, x)| x).collect();
+        assert_eq!(beside, [510.0, 472.0, 434.0]);
+        assert!(matches!(
+            at(&d, 434.0, 85.0),
+            Some(Action::Player(_, Control::Cycle))
+        ));
+        assert!(d.over_volume(Page::Music, 472.0, 85.0));
+        assert!(!d.over_volume(Page::Music, 492.0, 193.0));
         assert!(at(&d, 180.0, 77.0).is_none());
         assert!(at(&d, 60.0, 99.0).is_none());
     }
@@ -1663,9 +1903,84 @@ mod tests {
         d.config.shelf.enabled = false;
         assert!(d.page(Page::Music) == Page::System);
         d.config.system.enabled = false;
+        assert!(d.page(Page::Music) == Page::Weather);
+        d.config.weather.enabled = false;
         assert!(matches!(
             d.target(NotchMode::Compact, Page::Agents, 20.0, 16.0),
             Some(Action::Settings)
         ));
+    }
+
+    #[test]
+    fn lyrics_belong_to_the_current_song() {
+        let mut d = Dashboard::default();
+        d.audio.app = "Player".into();
+        d.audio.title = "Song".into();
+        d.audio.artist = "Band".into();
+        d.audio.duration = Some(180.0);
+        d.audio.can_seek = true;
+        d.look_up();
+        assert!(
+            d.track.is_none(),
+            "names stay on this PC until lyrics are on"
+        );
+        d.config.audio.online_lyrics = true;
+        assert_eq!(d.panel(Page::Music), NotchMode::Panel(366));
+        d.look_up();
+        assert!(d.track.is_some());
+
+        let answer = br#"{"syncedLyrics":"[00:00.00]one\n[00:05.00]two\n[00:09.00]three"}"#;
+        d.words = Words::Found(Lyrics::parse(answer).unwrap());
+        let now = Instant::now();
+        d.follow(now, true, false);
+        assert_eq!(d.line, Some(0));
+        let panel = d.panel(Page::Music);
+        let at = |d: &Dashboard, row: f32| {
+            d.target(panel, Page::Music, 270.0, LYRICS_TOP + LYRIC_ROW * row)
+        };
+        assert!(d.target(panel, Page::Music, 510.0, 85.0) == Some(Action::Lyrics));
+        // Nothing comes before the first line, and the sung line is in the middle.
+        assert!(at(&d, 0.5).is_none());
+        assert!(at(&d, 1.5) == Some(Action::Line(0, 0)) && at(&d, 2.5) == Some(Action::Line(0, 1)));
+        d.audio.can_seek = false;
+        assert!(at(&d, 1.5).is_none());
+
+        // The closed notch only shows words on request, while they are sung.
+        d.follow(now, false, true);
+        assert!(d.sung.is_none());
+        d.config.audio.lyrics_closed = true;
+        d.follow(now, false, true);
+        assert!(d.sung.is_none());
+        d.audio.playing = true;
+        d.follow(now, false, true);
+        assert_eq!(d.sung, Some(0..3));
+
+        // A length that is missing for a moment does not start another search.
+        d.audio.duration = None;
+        d.look_up();
+        assert!(matches!(d.words, Words::Found(_)));
+        d.audio.title = "Next".into();
+        d.look_up();
+        assert!(d.track.is_none() && matches!(d.words, Words::Searching));
+        // A stream never gets a length, so the wait for it ends.
+        assert!(d.deadline(true).is_some() && !d.wordless());
+        let later = Instant::now() + PATIENCE;
+        d.update(later, panel, true, true);
+        assert!(d.wordless());
+        d.audio.duration = Some(60.0);
+        d.look_up();
+        assert!(d.track.is_some() && !d.wordless());
+
+        d.words = Words::Found(Lyrics::Missing);
+        assert_eq!(d.panel(Page::Music), NotchMode::Panel(314));
+        d.toggle_lyrics();
+        assert_eq!(d.panel(Page::Music), NotchMode::Panel(280));
+        d.toggle_lyrics();
+
+        d.words = Words::Found(Lyrics::Plain(vec![String::new(); 5]));
+        d.words_scroll(9);
+        assert_eq!(d.words_offset, 2);
+        d.words_scroll(-9);
+        assert_eq!(d.words_offset, 0);
     }
 }

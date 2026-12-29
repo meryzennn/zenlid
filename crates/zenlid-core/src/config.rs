@@ -115,8 +115,20 @@ section!(Audio {
     ignored_apps: Vec<String> = Vec::new(),
     show_artwork: bool = true,
     lyrics: bool = false,
+    /// Shows lyrics from LRCLIB, which gets the names and length of each song.
     online_lyrics: bool = false,
+    lyrics_closed: bool = false,
 });
+
+impl Audio {
+    /// Whether the media worker has to start again.
+    #[must_use]
+    pub fn restarts(&self, other: &Self) -> bool {
+        self.enabled != other.enabled
+            || self.ignored_apps != other.ignored_apps
+            || self.show_artwork != other.show_artwork
+    }
+}
 
 section!(Timer {
     enabled: bool = true,
@@ -151,7 +163,7 @@ section!(System {
 });
 
 section!(Weather {
-    enabled: bool = false,
+    enabled: bool = true,
     location_mode: String = "city".into(),
     city: Option<String> = None,
     lat: Option<f64> = None,

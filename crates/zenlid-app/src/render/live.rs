@@ -3,12 +3,15 @@ use super::{
     shelf::SHELF,
     system::SYSTEM,
     timer::TIMER,
-    r#type::Anchor::{End, Middle, Start},
+    r#type::Anchor::{self, End, Middle, Start},
     weather::WEATHER,
     *,
 };
 use crate::{
-    dashboard::{Action, BANNER, Control, Dashboard, LIST_TOP, ROW, SLIDE, TIMELINE, TRANSPORT},
+    dashboard::{
+        ASIDE_Y, Action, BANNER, Control, Dashboard, LIST_TOP, LYRIC_ROW, LYRICS_TOP, ROW, SLIDE,
+        TIMELINE, TRANSPORT, Words,
+    },
     media::Artwork,
     runtime::unix_now,
 };
@@ -16,12 +19,16 @@ use std::sync::Arc;
 use std::time::Instant;
 use zenlid_core::{
     Freshness, LimitAlertKind, LimitWindow, Meter, Notice, SessionNotice,
+    agents::Host,
+    lyrics::Lyrics,
     timer::Alarm,
     tokens::{Totals, compact_number},
 };
 
 const LINE: u32 = 0x333337;
 const SOFT: u32 = 0xcbcbd1;
+/// Words that are still to be sung.
+const REST: u32 = 0x77777d;
 const GOOD: u32 = 0x5fd38a;
 const CRITICAL: u32 = 0xff5a4f;
 const MARK: u32 = 0x24252a;
@@ -56,10 +63,20 @@ fn face_text(ms: Option<f32>) -> f32 {
     }
 }
 
-/// Claude keeps its own color while it works. Everything else has a fixed meaning.
+/// The sign and color of an agent.
+fn agent(host: Host) -> (Icon, u32) {
+    match host {
+        Host::Claude => (Icon::Claude, ACCENT),
+        Host::Codex => (Icon::Codex, CODEX),
+        Host::Antigravity => (Icon::Antigravity, ANTIGRAVITY),
+        Host::Omp => (Icon::Omp, OMP),
+    }
+}
+
+/// Agents keep their own color while they work. Everything else has a fixed meaning.
 fn state(row: zenlid_core::ClaudeRow) -> (&'static str, u32) {
     match row.status {
-        ClaudeStatus::Working => ("Working", ACCENT),
+        ClaudeStatus::Working => ("Working", agent(row.host).1),
         ClaudeStatus::Waiting => ("Needs you", ACCENT),
         ClaudeStatus::Done => ("Done", GOOD),
         ClaudeStatus::Failed => ("Failed", CRITICAL),
@@ -117,19 +134,20 @@ struct Announcement {
 fn announcement(d: &Dashboard, notice: &Notice) -> Announcement {
     let (title, detail, action, tone) = match notice {
         Notice::Session(SessionNotice::Permission { session, tool }) => {
+            let name = d.sessions.host(*session).short();
             let title = if *tool == Some(ClaudeTool::AskUserQuestion) {
-                "Claude needs an answer"
+                format!("{name} needs an answer")
             } else {
-                "Claude needs permission"
+                format!("{name} needs permission")
             };
             let mut detail = format!("{}   ·   {}", d.label(*session), request_label(*tool));
             if d.snapshot.waiting > 1 {
                 detail += &format!("   ·   {} waiting", d.snapshot.waiting);
             }
-            (title.into(), detail, "Review in Claude", ACCENT)
+            (title, detail, "Answer there", ACCENT)
         }
         Notice::Session(SessionNotice::Done { session, seconds }) => (
-            "Claude finished".into(),
+            format!("{} finished", d.sessions.host(*session).short()),
             format!(
                 "{}   ·   {}m {:02}s",
                 d.label(*session),
@@ -140,11 +158,11 @@ fn announcement(d: &Dashboard, notice: &Notice) -> Announcement {
             GOOD,
         ),
         Notice::Session(SessionNotice::Failed { session }) => (
-            "Claude stopped".into(),
+            format!("{} stopped", d.sessions.host(*session).short()),
             format!(
                 "{}   ·   {}",
                 d.label(*session),
-                d.sessions.failure(*session).unwrap_or("Claude error")
+                d.sessions.failure(*session).unwrap_or("Unknown error")
             ),
             "View",
             CRITICAL,
@@ -417,7 +435,7 @@ impl Renderer {
             "Paused"
         } else if !d.status.is_empty() {
             d.status
-        } else if d.page_enabled(Page::Agents) && d.config.claude.enabled && !d.connected {
+        } else if d.page_enabled(Page::Agents) && d.config.claude.enabled && !d.links.any() {
             "Not linked"
         } else {
             "Idle"
@@ -439,7 +457,12 @@ impl Renderer {
             self.cover(d, v.now, 12.0, 5.0, 22.0);
             self.equalizer([43.0, 16.0], GOOD, m.playing);
             let title = if m.title.is_empty() { &m.app } else { &m.title };
-            self.faded(d.fx.track(v.now), |s| {
+            let shown = d.fx.track(v.now).min(d.fx.line(v.now));
+            self.faded(shown, |s| {
+                if let Some(shown) = d.sung.clone() {
+                    s.sweep(d, v.now, shown, [70.0, 21.0], 172.0, (13.0, 600), Start);
+                    return;
+                }
                 let width = s.fonts.measure(title, 13.0, 600).ceil() + 1.0;
                 s.write(
                     [70.0, 21.0],
@@ -472,7 +495,7 @@ impl Renderer {
         if d.paused.is_some()
             || !d.status.is_empty()
             || !d.page_enabled(Page::Agents)
-            || !d.connected
+            || !d.links.any()
         {
             let label = if d.paused.is_some() {
                 "Paused"
@@ -481,7 +504,7 @@ impl Renderer {
             } else if !d.page_enabled(Page::Agents) {
                 "Settings"
             } else if d.config.claude.enabled {
-                "Connect Claude in Settings"
+                "Connect an agent"
             } else {
                 "Idle"
             };
@@ -502,6 +525,9 @@ impl Renderer {
             "five_hour" => Some(("5h", LimitWindow::FiveHour)),
             _ => None,
         };
+        // Limits belong to Claude's account, not to the other agents.
+        let host = row.map_or(Host::Claude, |r| r.host);
+        let meter = meter.filter(|_| host == Host::Claude);
         let limit = meter.and_then(|(name, window)| {
             let (text, color) = percent(d.meter(&window), unix_now())?;
             // The agent's own color marks a healthy meter here.
@@ -523,10 +549,12 @@ impl Renderer {
             .map(|i| format!("{}/{count}", i + 1));
         self.nudge(0.0, drop);
         self.faded(frame.text_alpha, |s| {
-            s.ring([265.0, 14.0], 6.0, ACCENT, d.working());
-            s.write([277.0, 18.0], 54.0, "Claude", (12.0, 650, WHITE), Start);
+            s.ring([265.0, 14.0], 6.0, agent(host).1, d.working());
+            let name = host.short();
+            s.write([277.0, 18.0], 80.0, name, (12.0, 650, WHITE), Start);
             let end = if index.is_some() { 391.0 } else { 417.0 };
-            s.write([end, 18.0], end - 322.0, &label, (12.0, 550, ink), End);
+            let left = 277.0 + s.fonts.measure(name, 12.0, 650) + 8.0;
+            s.write([end, 18.0], end - left, &label, (12.0, 550, ink), End);
             if let Some(index) = &index {
                 s.write([418.0, 18.0], 26.0, index, (12.0, 500, SOFT), End);
             }
@@ -534,15 +562,13 @@ impl Renderer {
         self.nudge(0.0, -drop);
     }
     fn live_body(&mut self, v: &View<'_>, d: &Dashboard, page: Page) {
-        if !d.page_enabled(page) || (page == Page::Agents && !d.connected) {
+        if !d.page_enabled(page) || (page == Page::Agents && !d.links.any()) {
             let title = if !d.status.is_empty() {
                 d.status
             } else if !d.page_enabled(page) {
                 "No pages enabled"
-            } else if !d.config.claude.enabled {
-                "Claude Code is off"
             } else {
-                "Claude Code is not connected"
+                "No agent is connected"
             };
             let hot = d.fx.hover(Action::Settings, v.now);
             let ink = if hot > 0.5 { WHITE } else { ACCENT };
@@ -591,13 +617,18 @@ impl Renderer {
             self.nudge(-dx, 0.0);
         }
     }
-    fn mark(&self, [x, y]: [f32; 2], radius: f32, spin: bool) {
-        self.card(
-            [x - radius, y - radius, x + radius, y + radius],
-            radius,
-            MARK,
-        );
-        self.ring([x, y], 8.0, ACCENT, spin);
+    /// The sign of an agent on a tile.
+    fn mark(&self, [x, y]: [f32; 2], radius: f32, host: Host) {
+        let (icon, tone) = agent(host);
+        let bounds = [x - radius, y - radius, x + radius, y + radius];
+        self.card(bounds, radius * 0.52, MARK);
+        self.icon(icon, [x, y], radius, self.ink(tone), 1.0);
+    }
+    /// A status that ends at `x`, with a ring in front that turns while the agent works.
+    fn status(&self, [x, y]: [f32; 2], text: &str, size: f32, color: u32, spin: bool) {
+        let left = x - self.fonts.measure(text, size, 600);
+        self.write([x, y], 200.0, text, (size, 600, color), End);
+        self.ring([left - 13.0, y - size * 0.36], size * 0.4, color, spin);
     }
     fn sessions(&self, v: &View<'_>, d: &Dashboard) {
         let turn = d.fx.card(v.now);
@@ -613,21 +644,22 @@ impl Renderer {
             self.nudge(0.0, drop);
             self.faded(face_text(ms), |s| {
                 let (status, color) = state(row);
-                s.mark([52.0, 92.0], 21.0, row.status == ClaudeStatus::Working);
+                let working = row.status == ClaudeStatus::Working;
+                s.mark([52.0, 92.0], 21.0, row.host);
                 s.write(
                     [86.0, 84.0],
                     220.0,
-                    "Claude Code",
+                    row.host.name(),
                     (17.0, 650, WHITE),
                     Start,
                 );
                 let label = d.label(row.number);
                 s.write([86.0, 107.0], 260.0, &label, (12.0, 500, MUTED), Start);
                 if let Some(time) = elapsed(row) {
-                    s.write([460.0, 84.0], 140.0, status, (14.0, 600, color), End);
+                    s.status([460.0, 84.0], status, 14.0, color, working);
                     s.write([460.0, 107.0], 110.0, &time, (13.0, 500, SOFT), End);
                 } else {
-                    s.write([460.0, 97.0], 140.0, status, (14.0, 600, color), End);
+                    s.status([460.0, 97.0], status, 14.0, color, working);
                 }
                 let pinned = d.pin == Some(row.number);
                 let hot = d.fx.hover(Action::Pin(row.number), v.now);
@@ -651,11 +683,13 @@ impl Renderer {
             self.glow([20.0, y - 19.0, 520.0, y + 19.0], hot);
             let (status, color) = state(*row);
             let working = row.status == ClaudeStatus::Working;
-            self.ring([35.0, y], 7.0, color, working);
-            self.write([55.0, y + 5.0], 118.0, "Claude", (13.0, 600, WHITE), Start);
+            let (icon, tone) = agent(row.host);
+            self.icon(icon, [37.0, y], 15.0, self.ink(tone), 1.0);
+            let name = row.host.name();
+            self.write([58.0, y + 5.0], 118.0, name, (13.0, 600, WHITE), Start);
             let label = d.label(row.number);
             self.write([180.0, y + 5.0], 180.0, &label, (12.0, 500, MUTED), Start);
-            self.write([450.0, y + 5.0], 86.0, status, (12.0, 500, color), End);
+            self.status([450.0, y + 5.0], status, 12.0, color, working);
             if let Some(time) = elapsed(*row) {
                 self.write([518.0, y + 5.0], 64.0, &time, (12.0, 500, SOFT), End);
             }
@@ -683,11 +717,12 @@ impl Renderer {
             42.0
         };
         let working = row.is_some_and(|r| r.status == ClaudeStatus::Working);
-        self.mark([x, 78.0], 18.0, working);
+        let host = row.map_or(Host::Claude, |r| r.host);
+        self.mark([x, 78.0], 18.0, host);
         self.write(
             [x + 29.0, 75.0],
             200.0,
-            "Claude Code",
+            host.name(),
             (16.0, 650, WHITE),
             Start,
         );
@@ -698,7 +733,13 @@ impl Renderer {
             Some(time) => format!("{status}  ·  {time}"),
             None => status.into(),
         };
-        self.write([516.0, 81.0], 190.0, &status, (14.0, 600, color), End);
+        self.status([516.0, 81.0], &status, 14.0, color, working);
+        if host != Host::Claude {
+            let note = "Usage and limits are only available for Claude Code.";
+            self.card([24.0, 113.0, 516.0, 114.0], 0.0, LINE);
+            self.write([24.0, 137.0], 492.0, note, (12.0, 500, MUTED), Start);
+            return;
+        }
 
         let session = d.front.and_then(|id| d.sessions.session_id(id));
         let amounts = [
@@ -851,31 +892,45 @@ impl Renderer {
             self.write([270.0, 150.0], 480.0, hint, (12.0, 500, MUTED), Middle);
             return;
         }
-        self.cover(d, v.now, 24.0, 49.0, 72.0);
+        self.cover(d, v.now, 20.0, 49.0, 72.0);
         // A new track rises into place. The controls below never move.
         let fresh = d.fx.track(v.now);
         let y = 5.0 * (1.0 - fresh);
         let action = |control| Action::Player(m.generation, control);
+        let end = d.aside().last().map_or(520.0, |(_, center)| center - 24.0);
+        let room = end - 110.0;
         let source_hot = d.fx.hover(action(Control::Cycle), v.now);
         self.faded(fresh, |s| {
             let title = if m.title.is_empty() { &m.app } else { &m.title };
-            s.write([114.0, 77.0 + y], 346.0, title, (19.0, 650, WHITE), Start);
-            // Many players only report the lowercase name of their executable.
-            let mut app = m.app.clone();
-            if let Some(first) = app.get_mut(..1) {
-                first.make_ascii_uppercase();
-            }
+            s.write([110.0, 79.0 + y], room, title, (19.0, 650, WHITE), Start);
             let line = if m.artist.is_empty() {
-                app
+                m.app.clone()
             } else {
-                format!("{}   ·   {app}", m.artist)
+                format!("{}   ·   {}", m.artist, m.app)
             };
             let ink = mix(MUTED, WHITE, source_hot);
-            s.write([114.0, 99.0 + y], 346.0, &line, (13.0, 500, ink), Start);
+            s.write([110.0, 101.0 + y], room, &line, (13.0, 500, ink), Start);
         });
-        if m.sources > 1 {
-            self.glow([471.0, 62.0, 513.0, 104.0], source_hot);
-            self.icon(Icon::Switch, [492.0, 83.0], 20.0, self.ink(MUSIC), 1.0);
+        for (button, x) in d.aside() {
+            let y = ASIDE_Y;
+            let hot = d.fx.hover(button, v.now);
+            self.glow([x - 18.0, y - 18.0, x + 18.0, y + 18.0], hot);
+            let (icon, ink) = match button {
+                Action::Lyrics if d.config.audio.online_lyrics => (Icon::Lyrics, MUSIC),
+                Action::Lyrics => (Icon::Lyrics, SOFT),
+                Action::Player(_, Control::Cycle) => (Icon::Switch, SOFT),
+                _ if m.muted => (Icon::Muted, MUSIC),
+                _ => (Icon::Speaker, SOFT),
+            };
+            self.icon(icon, [x, y], 19.0, self.ink(ink), 1.0);
+            if button == Action::Player(m.generation, Control::Mute)
+                && let Some(volume) = m.volume
+            {
+                self.faded(hot, |s| {
+                    let level = format!("{:.0}%", volume * 100.0);
+                    s.write([x, y + 31.0], 40.0, &level, (11.0, 500, SOFT), Middle);
+                });
+            }
         }
         if let Some(end) = m.seek_duration() {
             let pos = d.seek.unwrap_or_else(|| m.position(v.now)).clamp(0.0, end);
@@ -898,14 +953,14 @@ impl Renderer {
             let r = 5.0 + 1.5 * grown;
             self.card([x - r, 147.5 - r, x + r, 147.5 + r], r, WHITE);
             self.write(
-                [24.0, 152.0],
+                [20.0, 152.0],
                 48.0,
                 &timecode(pos),
                 (12.0, 550, SOFT),
                 Start,
             );
             let left = format!("−{}", timecode(end - pos));
-            self.write([516.0, 152.0], 56.0, &left, (12.0, 500, SOFT), End);
+            self.write([520.0, 152.0], 56.0, &left, (12.0, 500, SOFT), End);
         }
         for (control, x) in TRANSPORT {
             let enabled = d.control(control);
@@ -944,19 +999,101 @@ impl Renderer {
                 self.card([x - 1.5, 207.0, x + 1.5, 210.0], 1.5, MUSIC);
             }
         }
-        if let Some(volume) = m.volume {
-            let hot = d.fx.hover(action(Control::Mute), v.now);
-            self.glow([473.0, 174.0, 511.0, 212.0], hot);
-            let (icon, ink) = if m.muted {
-                (Icon::Muted, MUSIC)
-            } else {
-                (Icon::Speaker, SOFT)
-            };
-            self.icon(icon, [492.0, 193.0], 19.0, self.ink(ink), 1.0);
-            self.faded(hot, |s| {
-                let level = format!("{:.0}%", volume * 100.0);
-                s.write([469.0, 197.5], 40.0, &level, (12.0, 500, SOFT), End);
-            });
+        if d.config.audio.online_lyrics {
+            self.words(v, d);
+        }
+    }
+    fn words(&self, v: &View<'_>, d: &Dashboard) {
+        let base = |row: f32| LYRICS_TOP + LYRIC_ROW * row + 18.0;
+        let note = match (&d.track, &d.words) {
+            (None, _) if !d.unknown => "Waiting for the player…",
+            (None, _) => "No lyrics for this source",
+            (_, Words::Searching) => "Looking on LRCLIB.net…",
+            (_, Words::Offline) => "Lyrics unavailable. Zenlid will try again.",
+            (_, Words::Found(Lyrics::Missing)) => "No lyrics found",
+            (_, Words::Found(Lyrics::Instrumental)) => "Instrumental",
+            (_, Words::Found(Lyrics::Plain(lines))) => {
+                let visible = lines.iter().skip(d.words_offset).take(3);
+                for (row, line) in (0u8..).zip(visible) {
+                    let y = base(f32::from(row));
+                    self.write([270.0, y], 460.0, line, (14.0, 500, SOFT), Middle);
+                }
+                if lines.len() > 3 {
+                    // These lines have no times, so the wheel moves them.
+                    let track = LYRIC_ROW * 3.0 - 8.0;
+                    let thumb = (track * 3.0 / lines.len() as f32).max(12.0);
+                    let past = d.words_offset as f32 / (lines.len() - 3) as f32;
+                    let top = LYRICS_TOP + 4.0 + (track - thumb) * past;
+                    self.card([513.0, top, 516.0, top + thumb], 1.5, LINE);
+                }
+                return;
+            }
+            (_, Words::Found(Lyrics::Synced(lines))) => {
+                let moved = d.fx.line(v.now);
+                let end = lines.len() as i32;
+                for row in -2..=1 {
+                    let index = d.line.map_or(-1, |line| line as i32) + row;
+                    if !(0..end).contains(&index) {
+                        continue;
+                    }
+                    let y = base(row as f32 + 2.0 - moved);
+                    let text = lines[index as usize].text.as_str();
+                    let text = if text.is_empty() { "♪" } else { text };
+                    let (alpha, weight, rest) = match row {
+                        -2 => (1.0 - moved, 500, MUTED),
+                        -1 => (1.0, 500, mix(WHITE, MUTED, moved)),
+                        0 => (1.0, 650, mix(MUTED, WHITE, moved)),
+                        _ => (moved, 500, MUTED),
+                    };
+                    let line = Action::Line(d.audio.generation, index as usize);
+                    let ink = mix(rest, WHITE, d.fx.hover(line, v.now));
+                    self.faded(alpha, |s| {
+                        if row == 0 && !lines[index as usize].text.is_empty() {
+                            let (at, size) = ([270.0, y], (15.0, weight));
+                            s.sweep(d, v.now, 0..text.len(), at, 480.0, size, Middle);
+                        } else {
+                            s.write([270.0, y], 480.0, text, (15.0, weight, ink), Middle);
+                        }
+                    });
+                }
+                return;
+            }
+        };
+        let y = if d.wordless() { 244.0 } else { base(1.0) };
+        self.write([270.0, y], 480.0, note, (13.0, 500, MUTED), Middle);
+    }
+    /// Writes the line being sung. The color follows the singer from left to right.
+    #[expect(clippy::too_many_arguments, reason = "the same parts as `write`")]
+    fn sweep(
+        &self,
+        d: &Dashboard,
+        now: Instant,
+        shown: std::ops::Range<usize>,
+        at: [f32; 2],
+        width: f32,
+        (size, weight): (f32, u16),
+        anchor: Anchor,
+    ) {
+        let Some((text, from, to, part)) = d.sweep(shown, now) else {
+            return;
+        };
+        let measure = |end| self.fonts.measure(&text[..end], size, weight);
+        let (whole, start) = (measure(text.len()).min(width), measure(from));
+        let left = if anchor == Middle {
+            at[0] - whole / 2.0
+        } else {
+            at[0]
+        };
+        let edge = left + start + (measure(to) - start) * part;
+        self.write(at, width, text, (size, weight, REST), anchor);
+        // SAFETY: The clip is nested in the active draw batch and popped right after the text.
+        unsafe {
+            self.target.PushAxisAlignedClip(
+                &rect([left - 2.0, at[1] - size * 1.2, edge, at[1] + size * 0.5]),
+                D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+            );
+            self.write(at, width, text, (size, weight, WHITE), anchor);
+            self.target.PopAxisAlignedClip();
         }
     }
     fn cover(&mut self, d: &Dashboard, now: Instant, x: f32, y: f32, edge: f32) {

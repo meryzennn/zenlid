@@ -1,6 +1,7 @@
 //! The window never waits for files, child processes, COM or named pipes.
 use crate::{
     files::{self, Inspect, Look},
+    lyrics,
     media::{Media, MediaCommand, MediaSnapshot},
     quota::{Quota, QuotaCommand, QuotaUpdate},
     system,
@@ -25,14 +26,16 @@ use windows::{
     core::{PCWSTR, w},
 };
 use zenlid_core::{
+    agents::Links,
     chime,
     config::Config,
+    lyrics::{Lyrics, Track},
     system::Sample,
     timer::Timer,
     weather::{Forecast, Source},
 };
 use zenlid_hook::{
-    config, connection,
+    config, connection, links,
     pipe::{Listener, LiveEvent},
 };
 
@@ -50,6 +53,8 @@ pub enum Command {
     Select(Option<String>, Option<i64>),
     Quota(QuotaCommand),
     Media(u64, MediaCommand),
+    Lyrics(Track),
+    ShowLyrics(bool),
     Diagnostics(Diagnostics),
     SaveTimer(Timer),
     SaveShelf(Vec<String>),
@@ -88,11 +93,13 @@ pub fn unix_ms() -> i64 {
 }
 
 pub enum Change {
-    Config(Box<Config>, bool, &'static str),
+    Config(Box<Config>, Links, &'static str),
     Hook(LiveEvent, Instant),
     Limits(QuotaUpdate),
     Usage(UsageSnapshot),
     Audio(MediaSnapshot),
+    /// Nothing means that the attempt failed and will be repeated.
+    Lyrics(Track, Option<Lyrics>),
     Timer(Timer),
     Shelf(Vec<String>),
     Look(u64, Look),
@@ -172,7 +179,7 @@ fn store(dir: &std::path::Path, name: &str, value: &impl serde::Serialize) {
 
 fn run(rx: Receiver<Command>, out: Publisher) {
     let mut previous: Option<Config> = None;
-    let mut connected = false;
+    let mut linked = Links::default();
     let mut fallback = false;
     let mut visible = true;
     let mut art = 144;
@@ -183,6 +190,7 @@ fn run(rx: Receiver<Command>, out: Publisher) {
     // Dropping the handle ends the readings.
     let mut _monitor = None;
     let mut forecasts = None;
+    let mut words = None;
     let mut active = false;
     let mut selection = (None::<String>, None);
     let path = config::path().ok();
@@ -221,22 +229,28 @@ fn run(rx: Receiver<Command>, out: Publisher) {
             let online = enabled && profile.is_some() && connection::is_connected();
             fallback =
                 online && cfg.claude.statusline_fallback && connection::statusline_installed();
-            let restart = online != connected;
+            let mut now_linked = if cfg.agents.enabled && status.is_empty() && !cfg.read_only() {
+                links::connected()
+            } else {
+                Links::default()
+            };
+            now_linked.claude = online;
+            let restart = online != linked.claude;
             let restart_limits = restart
                 || previous.as_ref().is_none_or(|old| {
                     old.claude.cli_path != cfg.claude.cli_path
                         || old.claude.thresholds != cfg.claude.thresholds
                         || old.claude.statusline_fallback != cfg.claude.statusline_fallback
                 });
-            let restart_audio = previous.as_ref().is_none_or(|old| {
-                old.audio.enabled != cfg.audio.enabled
-                    || old.audio.ignored_apps != cfg.audio.ignored_apps
-                    || old.audio.show_artwork != cfg.audio.show_artwork
-            });
+            let restart_audio = previous
+                .as_ref()
+                .is_none_or(|old| old.audio.restarts(&cfg.audio));
             // Join old producers before publishing the configuration boundary. All earlier
             // messages are consumed before the UI clears profile-specific state.
-            if restart {
+            if now_linked != linked {
                 drop(listener.take());
+            }
+            if restart {
                 drop(scanner.take());
                 selection = (None, None);
                 active = false;
@@ -247,14 +261,14 @@ fn run(rx: Receiver<Command>, out: Publisher) {
             if restart_audio {
                 drop(media.take());
             }
-            connected = online;
+            linked = now_linked;
             if cfg.recovered {
                 status = "Damaged settings archived. Defaults restored.";
             }
             if cfg.read_only() {
                 status = "Newer settings version. Read only.";
             }
-            out.post(Change::Config(Box::new(cfg.clone()), connected, status));
+            out.post(Change::Config(Box::new(cfg.clone()), linked, status));
             // Saved state depends on the limits and lengths in the settings.
             if previous.is_none() {
                 let timer = saved("timer.json").and_then(|bytes| Timer::from_json(&bytes));
@@ -295,17 +309,16 @@ fn run(rx: Receiver<Command>, out: Publisher) {
                     let _ = fs::remove_file(dir.join("weather.json"));
                 }
             }
-            if let Some(profile) = profile.filter(|_| online) {
+            if linked.any() && listener.is_none() {
+                let p = out.clone();
+                listener =
+                    Listener::start_live(move |event| p.post(Change::Hook(event, Instant::now())))
+                        .ok();
                 if listener.is_none() {
-                    let p = out.clone();
-                    listener = Listener::start_live(move |event| {
-                        p.post(Change::Hook(event, Instant::now()))
-                    })
-                    .ok();
-                    if listener.is_none() {
-                        out.post(Change::Error("Claude event listener unavailable"));
-                    }
+                    out.post(Change::Error("Agent event listener unavailable"));
                 }
+            }
+            if let Some(profile) = profile.filter(|_| online) {
                 if scanner.is_none() {
                     let p = out.clone();
                     scanner =
@@ -329,6 +342,14 @@ fn run(rx: Receiver<Command>, out: Publisher) {
                         out.post(Change::Error("Limit updates unavailable"));
                     }
                 }
+            }
+            if !(cfg.audio.enabled && cfg.audio.online_lyrics) {
+                words = None;
+            } else if words.is_none() {
+                let p = out.clone();
+                words = Some(lyrics::start(move |track, found| {
+                    p.post(Change::Lyrics(track, found));
+                }));
             }
             if cfg.audio.enabled && media.is_none() {
                 let p = out.clone();
@@ -413,6 +434,20 @@ fn run(rx: Receiver<Command>, out: Publisher) {
             Command::Media(generation, cmd) => {
                 if let Some(m) = &media {
                     m.send_for(generation, cmd);
+                }
+            }
+            Command::ShowLyrics(on) => {
+                // If this fails, reading the settings again also takes the switch back.
+                let _ = config::load().and_then(|old| {
+                    let mut new = old.clone();
+                    new.audio.online_lyrics = on;
+                    config::save_if_unchanged(&old, &new)
+                });
+                reload = true;
+            }
+            Command::Lyrics(track) => {
+                if let Some(words) = &words {
+                    let _ = words.send(track);
                 }
             }
             Command::Quota(cmd) => {

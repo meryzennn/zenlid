@@ -29,14 +29,34 @@ impl Drop for Handle {
     }
 }
 
-/// Fetches a path from a host. Blocks for a few seconds at worst, so keep it off UI threads.
-/// Only a complete answer with status 200 counts, and redirects are not followed.
+pub struct Reply {
+    pub status: u32,
+    /// Seconds to wait before the next request.
+    pub retry_after: Option<u32>,
+    pub body: Vec<u8>,
+}
+
+/// Fetches a path from a host. Only a complete answer with status 200 counts.
 pub fn get(host: &str, path: &str) -> io::Result<Vec<u8>> {
+    let reply = request(host, path)?;
+    if reply.status != 200 {
+        return Err(io::Error::other(format!("status {}", reply.status)));
+    }
+    Ok(reply.body)
+}
+
+/// Blocks for a few seconds at worst, so keep it off UI threads. Redirects are not followed.
+pub fn request(host: &str, path: &str) -> io::Result<Reply> {
+    let agent = concat!(
+        "Zenlid/",
+        env!("CARGO_PKG_VERSION"),
+        " (https://github.com/meryzennn/zenlid)"
+    );
     // SAFETY: All strings are terminated and outlive the synchronous calls that read them.
     // Handles close in reverse order. Every buffer is passed with its own length.
     unsafe {
         let session = Handle::new(WinHttpOpen(
-            w!("Zenlid"),
+            &HSTRING::from(agent),
             WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
             PCWSTR::null(),
             PCWSTR::null(),
@@ -61,19 +81,21 @@ pub fn get(host: &str, path: &str) -> io::Result<Vec<u8>> {
         )?;
         WinHttpSendRequest(request.0, None, None, 0, 0, 0)?;
         WinHttpReceiveResponse(request.0, null_mut())?;
-        let mut status = 0u32;
-        let mut size = size_of::<u32>() as u32;
-        WinHttpQueryHeaders(
-            request.0,
-            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-            PCWSTR::null(),
-            Some((&raw mut status).cast()),
-            &mut size,
-            null_mut(),
-        )?;
-        if status != 200 {
-            return Err(io::Error::other(format!("status {status}")));
-        }
+        let number = |header| {
+            let mut value = 0u32;
+            let mut size = size_of::<u32>() as u32;
+            WinHttpQueryHeaders(
+                request.0,
+                header | WINHTTP_QUERY_FLAG_NUMBER,
+                PCWSTR::null(),
+                Some((&raw mut value).cast()),
+                &mut size,
+                null_mut(),
+            )
+            .map(|()| value)
+        };
+        let status = number(WINHTTP_QUERY_STATUS_CODE)?;
+        let retry_after = number(WINHTTP_QUERY_RETRY_AFTER).ok();
         let mut body = Vec::new();
         let mut chunk = [0u8; 8192];
         loop {
@@ -85,7 +107,11 @@ pub fn get(host: &str, path: &str) -> io::Result<Vec<u8>> {
                 &mut read,
             )?;
             if read == 0 {
-                return Ok(body);
+                return Ok(Reply {
+                    status,
+                    retry_after,
+                    body,
+                });
             }
             body.extend_from_slice(&chunk[..read as usize]);
             if body.len() > LIMIT {

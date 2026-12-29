@@ -642,6 +642,18 @@ Di Settings, pencarian asli `Bandung` memberi tiga hasil berbeda, memilih satu m
 
 Pemilik melaporkan cuaca belum muncul. Konfigurasinya menunjukkan Use Windows location menyala tetapi Show Weather mati. Memilih kota atau lokasi Windows kini sekaligus menyalakan Show Weather. Uji Settings pada build rilis memeriksa keduanya; Clippy dan tes Settings lulus.
 
+**B1 · Lirik (K35).** Build rilis MSVC, profil terisolasi, 96 DPI, pemutar buatan sendiri dengan file senyap dan permintaan asli ke LRCLIB. Teks lagu tidak dicatat di sini. Empat pergantian baris meleset 0–20 ms dari waktu di LRC terhadap posisi pemutar. Klik baris sebelumnya memindah lagu ke baris itu. Judul bergaya video dengan `(Official Video)` dan nama kanal VEVO menemukan lagu yang sama. Lagu tanpa lirik, instrumental, lirik tanpa waktu beserta gulirnya, dan notch tertutup dengan baris panjang tampil sesuai rancangan. Dengan alamat server yang sengaja salah, halaman menampilkan `Lyrics unavailable. Zenlid will try again.` Mematikan lirik menghentikan thread `zenlid-lyrics` tanpa memulai ulang musik. CPU 94 ms dalam 5 detik dengan panel terbuka; ini cek singkat. Sakelar tersimpan lewat Settings. Belum diuji: `Retry-After` dari server, Spotify, browser, 10 lagu untuk M03, dan DPI lain.
+
+**M01/M02 · Lagu dan pause terlambat.** Pemilik melaporkan judul dan tombol pause terlambat berubah. Dengan Rustify, objek sesi media Windows yang sudah lama dipegang tertinggal sekitar 10 detik untuk status, begitu juga kabar perubahan judulnya. Sesi dari `RequestAsync` baru sudah benar dalam 20–50 ms, dan `TryGetMediaPropertiesAsync` memberi judul baru dalam 148 ms. Zenlid kini membaca sesi baru setelah setiap kabar atau perintah, dan sekali per detik selama ada pemutar (5 detik jika tidak ada). Setelah klik Next, judul di notch berubah dalam 296 ms, sebelumnya 10.153 ms. Setelah pause dari notch, ikon play sudah tampil pada tangkapan 1,5 detik kemudian; perubahan gambar pertama terjadi pada 18 ms. Pause dan play dari luar notch terlihat setelah 601 dan 791 ms. Durasi dan posisi lagu tetap menunggu pemutar. Nama aplikasi tidak lagi memakai akhiran `.exe`. Satu pengukuran per kasus, bukan statistik; Spotify dan browser belum diukur.
+
+**X2/X3 · Codex, Antigravity dan omp (K37).** Build rilis, semua folder profil terisolasi. Codex CLI 0.180.0 dan omp 19.8.15 dijalankan sungguhan terhadap server model palsu di PC sendiri, tanpa akun: notch berubah ke Working saat prompt masuk dan kembali diam setelah sesi berakhir. Uji Codex memakai `--dangerously-bypass-hook-trust`; alur kepercayaan lewat `/hooks` belum diuji. Hook Antigravity dijalankan lewat `cmd.exe` dengan payload sesuai dokumentasinya, belum lewat aplikasinya: PreInvocation, pertanyaan dan kelanjutannya tampil benar, dan helper menjawab `{}`. Lima sesi dari empat agen tampil bersama dengan tanda dan warna masing-masing. Connect dan Disconnect diuji di Settings, dan hook agen lain tidak berubah pada tes. Belum diuji: permintaan izin nyata, subagent, Codex Desktop, serta Antigravity App dan IDE.
+
+**B1 · Karaoke.** Sebagian lagu di LRCLIB punya waktu tiap kata. Pada satu baris berisi lima kata, bagian terang mengikuti waktu kata, termasuk kata terakhir yang ditarik panjang. Lagu tanpa data itu memakai laju rata. CPU proses 188 ms dalam 6 detik saat lirik tampil di notch tertutup dan 234 ms dengan panel terbuka; ini cek singkat.
+
+**Tata letak Music.** Lirik, volume dan ganti sumber berada di kanan judul, sehingga lima tombol pemutar selalu simetris walau pemutar tidak memberi volume. Garis waktu berpusat di tombol putar dan semua tepi sejajar pada 20 DIP. Lagu tanpa lirik memakai panel 314 DIP. Ditinjau pada ukuran notch 125% dengan satu dan dua sumber; ikon volume terlihat benar dengan pemutar browser.
+
+**B1 · Sakelar lirik di notch.** Build rilis, profil terisolasi, 96 DPI, kursor asli di tombol. Satu klik membuka tiga baris, menyimpan `online_lyrics` dan memulai thread lirik; klik berikutnya membalik semuanya tanpa menutup panel. Lima klik cepat berakhir pada keadaan yang benar. Pada konfigurasi versi lebih baru, berkas tidak berubah. Settings yang sedang terbuka menolak menyimpan sampai Reload ditekan; perilaku lama ini tidak diuji ulang.
+
 ### Checklist menunggu pemilik
 
 - [ ] P0-02: catat angka dan waktu reset CLI serta Claude Desktop berdampingan. Pemilik sudah melaporkan cocok pada profil asli.
@@ -651,6 +663,7 @@ Pemilik melaporkan cuaca belum muncul. Konfigurasinya menunjukkan Use Windows lo
 - [ ] P0-05: monitor 60/100 Hz dan penilaian visual.
 - [ ] P0-06 dan A7: tentukan pengganti run satu jam B01–B03, yang tidak akan dijalankan sesuai [K23](KEPUTUSAN.md). Dua run B01 lama memakai binary sebelum perbaikan classifier.
 - [ ] H04: kabar izin dari host nyata sampai frame pertama serta koeksistensi terminal dan Desktop lokal.
+- [ ] M03: nyalakan lirik, putar 10 lagu, catat yang tidak pas atau tidak ditemukan.
 - [ ] M01–M02: pergantian sumber, latensi dan kontrol di Spotify desktop, YouTube Music dan aplikasi tanpa metadata.
 - [ ] A7: catat pemakaian harian 14 hari tanpa crash. Build dan simulasi tidak menggantikan pemakaian nyata. Pemakaian dengan akun asli dimulai 29 Desember 2026, jadi paling cepat selesai 12 Januari 2027.
 

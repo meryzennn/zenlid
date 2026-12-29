@@ -18,6 +18,7 @@ use zenlid_core::{
 };
 
 /// The first page ID. IDs of pages have no gaps.
+pub const MORE: i32 = 8;
 pub const TABS: i32 = 9;
 pub const GENERAL: i32 = 10;
 pub const AGENTS: i32 = 11;
@@ -96,6 +97,12 @@ pub const UP: i32 = 92;
 const LAST_UP: i32 = UP + 5;
 pub const DOWN: i32 = 98;
 pub const LAST_DOWN: i32 = DOWN + 5;
+const LYRICS: i32 = 104;
+const CLOSED_LYRICS: i32 = 105;
+/// One row per agent: its state, then the button that connects it.
+const LINK_STATE: i32 = 106;
+pub const LINK: i32 = 109;
+pub const LAST_LINK: i32 = LINK + 2;
 
 /// Tabs with a page, and the switch that turns each feature on.
 const PAGES: [(&str, &str, i32); 6] = [
@@ -174,12 +181,13 @@ const CONTROLS: &[Spec] = &[
     (0, TABS, Button, [10, 106, 172, 30], "Tabs"),
     (0, AGENTS, Button, [10, 138, 172, 30], "Agents"),
     (0, CLAUDE, Button, [10, 170, 172, 30], "Claude Code"),
-    (0, ALERTS, Button, [10, 202, 172, 30], "Alerts"),
-    (0, MUSIC, Button, [10, 234, 172, 30], "Music"),
-    (0, TIMER, Button, [10, 266, 172, 30], "Timer"),
-    (0, SHELF, Button, [10, 298, 172, 30], "Shelf"),
-    (0, SYSTEM, Button, [10, 330, 172, 30], "System"),
-    (0, WEATHER, Button, [10, 362, 172, 30], "Weather"),
+    (0, MORE, Button, [10, 202, 172, 30], "Other agents"),
+    (0, ALERTS, Button, [10, 234, 172, 30], "Alerts"),
+    (0, MUSIC, Button, [10, 266, 172, 30], "Music"),
+    (0, TIMER, Button, [10, 298, 172, 30], "Timer"),
+    (0, SHELF, Button, [10, 330, 172, 30], "Shelf"),
+    (0, SYSTEM, Button, [10, 362, 172, 30], "System"),
+    (0, WEATHER, Button, [10, 394, 172, 30], "Weather"),
     (0, ABOUT, Button, [10, 508, 172, 30], "About"),
     (0, HEADING, Label, [214, 20, 418, 26], "General"),
 
@@ -254,8 +262,23 @@ const CONTROLS: &[Spec] = &[
     (CLAUDE, SECTION, Label, section(391), "Status line"),
     (CLAUDE, FALLBACK, Toggle, row(409, 48), "Status line fallback\nOn Connect, only if no status line is installed"),
 
-    (ALERTS, SECTION, Label, section(64), "Claude activity"),
-    (ALERTS, PERMISSION, Toggle, row(82, 48), "Permission requested\nAnswer in Claude Code"),
+    (MORE, SECTION, Label, section(64), "Connections"),
+    (MORE, 0, Label, [228, 92, 270, 20], "Codex"),
+    (MORE, LINK_STATE, Label, [228, 112, 270, 18], ""),
+    (MORE, HINT, Label, [228, 130, 390, 18], "Run /hooks in Codex once to allow it"),
+    (MORE, LINK, Button, [514, 94, 104, 30], "Connect"),
+    (MORE, 0, Label, [228, 166, 270, 20], "Antigravity"),
+    (MORE, LINK_STATE + 1, Label, [228, 186, 270, 18], ""),
+    (MORE, HINT, Label, [228, 204, 390, 18], "Shows work and questions, but not permission requests"),
+    (MORE, LINK + 1, Button, [514, 168, 104, 30], "Connect"),
+    (MORE, 0, Label, [228, 240, 270, 20], "Oh My Pi (omp)"),
+    (MORE, LINK_STATE + 2, Label, [228, 260, 270, 18], ""),
+    (MORE, HINT, Label, [228, 278, 390, 18], "Starts to report in the next session"),
+    (MORE, LINK + 2, Button, [514, 242, 104, 30], "Connect"),
+    (MORE, SECTION, Label, section(318), "Prompts, answers and commands never reach the notch."),
+
+    (ALERTS, SECTION, Label, section(64), "Agent activity"),
+    (ALERTS, PERMISSION, Toggle, row(82, 48), "Permission requested\nAnswer in the agent itself"),
     (ALERTS, DONE, Toggle, row(130, 38), "Work completed"),
     (ALERTS, 0, Label, [228, 178, 280, 20], "Minimum work time (seconds)"),
     (ALERTS, MINIMUM, Edit, [530, 173, 88, 30], ""),
@@ -278,10 +301,13 @@ const CONTROLS: &[Spec] = &[
     (MUSIC, SECTION, Label, section(64), "Playback"),
     (MUSIC, AUDIO, Toggle, row(82, 48), "Show Music\nSee and control what Windows is playing"),
     (MUSIC, ARTWORK, Toggle, row(130, 48), "Album artwork\nUses the cover from the current player"),
-    (MUSIC, SECTION, Label, section(190), "Sources"),
-    (MUSIC, 0, Label, [228, 221, 124, 20], "Ignored apps"),
-    (MUSIC, HINT, Value, [362, 221, 256, 20], "One app name or ID per line"),
-    (MUSIC, IGNORE, List, [228, 248, 390, 158], ""),
+    (MUSIC, SECTION, Label, section(190), "Lyrics"),
+    (MUSIC, LYRICS, Toggle, row(208, 48), "Show lyrics\nSends the title, artist, album and length to LRCLIB.net"),
+    (MUSIC, CLOSED_LYRICS, Toggle, row(256, 48), "Lyrics in the closed notch\nShows the words being sung in place of the title"),
+    (MUSIC, SECTION, Label, section(316), "Sources"),
+    (MUSIC, 0, Label, [228, 347, 124, 20], "Ignored apps"),
+    (MUSIC, HINT, Value, [362, 347, 256, 20], "One app name or ID per line"),
+    (MUSIC, IGNORE, List, [228, 374, 390, 72], ""),
 
     (TIMER, SECTION, Label, section(64), "Focus and countdown"),
     (TIMER, COUNTDOWN, Toggle, row(82, 48), "Show Timer\nTurning this off also stops a running timer"),
@@ -327,13 +353,13 @@ const CONTROLS: &[Spec] = &[
     (ABOUT, SECTION, Label, section(64), "Application"),
     (ABOUT, 0, Label, [228, 95, 210, 20], "Zenlid for Windows"),
     (ABOUT, 0, Value, [460, 95, 158, 20], env!("CARGO_PKG_VERSION")),
-    (ABOUT, HINT, Label, [228, 117, 390, 18], "License not yet selected"),
+    (ABOUT, HINT, Label, [228, 117, 390, 18], "Free and open source under the MIT License"),
     (ABOUT, RELEASES, Button, [228, 144, 146, 30], "Updates on GitHub"),
     (ABOUT, LOGS, Button, [382, 144, 146, 30], "Open logs folder"),
     (ABOUT, SECTION, Label, section(200), "Data sources"),
     (ABOUT, 0, Label, [228, 231, 390, 20], "Where the numbers come from"),
     (ABOUT, HINT, Label, [228, 257, 390, 56], "Claude Code supplies session events and usage limits. Token counts come from local logs. API cost estimates use Anthropic’s published rates."),
-    (ABOUT, HINT, Label, [228, 319, 390, 62], "Windows supplies media controls and artwork. Weather data by Open-Meteo.com, licensed under CC BY 4.0. Zenlid does not send diagnostics automatically."),
+    (ABOUT, HINT, Label, [228, 319, 390, 62], "Windows supplies media controls and artwork. Lyrics by LRCLIB.net. Weather by Open-Meteo.com, licensed under CC BY 4.0. Zenlid does not send diagnostics automatically."),
 
     (0, MESSAGE, Label, [214, 502, 228, 44], "Loading settings…"),
     (0, RELOAD, Button, [454, 510, 82, 32], "Reload"),
@@ -354,12 +380,14 @@ const GROUPS: &[Group] = &[
     (CLAUDE, 82, 198, &[]),
     (CLAUDE, 228, 379, &[]),
     (CLAUDE, 409, 457, &[]),
+    (MORE, 82, 304, &[156, 230]),
     (ALERTS, 82, 248, &[130, 168, 208]),
     (ALERTS, 278, 398, &[318, 358]),
     (DISPLAY, 82, 170, &[126]),
     (DISPLAY, 200, 354, &[]),
     (MUSIC, 82, 178, &[130]),
-    (MUSIC, 208, 420, &[]),
+    (MUSIC, 208, 304, &[256]),
+    (MUSIC, 334, 460, &[]),
     (TIMER, 82, 130, &[]),
     (TIMER, 160, 368, &[200, 240, 280, 320]),
     (SHELF, 82, 218, &[130, 170]),
@@ -496,7 +524,7 @@ impl Form {
         for (hwnd, page, id, _, _) in self.widgets() {
             // SAFETY: Each control belongs to this UI thread. USERDATA holds only a selection flag.
             unsafe {
-                if (TABS..=ABOUT).contains(&id) {
+                if (MORE..=ABOUT).contains(&id) {
                     SetWindowLongPtrW(hwnd, GWLP_USERDATA, isize::from(id == selected));
                     let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(hwnd), None, true);
                 }
@@ -518,7 +546,7 @@ impl Form {
         for (hwnd, _, id, kind, _) in self.widgets() {
             let enabled = match kind {
                 Label | Value | Readout => continue,
-                Button if (TABS..=ABOUT).contains(&id) => true,
+                Button if (MORE..=ABOUT).contains(&id) => true,
                 Button if matches!(id, UP | LAST_DOWN) => false,
                 Button if matches!(id, LOGS | RELEASES | GUIDE | RELOAD) => !busy,
                 _ => !busy && writable && (id != STARTUP || startup_known),
@@ -528,6 +556,24 @@ impl Form {
                 let _ = EnableWindow(hwnd, enabled);
             }
         }
+    }
+
+    /// Whether each of the other agents was found, and whether it is connected.
+    pub fn links(&self, states: [(bool, bool); 3]) {
+        for (row, (found, connected)) in (0..).zip(states) {
+            let state = match (found, connected) {
+                (_, true) => "Connected",
+                (true, false) => "Not connected",
+                (false, false) => "Not found on this PC",
+            };
+            self.set(LINK_STATE + row, state);
+            let action = if connected { "Disconnect" } else { "Connect" };
+            self.set(LINK + row, action);
+        }
+    }
+
+    pub fn is_linked(&self, id: i32) -> bool {
+        self.text(id) == "Disconnect"
     }
 
     pub fn set(&self, id: i32, value: &str) {
@@ -697,10 +743,6 @@ impl Form {
         .into();
         weather.city = (!city.is_empty()).then_some(city);
         (weather.lat, weather.lon) = position.unzip();
-        if weather.enabled && weather.source().is_none() {
-            let reason = "Pick a city, enter coordinates or use Windows location.";
-            return Err((CITY, reason.into()));
-        }
         Ok(())
     }
 
@@ -739,6 +781,8 @@ impl Form {
             (RESET, notify.reset),
             (AUDIO, cfg.audio.enabled && shown("music")),
             (ARTWORK, cfg.audio.show_artwork),
+            (LYRICS, cfg.audio.online_lyrics),
+            (CLOSED_LYRICS, cfg.audio.lyrics_closed),
             (COUNTDOWN, cfg.timer.enabled && shown("timer")),
             (AUTO_NEXT, cfg.timer.auto_next),
             (SHOW_SHELF, cfg.shelf.enabled && shown("shelf")),
@@ -904,6 +948,8 @@ impl Form {
         cfg.display.offset_top = number(OFFSET, "Distance from top", 0, 120)?;
         cfg.audio.enabled = on("music", AUDIO, original.audio.enabled);
         cfg.audio.show_artwork = self.checked(ARTWORK);
+        cfg.audio.online_lyrics = self.checked(LYRICS);
+        cfg.audio.lyrics_closed = self.checked(CLOSED_LYRICS);
         cfg.timer.enabled = on("timer", COUNTDOWN, original.timer.enabled);
         cfg.timer.focus_min = number(FOCUS, "Focus", 5, 120)?;
         cfg.timer.short_break_min = number(SHORT_BREAK, "Short break", 1, 30)?;

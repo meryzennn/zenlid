@@ -74,7 +74,7 @@ Untuk H04 gunakan jam monoton yang dapat dibandingkan antarproses pada mesin yan
 | X07 | Antigravity Stop dengan fullyIdle false, lalu true, pembatalan dan error | Background tidak memicu Done. Setiap alasan akhir dibedakan |
 | X08 | Persen tersisa, jumlah tersisa, login tanpa kuota dan sumber tak dikenal | Tidak mencampur jumlah dan persen. Status agen tetap tampil |
 | X09 | Lagu A → B → C, cover B terlambat, cover kosong dan dua lagu satu album | C tidak memakai cover usang. Tidak ada pencarian gambar web |
-| X10 | Spotify, browser ambigu dan media lokal berizin | Tidak ada permintaan keluar untuk lirik Spotify atau sumber ambigu. Mode lokal tetap berfungsi |
+| X10 | Lirik mati, Spotify, browser dan sumber tanpa artis | Tidak ada permintaan keluar saat lirik mati atau data lagu kurang (K35) |
 | X11 | Pause, offset ±0,5 detik, seek, rate 1,5× dan 20 rotasi kartu | Baris sesuai timeline dan cover tetap stabil. Ukur galat dengan acuan sendiri |
 | X12 | Tiga provider, media aktif dan monitor 165 Hz | Catat CPU, RAM, handle dan interval present untuk Zenlid dan proses tambahan. Bandingkan B01–B03, sertakan total |
 

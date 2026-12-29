@@ -492,16 +492,16 @@ Selesai kalau ganti lagu tampil di bawah 1 detik, dan kontrol yang didukung berf
 
 **Lirik**
 
-- Utamakan LRC lokal yang berhak digunakan dengan sumber yang mengizinkan. Spotify memakai petunjuk `View lyrics in Spotify`. Tahan sinkronisasi eksternal untuk Spotify dan sumber ambigu. [Riset musik dan lirik](docs/MUSIK-DAN-LIRIK.md) menjelaskan batas sumber.
-- LRCLIB hanya kandidat untuk materi dan integrasi yang mengizinkan setelah peninjauan hak serta aktivasi pengguna. Cocokkan judul, artis, album dan durasi. Toleransi 2 detik tidak membuktikan versi lagu cocok.
-- Coba judul asli lebih dahulu. Pertahankan penanda versi rekaman seperti Live, Remix atau Remaster. Hindari pilihan otomatis bila ambigu.
-- Tampil di halaman Music: baris sebelumnya redup, baris sekarang tebal, baris berikutnya redup. Ikon lirik membuka tampilan penuh 7 baris.
+- Dikerjakan lebih awal atas arahan pemilik (K35) dan mati secara bawaan. Sumbernya LRCLIB untuk semua pemutar, termasuk Spotify. [Riset musik dan lirik](docs/MUSIK-DAN-LIRIK.md) menjelaskan batas dan risikonya. LRC lokal belum ada.
+- Cocokkan judul, artis, album dan durasi. Toleransi 2 detik tidak membuktikan versi lagu cocok. Lagu tanpa artis atau durasi tidak dicari.
+- Coba judul asli lebih dahulu, lalu tanpa album, lalu tanpa catatan unggahan seperti `(Official Video)`. Pertahankan penanda versi rekaman seperti Live, Remix atau Remaster.
+- Tampil di halaman Music: baris sebelumnya redup, baris sekarang tebal, baris berikutnya redup. Opsi kedua menampilkan kata yang sedang dinyanyikan di notch tertutup; baris panjang dibagi per potongan. Belum ada: ikon lirik yang membuka tampilan penuh 7 baris.
 - Perpindahan baris bergeser 250 ms dan pas dengan suara, meleset maksimal 200 ms.
 - Klik satu baris untuk loncat ke bagian itu, kalau app mendukung geser posisi.
-- Setelan geser waktu per lagu, dari -5 sampai +5 detik, disimpan.
+- Belum ada: setelan geser waktu per lagu, dari -5 sampai +5 detik, disimpan.
 - Hanya ada lirik biasa: tampilkan sebagai teks yang bisa digulir, tanpa sorotan. Tidak ada: `No lyrics found`. Lagu instrumental: `Instrumental`.
-- Jika penyimpanan diizinkan, batasi cache disk hingga 20 MB. Hasil kosong dicoba lagi setelah 7 hari.
-- Hanya untuk sumber yang diizinkan, batasi data pencocokan ke judul, artis, album dan durasi. Jangan mengirim metadata Spotify untuk pencarian lirik.
+- Lirik hanya disimpan di memori untuk 32 lagu terakhir. Izin menyimpannya di disk belum jelas.
+- Kirim hanya judul, artis, album dan durasi.
 
 **Pomodoro dan timer**
 
@@ -633,11 +633,11 @@ Contoh `config.json` lintas versi. [USUL] Lirik daring awalnya mati sampai pengg
     "show_cost": true
   },
   "tabs": { "order": ["agents", "music", "timer", "shelf", "tasks", "system"], "hidden": [] },
-  "audio": { "enabled": true, "ignored_apps": [], "show_artwork": true, "lyrics": false, "online_lyrics": false },
+  "audio": { "enabled": true, "ignored_apps": [], "show_artwork": true, "lyrics": false, "online_lyrics": false, "lyrics_closed": false },
   "timer": { "enabled": true, "focus_min": 25, "short_break_min": 5, "long_break_min": 15, "rounds": 4, "auto_next": false, "sound": true },
   "shelf": { "enabled": true, "max_items": 30, "remove_after_drag": false },
   "system": { "enabled": true, "cards": ["cpu", "ram", "gpu", "disk"], "drives": ["C:"] },
-  "weather": { "enabled": false, "location_mode": "city", "city": null, "lat": null, "lon": null, "unit": "c", "show_closed": false },
+  "weather": { "enabled": true, "location_mode": "city", "city": null, "lat": null, "lon": null, "unit": "c", "show_closed": false },
   "prayer": { "enabled": false, "method": "kemenag", "use_weather_location": true, "remind_minutes": 10 }
 }
 ```
@@ -781,7 +781,7 @@ Ukur biaya membuka panel, pergantian kartu dan refresh kuota secara terpisah. Ta
 | 10 sesi atau lebih | Panel menampilkan 5, lalu `+5 more` |
 | Dua sesi minta izin bersamaan | Antre, yang paling lama lebih dulu, dengan `1 of 2` |
 | Spotify ditutup saat lagu jalan | Sisi kiri kembali ke isi berikutnya dalam 2 detik |
-| Iklan atau podcast di Spotify | Tampilkan metadata yang tersedia. Jangan mencari lirik eksternal |
+| Iklan atau podcast di Spotify | Tampilkan metadata yang tersedia. Pencarian lirik biasanya berakhir dengan `No lyrics found` |
 | File di rak ada di drive yang dicabut | Redup dengan `Missing`, kembali normal saat drive terpasang |
 | GPU tidak punya penghitung PDH | Kartu GPU disembunyikan |
 | PC bangun dari tidur | Cek limit setelah 10 detik, hitung ulang semua waktu |
@@ -816,7 +816,7 @@ Ukur biaya membuka panel, pergantian kartu dan refresh kuota secara terpisah. Ta
 - Angka limit sama dengan `/usage` dan dengan app desktop.
 - Dua monitor dengan refresh rate berbeda, 165 Hz dan 100 Hz.
 - Layar penuh, monitor dicabut, PC tidur, dan skala 125% serta 150%.
-- Sinkronisasi pada 10 materi uji yang diizinkan dan uji tidak ada pencarian lirik untuk Spotify.
+- Sinkronisasi pada 10 materi uji yang diizinkan dan uji tidak ada pencarian saat lirik dimatikan.
 - Seret file masuk dan keluar dengan File Explorer, browser, Discord, dan VS Code.
 - Angka CPU, RAM, GPU, dan disk dibandingkan dengan Task Manager.
 - RAM dan CPU setelah 1 jam dan setelah 24 jam.
@@ -871,7 +871,7 @@ Syarat keluar Fase 0 awal tetap berlaku. Kegagalan adapter tambahan dicatat per 
 
 ### v0.5: harian
 
-- [ ] Lirik tersinkron untuk sumber yang mengizinkan. Spotify tetap pada fitur resminya sampai ada dasar integrasi.
+- [ ] Lirik tersinkron dari LRCLIB (K35). Sisa: geser waktu per lagu dan tampilan 7 baris.
 - [ ] Pomodoro dan timer.
 - [ ] Rak file.
 - [ ] Halaman System: CPU, RAM, GPU, disk.

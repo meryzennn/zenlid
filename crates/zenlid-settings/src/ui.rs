@@ -25,6 +25,7 @@ use windows::{
     core::{Error, HSTRING, PCWSTR, Result, w},
 };
 use zenlid_core::{
+    agents::Host,
     config::Config,
     weather::{Place, SEARCH_HOST, places, search_path},
 };
@@ -183,6 +184,16 @@ impl Settings {
                     "Refreshing hook status…",
                 );
             }
+            Ok(Outcome::Links(states, changed)) => {
+                self.form.links(states);
+                let message = match changed {
+                    Some((Host::Codex, true)) => "Connected. Run /hooks in Codex and trust Zenlid.",
+                    Some((_, true)) => "Connected. New sessions appear in the notch.",
+                    Some((_, false)) => "Disconnected.",
+                    None => "Each agent only reports after you connect it.",
+                };
+                self.form.set(form::MESSAGE, message);
+            }
             Ok(Outcome::Opened) => self.form.set(form::MESSAGE, "Opened in Windows."),
         }
         self.form.enable(
@@ -271,14 +282,16 @@ impl Settings {
                     unsafe { let _ = DestroyWindow(self.hwnd); }
                 }
             }
-            form::TABS..=form::ABOUT => {
-                let leaving_claude = self.page == form::CLAUDE && id != form::CLAUDE;
+            form::MORE..=form::ABOUT => {
+                let leaving = matches!(self.page, form::CLAUDE | form::MORE) && id != self.page;
                 self.page = id;
                 self.form.page(id);
                 if self.writable() {
                     if id == form::CLAUDE {
                         self.inspect(false);
-                    } else if leaving_claude {
+                    } else if id == form::MORE {
+                        self.start(Action::Links, "Checking the agents…");
+                    } else if leaving {
                         self.form.set(form::MESSAGE, "Save applies changes to the notch without restarting.");
                     }
                 }
@@ -289,6 +302,22 @@ impl Settings {
                     self.form.prefer_city();
                     self.show_places(Vec::new());
                     self.form.set(form::MESSAGE, "Save applies changes to the notch without restarting.");
+                }
+            }
+            form::LINK..=form::LAST_LINK if self.writable() => {
+                let host = Host::OTHERS[(id - form::LINK) as usize];
+                let name = host.name();
+                if self.form.is_linked(id) {
+                    if self.confirm(&format!("Remove Zenlid from {name}?")) {
+                        self.start(Action::Link(host, false), "Disconnecting…");
+                    }
+                } else if !self.current.as_ref().is_some_and(|cfg| cfg.agents.enabled) {
+                    self.form.set(form::MESSAGE, "Show Agents in the notch, then save before connecting.");
+                } else {
+                    let what = if host == Host::Omp { "extension" } else { "hooks" };
+                    if self.confirm(&format!("Install Zenlid’s passive {what} for {name}?\n\nZenlid learns when a session starts, waits or ends, and the name of its folder. It cannot answer or change anything.")) {
+                        self.start(Action::Link(host, true), "Connecting…");
+                    }
                 }
             }
             form::UP..=form::LAST_DOWN => self.form.move_tab(id),
@@ -478,9 +507,10 @@ pub fn run() -> Result<()> {
                 let id = GetDlgCtrlID(focus);
                 if matches!(
                     id,
-                    form::TABS
+                    form::MORE
                         ..=form::ABOUT
                             | form::UP..=form::LAST_DOWN
+                            | form::LINK..=form::LAST_LINK
                             | form::SAVE
                             | form::RELOAD
                             | form::CONNECT

@@ -143,6 +143,7 @@ enum WheelTarget {
     Volume,
     Timer,
     Shelf,
+    Words,
     Sessions,
     ClaudePages,
     Tabs,
@@ -2216,6 +2217,7 @@ fn test_notice_navigation(hwnd: HWND, state: &Notch) -> Result<()> {
 
     let set_claude = |number| {
         let row = zenlid_core::ClaudeRow {
+            host: zenlid_core::agents::Host::Claude,
             number,
             status: ClaudeStatus::Waiting,
             elapsed_seconds: None,

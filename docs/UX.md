@@ -6,7 +6,7 @@
 
 Buka [layar dan ukuran](../DESIGN.md) untuk meninjau komponen dan pratinjau.
 
-Tab Agents menampung kartu sesi Claude, Codex dan Antigravity. Satu tab ini menggantikan tab Claude lama. [Aturan rotasi](ANIMASI-KARTU.md) berlaku di dalam zona kartu, termasuk saat pointer menekan kartu di tengah transisi. [Aturan media](MUSIK-DAN-LIRIK.md) menentukan tampilan sampul, lirik dan fallback. Tiga baris lirik hanya untuk sumber yang memenuhi syarat.
+Tab Agents menampung kartu sesi Claude, Codex, Antigravity dan omp. Tiap agen punya tanda dan warna sendiri; tanda itu buatan sendiri, bukan logo. Detail untuk selain Claude hanya berisi status dan waktu, karena limit dan token milik akun Claude. Satu tab ini menggantikan tab Claude lama. [Aturan rotasi](ANIMASI-KARTU.md) berlaku di dalam zona kartu, termasuk saat pointer menekan kartu di tengah transisi. [Aturan media](MUSIK-DAN-LIRIK.md) menentukan tampilan sampul, lirik dan fallback. Tiga baris lirik muncul di bawah kontrol setelah diaktifkan. Jeda di bawah 5 detik tidak ditampilkan supaya baris berikutnya terlihat. Baris yang sedang dinyanyikan ada di tengah dan warnanya mengikuti kata dari kiri ke kanan. Lagu tanpa waktu per kata memakai laju rata. Tanpa animasi Windows, seluruh baris langsung terang. Pemutar yang tidak memberi durasi dalam 8 detik ditulis `No lyrics for this source`. dan klik baris lain memindah lagu ke sana. Tanpa waktu, roda mouse menggulir lirik. Notch tertutup kembali ke judul saat jeda. Ikon gelembung kutipan di kanan judul menyalakan atau mematikan lirik, sama dengan **Show lyrics** di Settings.
 
 ## Satu arah visual
 
@@ -90,7 +90,7 @@ Scroll pada daftar panjang, volume atau slider menang atas perpindahan halaman. 
 
 ### Settings
 
-Gunakan jendela native terpisah dengan sidebar berikon, judul bagian dan kartu yang mengelompokkan baris terkait. General, Display, Tabs, Agents, Claude Code, Alerts, Music, Timer, Shelf, System dan Weather ada di atas; About ada di bawah. Halaman Tabs memindah urutan dengan tombol Up dan Down, dan fokus mengikuti tab yang dipindah. Tampilkan hanya kategori yang berfungsi. Pertahankan satuan, nilai, pesan validasi, Reload dan Save. Kartu monitor menjelaskan bahwa Zenlid mengikuti monitor utama; diagram bukan pemilih monitor. Jangan tampilkan badge berbayar atau kontrol dari versi yang belum dibuat.
+Gunakan jendela native terpisah dengan sidebar berikon, judul bagian dan kartu yang mengelompokkan baris terkait. General, Display, Tabs, Agents, Claude Code, Other agents, Alerts, Music, Timer, Shelf, System dan Weather ada di atas; About ada di bawah. Halaman Tabs memindah urutan dengan tombol Up dan Down, dan fokus mengikuti tab yang dipindah. Tampilkan hanya kategori yang berfungsi. Pertahankan satuan, nilai, pesan validasi, Reload dan Save. Kartu monitor menjelaskan bahwa Zenlid mengikuti monitor utama; diagram bukan pemilih monitor. Jangan tampilkan badge berbayar atau kontrol dari versi yang belum dibuat.
 
 ### Warna, gerak dan aksesibilitas
 

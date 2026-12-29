@@ -34,7 +34,6 @@ use windows::{
 use zenlid_core::claude_settings::{Change, Installation, parse_version};
 
 const MAX_SETTINGS: u64 = 4 * 1024 * 1024;
-const BACKUP: &str = "settings.json.zenlid-backup-";
 
 /// Never fall back to another profile if an explicit override is invalid.
 pub fn profile_dir() -> Option<PathBuf> {
@@ -194,12 +193,12 @@ pub fn disconnect() -> io::Result<()> {
 }
 
 #[derive(PartialEq)]
-struct Snapshot {
+pub(crate) struct Snapshot {
     modified: u64,
-    bytes: Vec<u8>,
+    pub(crate) bytes: Vec<u8>,
 }
 
-fn snapshot(path: &Path) -> io::Result<Option<Snapshot>> {
+pub(crate) fn snapshot(path: &Path) -> io::Result<Option<Snapshot>> {
     let file = match fs::OpenOptions::new()
         .read(true)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
@@ -212,12 +211,12 @@ fn snapshot(path: &Path) -> io::Result<Option<Snapshot>> {
     };
     let metadata = file.metadata()?;
     if !metadata.is_file() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
-        return Err(io::Error::other("Claude settings must be a regular file."));
+        return Err(io::Error::other("Agent settings must be a regular file."));
     }
     let mut bytes = Vec::new();
     file.take(MAX_SETTINGS + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_SETTINGS {
-        return Err(io::Error::other("Claude settings exceed 4 MB."));
+        return Err(io::Error::other("Agent settings exceed 4 MB."));
     }
     Ok(Some(Snapshot {
         modified: metadata.last_write_time(),
@@ -259,14 +258,28 @@ fn private_stage(path: &Path) -> io::Result<fs::File> {
     }
 }
 
-fn backups(dir: &Path) -> io::Result<Vec<PathBuf>> {
+/// The file name with an addition, for files that belong beside it.
+fn beside(path: &Path, addition: &str) -> io::Result<PathBuf> {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| io::Error::other("Invalid settings path."))?;
+    Ok(path.with_file_name(format!("{name}.zenlid-{addition}")))
+}
+
+fn backups(path: &Path) -> io::Result<Vec<PathBuf>> {
+    let prefix = beside(path, "backup-")?;
+    let (Some(dir), Some(prefix)) = (path.parent(), prefix.file_name().and_then(|n| n.to_str()))
+    else {
+        return Ok(Vec::new());
+    };
     let mut paths = Vec::new();
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         if entry
             .file_name()
             .to_str()
-            .and_then(|name| name.strip_prefix(BACKUP))
+            .and_then(|name| name.strip_prefix(prefix))
             .is_some_and(|time| time.len() == 19 && time.bytes().all(|b| b.is_ascii_digit()))
             && entry.file_type()?.is_file()
         {
@@ -278,13 +291,29 @@ fn backups(dir: &Path) -> io::Result<Vec<PathBuf>> {
 }
 
 fn conflict() -> io::Error {
-    io::Error::other("Claude settings changed elsewhere. Reload before retrying.")
+    io::Error::other("The agent changed its settings meanwhile. Try again.")
 }
 
 fn update(path: &Path, helper: &Installation, change: Change) -> io::Result<()> {
+    rewrite(
+        path,
+        |input| helper.edit(input, change),
+        |current, before| {
+            matches!(change, Change::Disconnect) && helper.restores_exactly(current, before)
+        },
+    )
+}
+
+/// Replaces a settings file in one step and keeps the last three versions beside it.
+/// `restores` tells whether the backup only lacks what Zenlid added to the current file.
+pub(crate) fn rewrite(
+    path: &Path,
+    edit: impl Fn(&[u8]) -> io::Result<Option<Vec<u8>>>,
+    restores: impl Fn(&[u8], &[u8]) -> bool,
+) -> io::Result<()> {
     let original = snapshot(path)?;
     let input = original.as_ref().map_or(b"{}".as_slice(), |s| &s.bytes);
-    let Some(mut output) = helper.edit(input, change).map_err(|e| {
+    let Some(mut output) = edit(input).map_err(|e| {
         if e.kind() == io::ErrorKind::InvalidData {
             io::Error::new(e.kind(), format!("{e} Location: {}", path.display()))
         } else {
@@ -296,36 +325,32 @@ fn update(path: &Path, helper: &Installation, change: Change) -> io::Result<()> 
     };
     let dir = path
         .parent()
-        .ok_or_else(|| io::Error::other("Missing Claude profile."))?;
+        .ok_or_else(|| io::Error::other("Missing settings folder."))?;
     fs::create_dir_all(dir)?;
     let _lock = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .share_mode(0)
         .custom_flags(FILE_FLAG_DELETE_ON_CLOSE.0)
-        .open(dir.join("settings.json.zenlid-lock"))?;
-    let previous = backups(dir)?;
-    if matches!(change, Change::Disconnect) {
-        for backup in previous.iter().take(3) {
-            if let Some(saved) = snapshot(backup)?
-                && helper.restores_exactly(input, &saved.bytes)
-            {
-                output = saved.bytes;
-                break;
-            }
+        .open(beside(path, "lock")?)?;
+    let previous = backups(path)?;
+    for backup in previous.iter().take(3) {
+        if let Some(saved) = snapshot(backup)?
+            && restores(input, &saved.bytes)
+        {
+            output = saved.bytes;
+            break;
         }
     }
-    if output.len() as u64 > MAX_SETTINGS || helper.edit(&output, change)?.is_some() {
-        return Err(io::Error::other(
-            "Cannot safely apply the Claude settings change.",
-        ));
+    if output.len() as u64 > MAX_SETTINGS || edit(&output)?.is_some() {
+        return Err(io::Error::other("Cannot safely apply the settings change."));
     }
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(io::Error::other)?
         .as_nanos();
-    let stage = dir.join(format!("settings.json.zenlid-{stamp}.tmp"));
-    let backup = dir.join(format!("{BACKUP}{stamp:019}"));
+    let stage = beside(path, &format!("{stamp}.tmp"))?;
+    let backup = beside(path, &format!("backup-{stamp:019}"))?;
     let mut file = private_stage(&stage)?;
     let result = (|| {
         file.write_all(&output)?;
@@ -452,14 +477,14 @@ mod tests {
             let installed = fs::read(&path)?;
             assert!(helper.is_connected(&installed));
             assert!(helper.statusline_installed(&installed));
-            let saved = backups(&dir)?;
+            let saved = backups(&path)?;
             update(&path, &helper, CONNECT)?;
-            assert_eq!(backups(&dir)?, saved);
+            assert_eq!(backups(&path)?, saved);
             assert_eq!(fs::read(&path)?, installed);
             update(&path, &helper, Change::Disconnect)?;
             assert_eq!(fs::read(&path)?, original);
         }
-        assert_eq!(backups(&dir)?.len(), 3);
+        assert_eq!(backups(&path)?.len(), 3);
         fs::remove_dir_all(dir)
     }
 
@@ -500,7 +525,7 @@ mod tests {
         assert!(update(&path, &helper, CONNECT).is_err());
         drop(blocked);
         assert_eq!(fs::read(&path)?, b"{}");
-        assert!(backups(&dir)?.is_empty());
+        assert!(backups(&path)?.is_empty());
         fs::remove_dir_all(dir)
     }
 

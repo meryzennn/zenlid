@@ -38,7 +38,9 @@ use windows::{
     },
     core::{Error, HSTRING, PCWSTR, Result},
 };
-use zenlid_core::{ClaudeSessions, ClaudeSnapshot, DemoEvent, MAX_EVENT_BYTES, encode_claude_hook};
+use zenlid_core::{
+    ClaudeSessions, ClaudeSnapshot, DemoEvent, MAX_EVENT_BYTES, agents::Host, encode_hook,
+};
 
 use crate::{connection::profile_dir, user::user_sid};
 use zenlid_core::{LimitReport, LimitWindow, Reading, parse_status_line};
@@ -265,7 +267,7 @@ pub fn send_statusline(input: &[u8]) -> Result<()> {
     )
 }
 
-pub fn send_claude(event_counter: u64) -> Result<()> {
+pub fn send_hook(host: Host, event_counter: u64) -> Result<()> {
     use std::io::{self, IsTerminal, Read};
 
     let deadline = Instant::now() + HOOK_BUDGET;
@@ -285,7 +287,7 @@ pub fn send_claude(event_counter: u64) -> Result<()> {
         if input.len() > MAX_INPUT {
             return None;
         }
-        encode_claude_hook(&input, event_counter)
+        encode_hook(host, &input, event_counter)
     })
 }
 
@@ -599,7 +601,7 @@ mod tests {
                         let json = format!(
                             r#"{{"hook_event_name":"PermissionRequest","session_id":"s{i}"}}"#
                         );
-                        encode_claude_hook(json.as_bytes(), 1)
+                        encode_hook(Host::Claude, json.as_bytes(), 1)
                     })
                 })
             })
@@ -627,7 +629,8 @@ mod tests {
             deliver_claude(&first, Instant::now() + timeout, move || {
                 reading.send(()).unwrap();
                 blocked.recv_timeout(timeout).ok()?;
-                encode_claude_hook(
+                encode_hook(
+                    Host::Claude,
                     br#"{"hook_event_name":"UserPromptSubmit","session_id":"slow"}"#,
                     1,
                 )
@@ -635,7 +638,8 @@ mod tests {
         });
         started.recv_timeout(timeout).unwrap();
         deliver_claude(&name, Instant::now() + timeout, || {
-            encode_claude_hook(
+            encode_hook(
+                Host::Claude,
                 br#"{"hook_event_name":"PermissionRequest","session_id":"fast"}"#,
                 2,
             )

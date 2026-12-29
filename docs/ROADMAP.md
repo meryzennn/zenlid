@@ -15,8 +15,8 @@ Urutan lengkap dan kriteria per tugas ada di [panduan Fase 0](FASE-0.md). Sesuda
 | Urutan usulan | Hasil yang dicari | Bukti sebelum ditawarkan |
 | --- | --- | --- |
 | X1 | Identitas sesi induk dan rotasi sintetis | X01–X04 |
-| X2 | Claude dan Codex CLI, kemudian Desktop native | X05–X06 dan uji per build |
-| X3 | Antigravity App, CLI dan IDE | X07–X08 |
+| X2 | Claude dan Codex CLI, kemudian Desktop native. Status Codex CLI sudah dikerjakan (K37); Desktop belum diuji | X05–X06 dan uji per build |
+| X3 | Antigravity App, CLI dan IDE. Hook sudah dikerjakan (K37); belum diuji di aplikasinya | X07–X08 |
 | X4 | Artwork, pemisahan sumber dan waktu lirik | X09–X11 |
 | X5 | Pemakaian gabungan dan perluasan ke Gemini CLI atau Copilot CLI | X12 dan tinjauan kontrak per host |
 
@@ -40,7 +40,7 @@ Kirim versi uji hanya dengan halaman yang berfungsi. Target keluar mengikuti PRD
 
 | ID | Hasil kerja | Kondisi sebelum ditampilkan |
 | --- | --- | --- |
-| B1 | Lirik dari sumber yang mengizinkan dan offset | Pengaturan jaringan, atribusi, izin penggunaan sumber dan M03 |
+| B1 | Lirik. Sudah dikerjakan lebih awal atas arahan pemilik (K35) | Geser waktu per lagu, tampilan 7 baris dan M03 dengan 10 lagu belum selesai |
 | B2 | Pomodoro dan countdown. Sudah dikerjakan lebih awal atas arahan pemilik (K28, K31) | Pemulihan setelah tidur dan F01; PC belum ditidurkan sungguhan |
 | B3 | Shelf. Rak file sudah dikerjakan lebih awal atas arahan pemilik (K29) | Uji lintas aplikasi dan F02; browser, Discord dan VS Code belum diuji |
 | B4 | System. Sudah dikerjakan lebih awal atas arahan pemilik (K30) | Pengukuran hanya ketika terlihat dan F03; PC dengan dua GPU atau tanpa penghitung GPU belum diuji |
@@ -54,7 +54,7 @@ Anggaran diam tetap berlaku dengan semua fitur aktif. Fitur keputusan tetap mati
 
 - [ ] Tambah clipboard dengan penyimpanan terlindungi, Tasks, HUD, jadwal salat, indikator privasi, tema dan aksesibilitas. Jalankan F05–F07.
 - [ ] Evaluasi identitas paket dan izin notifikasi Windows. Catat bila ditunda sesuai PRD.
-- [ ] Putuskan lisensi, model distribusi, sertifikat dan dukungan. Periksa atribusi semua aset dan dependensi.
+- [ ] Lisensi MIT sudah dipilih (K36). Putuskan model distribusi, sertifikat dan dukungan. Periksa atribusi semua aset dan dependensi.
 - [ ] Uji instalasi per pengguna, pembaruan, rollback dan uninstall pada dua PC. Jalankan R01–R03, termasuk uji 24 jam.
 - [ ] Hasilkan installer, ZIP dan hash SHA-256 dari build yang sama. Sertakan perubahan, batasan yang diketahui dan langkah pemulihan.
 

@@ -118,13 +118,23 @@ impl Stream {
     }
 }
 
-pub(super) fn same_executable(name: &str, source: &str) -> bool {
-    fn stem(value: &str) -> &str {
-        match value.rsplit_once('.') {
-            Some((name, ext)) if ext.eq_ignore_ascii_case("exe") => name,
-            _ => value,
-        }
+fn stem(value: &str) -> &str {
+    match value.rsplit_once('.') {
+        Some((name, ext)) if ext.eq_ignore_ascii_case("exe") => name,
+        _ => value,
     }
+}
+
+/// The name to show for an app that may only be known by its file.
+pub(super) fn label(app: &str) -> String {
+    let mut name = stem(app.rsplit(['\\', '/']).next().unwrap_or(app)).to_owned();
+    if let Some(first) = name.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    name
+}
+
+pub(super) fn same_executable(name: &str, source: &str) -> bool {
     !name.is_empty() && stem(name).eq_ignore_ascii_case(stem(source))
 }
 
@@ -311,5 +321,14 @@ mod tests {
         ] {
             assert!(!stream.matches(id), "{id}");
         }
+    }
+
+    #[test]
+    fn labels_never_show_a_file_name() {
+        assert_eq!(label("Rustify.exe"), "Rustify");
+        assert_eq!(label(r"C:\Apps\spotify.EXE"), "Spotify");
+        assert_eq!(label("Media Player"), "Media Player");
+        assert_eq!(label("é.exe"), "é");
+        assert_eq!(label(""), "");
     }
 }

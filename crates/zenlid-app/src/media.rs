@@ -19,6 +19,7 @@ use windows::Media::Control::{
 };
 use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
 use windows::core::{Result, RuntimeType};
+use zenlid_core::lyrics::Track;
 
 pub use images::thumbnail;
 use player::Timeline;
@@ -54,6 +55,7 @@ pub struct MediaSnapshot {
     pub app: String,
     pub title: String,
     pub artist: String,
+    pub album: String,
     pub playing: bool,
     pub sources: usize,
     pub peak: f32,
@@ -80,6 +82,15 @@ impl MediaSnapshot {
 
     pub fn position(&self, now: Instant) -> f64 {
         self.timeline.map_or(0.0, |t| t.position(now))
+    }
+
+    /// When playback reaches that many seconds, unless it is paused.
+    pub fn reaches(&self, seconds: f64, now: Instant) -> Option<Instant> {
+        self.timeline?.reaches(seconds, now)
+    }
+
+    pub fn track(&self) -> Option<Track> {
+        Track::new(&self.title, &self.artist, &self.album, self.duration?)
     }
 }
 
@@ -118,7 +129,6 @@ impl Drop for Pending {
 #[derive(Clone, Copy)]
 enum Change {
     Sources,
-    Playback(u64),
     Metadata(u64),
     Timeline(u64),
 }
@@ -218,14 +228,23 @@ struct Worker {
     edge: u32,
     catalog: Option<Catalog>,
     access: Option<Job>,
-    reconnect: Instant,
+    /// A change arrived while an answer was on its way.
+    again: bool,
+    /// Take the position as it is, such as after sleep.
+    resync: bool,
+    probe_at: Instant,
+    /// A command was sent, so look more often until its effect is visible.
+    hurry: Instant,
     sources: Sources,
     selected: u64,
     selection: Option<Selection>,
     binding: Option<u64>,
     metadata: Option<Job>,
+    /// The request follows a reported change, so its answer counts even if it looks the same.
+    reread: bool,
+    /// The cover of this song was requested.
+    covered: bool,
     control: Option<Job>,
-    album: String,
     track: i32,
     track_duration: Option<f64>,
     icon: Option<Arc<Artwork>>,
@@ -247,14 +266,18 @@ impl Worker {
             edge: 72,
             catalog: None,
             access: None,
-            reconnect: Instant::now(),
+            again: false,
+            resync: false,
+            probe_at: Instant::now(),
+            hurry: Instant::now(),
             sources: Sources::default(),
             selected: 0,
             selection: None,
             binding: None,
             metadata: None,
+            reread: false,
+            covered: false,
             control: None,
-            album: String::new(),
             track: 0,
             track_duration: None,
             icon: None,
@@ -281,6 +304,9 @@ impl Worker {
             if self.visible && now >= scan {
                 self.scan();
                 scan = Instant::now() + Duration::from_secs(1);
+            }
+            if self.visible && now >= self.probe_at {
+                self.probe();
             }
             if self.retry.is_some_and(|at| at <= now) {
                 self.retry = None;
@@ -315,7 +341,7 @@ impl Worker {
                 }
             }
             let mut deadline = if self.visible {
-                scan
+                scan.min(self.probe_at)
             } else {
                 now + Duration::from_secs(3600)
             };
@@ -345,21 +371,31 @@ impl Worker {
                 }
                 Event::Manager(id, manager) if self.access.as_ref().is_some_and(|j| j.0 == id) => {
                     self.access = None;
-                    self.catalog = manager.map(|m| Catalog::new(m, &self.tx));
-                    self.refresh();
+                    if let Some(manager) = manager {
+                        self.refresh(manager);
+                    } else {
+                        self.probe_at = Instant::now() + Duration::from_secs(30);
+                    }
+                    if std::mem::take(&mut self.again) {
+                        self.probe();
+                    }
                 }
                 Event::Metadata(id, properties)
                     if self.metadata.as_ref().is_some_and(|j| j.0 == id) =>
                 {
                     self.metadata = None;
-                    self.properties(properties);
+                    if std::mem::take(&mut self.reread)
+                        || properties.as_ref().is_some_and(|p| self.outdated(p))
+                    {
+                        self.properties(properties);
+                    }
                 }
                 Event::Controlled(id, seek) if self.control.as_ref().is_some_and(|j| j.0 == id) => {
                     self.control = None;
                     if let Some(t) = seek {
                         player::apply_seek(&mut self.state, t);
                     }
-                    self.playback(false);
+                    self.probe();
                 }
                 Event::Opened(id, stream) => {
                     let tx = self.tx.clone();
@@ -386,52 +422,51 @@ impl Worker {
         if self.logo.as_ref().is_some_and(images::Request::expired) {
             self.logo = None;
         }
-        if self.catalog.is_none() && self.access.is_none() && Instant::now() >= self.reconnect {
-            self.reconnect = Instant::now() + Duration::from_secs(30);
-            self.access = Manager::RequestAsync().ok().and_then(|op| {
-                let id = ticket();
-                let tx = self.tx.clone();
-                op.when(move |m| {
-                    let _ = tx.send(Event::Manager(id, m.ok()));
-                })
-                .ok()?;
-                Some((id, Pending::new(move || op.Cancel())))
-            });
-        }
         self.sources.scan_audio(&self.ignored);
-        if self.catalog.as_ref().is_some_and(Catalog::needs_refresh) || self.sources.needs_refresh()
-        {
-            self.refresh();
-            self.playback(false);
-        } else {
-            self.choose();
-        }
+        self.choose();
         if self.metadata.as_ref().is_some_and(|j| j.1.expired()) {
             self.metadata = None;
-            self.properties(None);
-        }
-        if self
-            .selection
-            .as_ref()
-            .is_some_and(Selection::needs_refresh)
-        {
-            self.playback(false);
-            if self.metadata.is_none() {
-                self.request_metadata();
+            if std::mem::take(&mut self.reread) {
+                self.properties(None);
             }
         }
     }
 
+    /// Asks Windows for the current sessions. Those from an earlier answer, and their events,
+    /// can be ten seconds late for some players.
+    fn probe(&mut self) {
+        if self.access.is_some() {
+            self.again = true;
+            return;
+        }
+        let now = Instant::now();
+        let pause = if now < self.hurry {
+            120
+        } else if self.sources.players.is_empty() {
+            5000 // A new player is also reported by an event.
+        } else {
+            1000
+        };
+        self.probe_at = now + Duration::from_millis(pause);
+        self.access = Manager::RequestAsync().ok().and_then(|op| {
+            let id = ticket();
+            let tx = self.tx.clone();
+            op.when(move |m| {
+                let _ = tx.send(Event::Manager(id, m.ok()));
+            })
+            .ok()?;
+            Some((id, Pending::new(move || op.Cancel())))
+        });
+    }
+
     fn changed(&mut self, change: Change) {
+        // Becoming visible starts with a new look at everything.
+        if !self.visible {
+            return;
+        }
         match change {
-            Change::Sources => self.refresh(),
-            Change::Playback(key) => {
-                self.refresh();
-                if self.selected == key {
-                    self.playback(false);
-                }
-            }
-            Change::Timeline(key) if self.selected == key => self.playback(false),
+            Change::Sources => self.probe(),
+            Change::Timeline(key) if self.selected == key => self.probe(),
             Change::Metadata(key) if self.selected == key => {
                 self.retry = None;
                 self.request_metadata();
@@ -440,18 +475,23 @@ impl Worker {
         }
     }
 
-    fn refresh(&mut self) {
-        if let Some(catalog) = &self.catalog
-            && self
-                .sources
-                .refresh(catalog, &self.ignored, &self.tx)
-                .is_err()
+    fn refresh(&mut self, manager: Manager) {
+        if self
+            .sources
+            .refresh(&manager, &self.ignored, &self.tx)
+            .is_err()
         {
             self.catalog = None;
             self.sources.players.clear();
-            self.reconnect = Instant::now();
+        } else if self.catalog.is_none() {
+            self.catalog = Some(Catalog::new(manager, &self.tx));
         }
         self.choose();
+        let resync = std::mem::take(&mut self.resync);
+        self.playback(resync);
+        if self.metadata.is_none() && (self.state.playing || Instant::now() < self.hurry) {
+            self.read_metadata();
+        }
     }
 
     fn choose(&mut self) {
@@ -465,7 +505,6 @@ impl Worker {
             self.cover = None;
             self.previous = None;
             self.fingerprint = None;
-            self.album.clear();
             self.track = 0;
             self.track_duration = None;
             self.selected = key;
@@ -508,8 +547,8 @@ impl Worker {
     }
 
     fn playback(&mut self, reset: bool) {
-        if let Some(s) = &self.selection
-            && player::update(&s.session, &mut self.state, reset).is_err()
+        if let Some(p) = self.sources.player(self.selected)
+            && player::update(&p.session, &mut self.state, reset).is_err()
         {
             self.state.playing = false;
             self.state.toggle = false;
@@ -534,10 +573,9 @@ impl Worker {
                     }
                     self.visible = true;
                 }
-                self.reconnect = Instant::now();
                 self.sources.scan_audio(&self.ignored);
-                self.refresh();
-                self.playback(true);
+                self.resync = true;
+                self.probe();
                 if self.metadata.is_none() {
                     self.request_metadata();
                 }
@@ -560,7 +598,7 @@ impl Worker {
                 let Some(bound) = self.binding else { return };
                 let key = self.selected;
                 self.sources.scan_audio(&self.ignored);
-                self.refresh();
+                self.choose();
                 if self.selected == key
                     && let Some(stream) = self.sources.volume_target(key)
                     && stream.key == bound
@@ -570,12 +608,14 @@ impl Worker {
                 self.choose();
             }
             _ => {
-                if let Some(s) = &self.selection {
+                if let Some(p) = self.sources.player(self.selected) {
                     let id = ticket();
                     if let Some(op) =
-                        player::control(&s.session, &self.state, cmd, self.tx.clone(), id)
+                        player::control(&p.session, &self.state, cmd, self.tx.clone(), id)
                     {
                         self.control = Some((id, op));
+                        self.hurry = Instant::now() + Duration::from_millis(1500);
+                        self.probe_at = Instant::now();
                     }
                 }
             }
@@ -583,9 +623,23 @@ impl Worker {
     }
 
     fn request_metadata(&mut self) {
-        let Some(s) = &self.selection else { return };
+        if self.sources.player(self.selected).is_none() {
+            return;
+        }
         self.cover = None;
-        self.metadata = s.session.TryGetMediaPropertiesAsync().ok().and_then(|op| {
+        self.reread = true;
+        self.read_metadata();
+        if self.metadata.is_none() {
+            self.reread = false;
+            self.properties(None);
+        }
+    }
+
+    fn read_metadata(&mut self) {
+        let Some(p) = self.sources.player(self.selected) else {
+            return;
+        };
+        self.metadata = p.session.TryGetMediaPropertiesAsync().ok().and_then(|op| {
             let tx = self.tx.clone();
             let id = ticket();
             op.when(move |props| {
@@ -594,9 +648,14 @@ impl Worker {
             .ok()?;
             Some((id, Pending::new(move || op.Cancel())))
         });
-        if self.metadata.is_none() {
-            self.properties(None);
-        }
+    }
+
+    /// Whether an unprompted answer tells anything new.
+    fn outdated(&self, p: &Properties) -> bool {
+        self.state.title != text(p.Title())
+            || self.state.artist != text(p.Artist())
+            || self.state.album != text(p.AlbumTitle())
+            || (self.show_artwork && !self.covered && p.Thumbnail().is_ok())
     }
 
     fn properties(&mut self, props: Option<Properties>) {
@@ -624,20 +683,21 @@ impl Worker {
             .is_some_and(|(a, b)| (a - b).abs() > 2.0);
         if self.state.title != title
             || self.state.artist != artist
-            || self.album != album
+            || self.state.album != album
             || self.track != track
             || duration_changed
         {
             self.state.generation = ticket();
             self.control = None;
             self.previous = self.fingerprint.take();
+            self.covered = false;
             self.state.artwork.clone_from(&self.icon);
             if !self.state.title.is_empty() && !duration_changed {
                 self.state.obsolete = self.state.timeline.take();
             }
             self.state.title = title;
             self.state.artist = artist;
-            self.album = album;
+            self.state.album = album;
             self.track = track;
             self.playback(true);
         }
@@ -646,6 +706,7 @@ impl Worker {
             self.cover = props
                 .and_then(|p| p.Thumbnail().ok())
                 .and_then(|reference| images::Request::open(&reference, self.tx.clone()));
+            self.covered |= self.cover.is_some();
         }
         if self.state.title.is_empty() {
             self.choose();
@@ -668,10 +729,10 @@ impl Worker {
             images::app(id, self.edge, self.tx.clone())
         };
         if let Some((name, request)) = app {
-            self.state.app = name;
+            self.state.app = audio::label(&name);
             self.logo = request;
         } else {
-            self.state.app = stream.map_or(id, audio::Stream::name).to_owned();
+            self.state.app = audio::label(stream.map_or(id, audio::Stream::name));
         }
         if let Some(stream) = stream {
             self.icon = images::executable(&stream.path, self.edge).map(Arc::new);

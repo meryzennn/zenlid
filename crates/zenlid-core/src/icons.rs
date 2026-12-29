@@ -36,10 +36,15 @@ pub enum Icon {
     Snow,
     Storm,
     Fog,
+    Lyrics,
+    Claude,
+    Codex,
+    Antigravity,
+    Omp,
 }
 
 /// Every icon, in the order of its discriminant.
-pub const ALL: [Icon; 32] = [
+pub const ALL: [Icon; 37] = [
     Icon::Agents,
     Icon::Music,
     Icon::Settings,
@@ -72,6 +77,11 @@ pub const ALL: [Icon; 32] = [
     Icon::Snow,
     Icon::Storm,
     Icon::Fog,
+    Icon::Lyrics,
+    Icon::Claude,
+    Icon::Codex,
+    Icon::Antigravity,
+    Icon::Omp,
 ];
 
 #[derive(Clone, Copy)]
@@ -402,6 +412,70 @@ impl Icon {
                 Line(12.0, 16.5),
                 Move(12.0, 7.6),
                 Line(12.0, 7.7),
+            ]],
+            Self::Lyrics => &[
+                // A speech bubble with an opening quotation mark.
+                &[
+                    Move(6.0, 3.5),
+                    Line(18.0, 3.5),
+                    Arc(21.5, 7.0, 3.5, 3.5, false),
+                    Line(21.5, 14.0),
+                    Arc(18.0, 17.5, 3.5, 3.5, false),
+                    Line(11.5, 17.5),
+                    Line(7.0, 21.5),
+                    Line(7.0, 17.5),
+                    Line(6.0, 17.5),
+                    Arc(2.5, 14.0, 3.5, 3.5, false),
+                    Line(2.5, 7.0),
+                    Arc(6.0, 3.5, 3.5, 3.5, false),
+                    Close,
+                ],
+                &[
+                    Move(10.4, 7.6),
+                    Line(8.4, 10.8),
+                    Line(8.4, 12.8),
+                    Line(10.0, 12.8),
+                    Line(10.0, 10.8),
+                    Line(8.4, 10.8),
+                    Move(16.0, 7.6),
+                    Line(14.0, 10.8),
+                    Line(14.0, 12.8),
+                    Line(15.6, 12.8),
+                    Line(15.6, 10.8),
+                    Line(14.0, 10.8),
+                ],
+            ],
+            // Plain signs of our own that tell the agents apart, not their logos.
+            Self::Claude => &[&[
+                Move(12.0, 3.0),
+                Line(12.0, 21.0),
+                Move(4.2, 7.5),
+                Line(19.8, 16.5),
+                Move(4.2, 16.5),
+                Line(19.8, 7.5),
+            ]],
+            Self::Codex => &[&[
+                Move(5.0, 6.0),
+                Line(11.0, 12.0),
+                Line(5.0, 18.0),
+                Move(13.0, 18.0),
+                Line(20.0, 18.0),
+            ]],
+            Self::Antigravity => &[&[
+                Move(4.0, 17.0),
+                Line(12.0, 3.5),
+                Line(20.0, 17.0),
+                Move(9.0, 20.5),
+                Line(15.0, 20.5),
+            ]],
+            Self::Omp => &[&[
+                Move(4.0, 7.0),
+                Line(20.0, 7.0),
+                Move(8.5, 7.0),
+                Line(8.5, 19.0),
+                Move(15.5, 7.0),
+                Line(15.5, 16.5),
+                Line(18.0, 19.0),
             ]],
             Self::Timer => &[&[
                 Move(12.0, 7.0),

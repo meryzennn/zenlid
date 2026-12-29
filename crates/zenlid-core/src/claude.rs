@@ -5,11 +5,16 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::MAX_EVENT_BYTES;
+use crate::{
+    MAX_EVENT_BYTES,
+    agents::{Antigravity, Host, Links},
+};
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 enum Event {
     UserPromptSubmit,
+    /// Starts a turn unless one is already running. Never sent by Claude Code.
+    Invocation,
     PreToolUse,
     PostToolUse,
     PostToolUseFailure,
@@ -65,12 +70,13 @@ pub enum ClaudeTool {
 impl ClaudeTool {
     fn from_hook(event: &Event, name: Option<&str>) -> Option<Self> {
         match (event, name?) {
-            (Event::PreToolUse | Event::PermissionRequest, "AskUserQuestion") => {
-                Some(Self::AskUserQuestion)
-            }
+            (
+                Event::PreToolUse | Event::PermissionRequest,
+                "AskUserQuestion" | "request_user_input",
+            ) => Some(Self::AskUserQuestion),
             (Event::PermissionRequest, "Bash") => Some(Self::Bash),
             (Event::PermissionRequest, "Read") => Some(Self::Read),
-            (Event::PermissionRequest, "Edit") => Some(Self::Edit),
+            (Event::PermissionRequest, "Edit" | "apply_patch") => Some(Self::Edit),
             (Event::PermissionRequest, "Write") => Some(Self::Write),
             _ => None,
         }
@@ -91,6 +97,8 @@ struct Message<'a> {
     event: Event,
     session_id: &'a str,
     entrypoint: EntryPoint,
+    #[serde(default, skip_serializing_if = "is_claude")]
+    host: Host,
     #[serde(skip_serializing_if = "Option::is_none")]
     agent_id: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -101,6 +109,10 @@ struct Message<'a> {
     project: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     failure: Option<Failure>,
+}
+
+fn is_claude(host: &Host) -> bool {
+    *host == Host::Claude
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -119,7 +131,7 @@ impl Failure {
             Self::Authentication => "Authentication error",
             Self::Server => "Service unavailable",
             Self::Billing => "Billing error",
-            Self::Other => "Claude error",
+            Self::Other => "Unknown error",
         }
     }
 }
@@ -154,8 +166,15 @@ fn valid_source(event: Event, agent_id: Option<&str>) -> bool {
 }
 
 /// Keep at most a single validated folder name, never a path or free-form error.
-pub fn encode_claude_hook(input: &[u8], event_counter: u64) -> Option<Vec<u8>> {
-    let hook: Hook<'_> = serde_json::from_str(std::str::from_utf8(input).ok()?).ok()?;
+pub fn encode_hook(host: Host, input: &[u8], event_counter: u64) -> Option<Vec<u8>> {
+    let translated;
+    let mut input = std::str::from_utf8(input).ok()?;
+    if host == Host::Antigravity {
+        let event: Antigravity = serde_json::from_str(input).ok()?;
+        translated = event.translate()?.to_string();
+        input = &translated;
+    }
+    let hook: Hook<'_> = serde_json::from_str(input).ok()?;
     let event = hook.hook_event_name;
     if !valid_id(hook.session_id) || !valid_source(event, hook.agent_id) {
         return None;
@@ -174,6 +193,7 @@ pub fn encode_claude_hook(input: &[u8], event_counter: u64) -> Option<Vec<u8>> {
         event,
         session_id: hook.session_id,
         entrypoint: EntryPoint::Unknown,
+        host,
         agent_id: hook.agent_id,
         tool,
         notification_type,
@@ -216,6 +236,7 @@ pub enum ClaudeStatus {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClaudeRow {
+    pub host: Host,
     pub number: u64,
     pub status: ClaudeStatus,
     pub tool: Option<ClaudeTool>,
@@ -284,6 +305,7 @@ struct Agent {
 }
 
 struct Session {
+    host: Host,
     id: Box<str>,
     project: Option<Box<str>>,
     failure: Option<Failure>,
@@ -396,6 +418,7 @@ impl Session {
             ClaudeStatus::Waiting | ClaudeStatus::Idle => None,
         };
         ClaudeRow {
+            host: self.host,
             number: self.number,
             status,
             tool,
@@ -408,6 +431,7 @@ impl Session {
 }
 
 struct EndedSession {
+    host: Host,
     id: Box<str>,
     ended_at: u64,
 }
@@ -452,11 +476,26 @@ impl ClaudeSessions {
         self.minimum = Some(Duration::from_secs(seconds));
     }
 
+    /// The ID of a Claude Code session, which also names its transcript.
     pub fn session_id(&self, number: u64) -> Option<&str> {
         self.sessions
             .iter()
-            .find(|s| s.number == number)
+            .find(|s| s.number == number && s.host == Host::Claude)
             .map(|s| s.id.as_ref())
+    }
+
+    pub fn host(&self, number: u64) -> Host {
+        self.sessions
+            .iter()
+            .find(|s| s.number == number)
+            .map_or(Host::Claude, |s| s.host)
+    }
+
+    /// Forgets the sessions of agents that are no longer connected.
+    pub fn keep(&mut self, links: Links) {
+        self.sessions.retain(|s| links.has(s.host));
+        self.ended.retain(|s| links.has(s.host));
+        self.overflow = false;
     }
 
     pub fn project(&self, number: u64) -> Option<&str> {
@@ -501,10 +540,14 @@ impl ClaudeSessions {
 
     // Keep only the ID and closing boundary. Even an end received before the
     // first visible event must prevent a delayed hook from creating a row.
-    fn end(&mut self, index: Option<usize>, id: &str, at: u64) -> bool {
+    fn end(&mut self, index: Option<usize>, (host, id): (Host, &str), at: u64) -> bool {
         let id = if let Some(index) = index {
             self.sessions.remove(index).id
-        } else if let Some(closed) = self.ended.iter_mut().find(|s| s.id.as_ref() == id) {
+        } else if let Some(closed) = self
+            .ended
+            .iter_mut()
+            .find(|s| s.host == host && s.id.as_ref() == id)
+        {
             closed.ended_at = closed.ended_at.max(at);
             return false;
         } else {
@@ -513,7 +556,11 @@ impl ClaudeSessions {
         if self.ended.len() == SESSION_LIMIT {
             self.ended.pop_front();
         }
-        self.ended.push_back(EndedSession { id, ended_at: at });
+        self.ended.push_back(EndedSession {
+            host,
+            id,
+            ended_at: at,
+        });
         index.is_some()
     }
 
@@ -526,8 +573,15 @@ impl ClaudeSessions {
         let index = self
             .sessions
             .iter()
-            .position(|s| s.id.as_ref() == m.session_id);
-        let new_turn = matches!(m.event, Event::UserPromptSubmit);
+            .position(|s| s.host == m.host && s.id.as_ref() == m.session_id);
+        let new_turn = match m.event {
+            Event::UserPromptSubmit => true,
+            Event::Invocation => index.is_none_or(|i| {
+                let status = self.sessions[i].status;
+                !matches!(status, ClaudeStatus::Working | ClaudeStatus::Waiting)
+            }),
+            _ => false,
+        };
         let resets_children = new_turn || matches!(m.event, Event::Interrupt);
         if let (Some(index), Some(agent)) = (index, m.agent_id) {
             let session = &mut self.sessions[index];
@@ -576,13 +630,14 @@ impl ClaudeSessions {
             }
         }
         let status = match m.event {
-            Event::SessionEnd => return self.end(index, m.session_id, m.at),
+            Event::SessionEnd => return self.end(index, (m.host, m.session_id), m.at),
             // The first event seen from a session can come from its subagent.
             Event::SubagentStop => return false,
             _ if m.agent_id.is_some() => ClaudeStatus::Working,
             Event::PermissionRequest | Event::Notification => ClaudeStatus::Waiting,
             Event::PreToolUse if m.tool.is_some() => ClaudeStatus::Waiting,
             Event::UserPromptSubmit
+            | Event::Invocation
             | Event::PreToolUse
             | Event::PostToolUse
             | Event::PostToolUseFailure => ClaudeStatus::Working,
@@ -593,7 +648,7 @@ impl ClaudeSessions {
         let closed = if index.is_none() {
             self.ended
                 .iter()
-                .position(|s| s.id.as_ref() == m.session_id)
+                .position(|s| s.host == m.host && s.id.as_ref() == m.session_id)
         } else {
             None
         };
@@ -691,6 +746,7 @@ impl ClaudeSessions {
                 None => m.session_id.into(),
             };
             let mut session = Session {
+                host: m.host,
                 id,
                 project: m.project.map(Into::into),
                 failure: m.failure,
@@ -796,7 +852,7 @@ mod tests {
     #[test]
     fn pipe_contains_only_selected_metadata() {
         let input = INPUT.lines().nth(1).unwrap();
-        let encoded = encode_claude_hook(input.as_bytes(), 42).unwrap();
+        let encoded = encode_hook(Host::Claude, input.as_bytes(), 42).unwrap();
         let json: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
         assert_eq!(
             json,
@@ -827,7 +883,7 @@ mod tests {
         let mut sessions = ClaudeSessions::default();
         let now = Instant::now();
         let mut steps = INPUT.lines().map(|line| {
-            let bytes = encode_claude_hook(line.as_bytes(), 42)?;
+            let bytes = encode_hook(Host::Claude, line.as_bytes(), 42)?;
             sessions
                 .receive(&bytes, now)
                 .then(|| sessions.snapshot(now, 0))
@@ -863,7 +919,7 @@ mod tests {
             ""
         };
         let json = format!(r#"{{"hook_event_name":"{name}","session_id":"{id}"{extra}}}"#);
-        encode_claude_hook(json.as_bytes(), at).unwrap()
+        encode_hook(Host::Claude, json.as_bytes(), at).unwrap()
     }
 
     #[test]
@@ -971,7 +1027,8 @@ mod tests {
     fn fallback_and_primary_share_one_queue_position_without_leaking_arguments() {
         let mut sessions = ClaudeSessions::default();
         let now = Instant::now();
-        let fixture = |i| encode_claude_hook(INPUT.lines().nth(i).unwrap().as_bytes(), 0).unwrap();
+        let fixture =
+            |i| encode_hook(Host::Claude, INPUT.lines().nth(i).unwrap().as_bytes(), 0).unwrap();
         for i in [3, 2, 1, 3] {
             sessions.receive(&fixture(i), now);
         }
@@ -990,7 +1047,7 @@ mod tests {
 
         let raw = br#"{"hook_event_name":"PermissionRequest","session_id":"c","tool_name":"private-tool","tool_input":{"path":"secret"}}"#;
         assert_eq!(
-            encode_claude_hook(raw, 0).unwrap(),
+            encode_hook(Host::Claude, raw, 0).unwrap(),
             event("PermissionRequest", "c")
         );
     }
@@ -1105,7 +1162,7 @@ mod tests {
         let json = format!(
             r#"{{"hook_event_name":"{name}","session_id":"a","agent_id":"{agent}","tool_name":"{tool}"}}"#
         );
-        encode_claude_hook(json.as_bytes(), at).unwrap()
+        encode_hook(Host::Claude, json.as_bytes(), at).unwrap()
     }
 
     #[test]
@@ -1221,7 +1278,47 @@ mod tests {
             r#"{"hook_event_name":"PermissionRequest","session_id":"a","session_id":"b"}"#,
             "{",
         ] {
-            assert!(encode_claude_hook(invalid.as_bytes(), 0).is_none());
+            assert!(encode_hook(Host::Claude, invalid.as_bytes(), 0).is_none());
         }
+    }
+
+    #[test]
+    fn agents_with_the_same_session_id_stay_apart() {
+        let mut sessions = ClaudeSessions::default();
+        let now = Instant::now();
+        let mut send = |host, name: &str, at| {
+            let json = format!(r#"{{"hook_event_name":"{name}","session_id":"a"}}"#);
+            let bytes = encode_hook(host, json.as_bytes(), at).unwrap();
+            sessions.receive(&bytes, now + Duration::from_secs(at));
+        };
+        send(Host::Claude, "UserPromptSubmit", 1);
+        send(Host::Omp, "Invocation", 2);
+        // The agent calls the model again within one turn.
+        send(Host::Omp, "Invocation", 9);
+        send(Host::Claude, "SessionEnd", 10);
+        let row = |sessions: &mut ClaudeSessions, at| {
+            sessions
+                .snapshot(now + Duration::from_secs(at), 0)
+                .compact
+                .unwrap()
+        };
+        let work = row(&mut sessions, 12);
+        assert_eq!((work.host, work.elapsed_seconds), (Host::Omp, Some(10)));
+        assert_eq!(sessions.host(work.number), Host::Omp);
+        assert_eq!(sessions.session_id(work.number), None);
+
+        let mut send = |name: &str, at| {
+            let json = format!(r#"{{"hook_event_name":"{name}","session_id":"a"}}"#);
+            let bytes = encode_hook(Host::Omp, json.as_bytes(), at).unwrap();
+            sessions.receive(&bytes, now + Duration::from_secs(at));
+        };
+        send("Stop", 20);
+        send("Invocation", 30);
+        assert_eq!(row(&mut sessions, 33).elapsed_seconds, Some(3));
+        sessions.keep(Links {
+            claude: true,
+            ..Links::default()
+        });
+        assert_eq!(sessions.snapshot(now, 0).total, 0);
     }
 }
