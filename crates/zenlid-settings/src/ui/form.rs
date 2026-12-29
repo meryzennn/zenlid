@@ -22,7 +22,8 @@ pub const DISPLAY: i32 = 14;
 pub const MUSIC: i32 = 15;
 pub const TIMER: i32 = 16;
 pub const SHELF: i32 = 17;
-pub const ABOUT: i32 = 18;
+pub const SYSTEM: i32 = 18;
+pub const ABOUT: i32 = 19;
 pub const HEADING: i32 = 21;
 pub const MESSAGE: i32 = 22;
 pub const SAVE: i32 = 23;
@@ -67,6 +68,7 @@ const COUNTDOWN: i32 = 66;
 const SHOW_SHELF: i32 = 67;
 const CAPACITY: i32 = 68;
 const AFTER_DRAG: i32 = 69;
+const SHOW_SYSTEM: i32 = 70;
 
 /// Supporting text inside a card, and its label above the card.
 pub const HINT: i32 = -1;
@@ -127,6 +129,7 @@ const CONTROLS: &[Spec] = &[
     (0, MUSIC, Button, [10, 202, 172, 30], "Music"),
     (0, TIMER, Button, [10, 234, 172, 30], "Timer"),
     (0, SHELF, Button, [10, 266, 172, 30], "Shelf"),
+    (0, SYSTEM, Button, [10, 298, 172, 30], "System"),
     (0, ABOUT, Button, [10, 508, 172, 30], "About"),
     (0, HEADING, Label, [214, 20, 418, 26], "General"),
 
@@ -218,6 +221,9 @@ const CONTROLS: &[Spec] = &[
     (SHELF, CAPACITY, Edit, [530, 135, 88, 30], ""),
     (SHELF, AFTER_DRAG, Toggle, row(170, 48), "Remove after dragging out\nClears the shelf entry, never the original file"),
 
+    (SYSTEM, SECTION, Label, section(64), "Performance"),
+    (SYSTEM, SHOW_SYSTEM, Toggle, row(82, 48), "Show System\nMeasures your PC only while this page is open"),
+
     (ABOUT, SECTION, Label, section(64), "Application"),
     (ABOUT, 0, Label, [228, 95, 210, 20], "Zenlid for Windows"),
     (ABOUT, 0, Value, [460, 95, 158, 20], env!("CARGO_PKG_VERSION")),
@@ -255,6 +261,7 @@ const GROUPS: &[Group] = &[
     (MUSIC, 208, 420, &[]),
     (TIMER, 82, 130, &[]),
     (SHELF, 82, 218, &[130, 170]),
+    (SYSTEM, 82, 130, &[]),
     (ABOUT, 82, 187, &[]),
     (ABOUT, 218, 371, &[]),
 ];
@@ -462,6 +469,7 @@ impl Form {
             (COUNTDOWN, cfg.timer.enabled),
             (SHOW_SHELF, cfg.shelf.enabled),
             (AFTER_DRAG, cfg.shelf.remove_after_drag),
+            (SHOW_SYSTEM, cfg.system.enabled),
         ] {
             send(self.handle(id), BM_SETCHECK, usize::from(checked), 0);
         }
@@ -590,6 +598,7 @@ impl Form {
         cfg.shelf.enabled = self.checked(SHOW_SHELF);
         cfg.shelf.max_items = number(CAPACITY, "Items to keep", 1, 30)?;
         cfg.shelf.remove_after_drag = self.checked(AFTER_DRAG);
+        cfg.system.enabled = self.checked(SHOW_SYSTEM);
         cfg.audio.ignored_apps = self
             .text(IGNORE)
             .lines()

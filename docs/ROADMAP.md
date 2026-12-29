@@ -43,7 +43,7 @@ Kirim versi uji hanya dengan halaman yang berfungsi. Target keluar mengikuti PRD
 | B1 | Lirik dari sumber yang mengizinkan dan offset | Pengaturan jaringan, atribusi, izin penggunaan sumber dan M03 |
 | B2 | Pomodoro dan countdown. Countdown sudah dikerjakan lebih awal atas arahan pemilik (K28); Pomodoro belum | Pemulihan setelah tidur dan F01 |
 | B3 | Shelf. Rak file sudah dikerjakan lebih awal atas arahan pemilik (K29) | Uji lintas aplikasi dan F02; browser, Discord dan VS Code belum diuji |
-| B4 | System | Pengukuran hanya ketika terlihat dan F03 |
+| B4 | System. Sudah dikerjakan lebih awal atas arahan pemilik (K30) | Pengukuran hanya ketika terlihat dan F03; PC dengan dua GPU atau tanpa penghitung GPU belum diuji |
 | B5 | Weather | Pilihan lokasi, atribusi dan F04 |
 | B6 | Keputusan izin opsional | Desain disetujui, korelasi per permintaan, H05 dan H06 lulus untuk setiap host |
 | B7 | Pengaturan fitur dan urutan tab | Fitur mati tidak membuat pekerjaan latar belakang |

@@ -628,6 +628,10 @@ Pemilik melaporkan bunyi awal hanya memakai bunyi bawaan Windows. Timer kini mem
 
 Pemuatan pratinjau pertama dapat memakan lebih dari satu detik karena Windows memuat komponen Explorer, jadi status file dikirim lebih dulu. Komponen itu tinggal di proses: pada satu sesi, working set privat 15,5 MB saat baru dibuka dan 29,9 MB setelah rak dipakai lalu dikosongkan. Ini cek singkat, bukan baseline. F02 belum selesai: browser, Discord, VS Code, file jaringan dan aplikasi yang berjalan sebagai administrator belum diuji.
 
+**B4 · System (K30).** Build rilis MSVC, profil terisolasi, 96 DPI, Ryzen 12 thread, satu GPU NVIDIA dan empat drive tetap. Dengan 6 proses beban, `% Processor Time` membaca 68,8% sementara `% Processor Utility` 82,9%, jadi CPU memakai utility. Tiga cuplikan berurutan menunjukkan CPU 73, 74 dan 75%, sementara `Get-Counter` membaca 73,8, 74,1 dan 74,3%. GPU 6, 11 dan 13%, sementara jumlah mesin 3D pada detik yang berdekatan 5,2 sampai 13,8%. Tulisan disk tetap 20 MB/s terbaca `W 20 MB/s`, sementara penghitung Windows membaca 19,5 sampai 20,3. Memori 64% berbanding 63,9% dari WMI, dan ruang keempat drive cocok setelah pembulatan. Pembandingnya penghitung Windows, bukan jendela Task Manager. Klik pada kartu Disk berpindah drive. CPU 100% tampil merah.
+
+Thread pengukur hanya ada saat halaman terlihat: hilang ketika panel ditutup, notch tersembunyi karena idle, dan Show System dimatikan, lalu muncul lagi saat halaman dibuka. Selama terbuka proses memakai sekitar 47 ms CPU dalam 10 detik; setelah ditutup 0 ms dalam 8 detik. Working set privat 17,9 MB sebelum dan 23,8 MB sesudah satu sesi. Ini cek singkat, bukan baseline. Pembukaan pertama menunggu Windows memuat penghitung, sedangkan berikutnya menampilkan angka sekitar 0,15 detik setelah panel terbuka. Peralihan dua GPU dan GPU tanpa penghitung hanya diuji lewat tes unit.
+
 ### Checklist menunggu pemilik
 
 - [ ] P0-02: catat angka dan waktu reset CLI serta Claude Desktop berdampingan. Pemilik sudah melaporkan cocok pada profil asli.

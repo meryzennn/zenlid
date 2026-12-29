@@ -3,6 +3,7 @@ use crate::{
     files::{self, Inspect, Look},
     media::{Media, MediaCommand, MediaSnapshot},
     quota::{Quota, QuotaCommand, QuotaUpdate},
+    system,
     transcripts::{Transcripts, UsageSnapshot},
 };
 use std::{
@@ -22,7 +23,7 @@ use windows::{
     },
     core::{PCWSTR, w},
 };
-use zenlid_core::{chime, config::Config, timer::Countdown};
+use zenlid_core::{chime, config::Config, system::Sample, timer::Countdown};
 use zenlid_hook::{
     config, connection,
     pipe::{Listener, LiveEvent},
@@ -48,6 +49,8 @@ pub enum Command {
     Inspect(Vec<Inspect>),
     Open(String),
     Reveal(String),
+    /// Read the PC while the System page is visible.
+    Watch(bool),
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -86,6 +89,7 @@ pub enum Change {
     Timer(Countdown),
     Shelf(Vec<String>),
     Look(u64, Look),
+    System(Sample),
     Error(&'static str),
 }
 
@@ -168,6 +172,8 @@ fn run(rx: Receiver<Command>, out: Publisher) {
     let mut quota: Option<Quota> = None;
     let mut scanner: Option<Transcripts> = None;
     let mut media: Option<Media> = None;
+    // Dropping the handle ends the readings.
+    let mut _monitor = None;
     let mut active = false;
     let mut selection = (None::<String>, None);
     let path = config::path().ok();
@@ -403,6 +409,12 @@ fn run(rx: Receiver<Command>, out: Publisher) {
             }
             Command::Open(path) => files::open(path),
             Command::Reveal(path) => files::reveal(&path),
+            Command::Watch(on) => {
+                _monitor = on.then(|| {
+                    let p = out.clone();
+                    system::watch(move |sample| p.post(Change::System(sample)))
+                });
+            }
         }
     }
 }

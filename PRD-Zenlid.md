@@ -539,7 +539,7 @@ Selesai kalau ganti lagu tampil di bawah 1 detik, dan kontrol yang didukung berf
 
 | Kartu | Angka utama | Baris kecil | Sumber |
 | --- | --- | --- | --- |
-| CPU | Persen seluruh prosesor | Jumlah thread | `GetSystemTimes` |
+| CPU | Persen seluruh prosesor | Jumlah thread | Penghitung PDH `% Processor Utility`, cadangan `GetSystemTimes` |
 | RAM | Persen terpakai | `9.4 of 16 GB` | `GlobalMemoryStatusEx` |
 | GPU | Persen mesin tersibuk | `VRAM 2.1 of 8 GB` | Penghitung PDH `GPU Engine` dan `GPU Adapter Memory` |
 | Disk | Persen ruang terpakai | `R 12 MB/s · W 3 MB/s` | `GetDiskFreeSpaceEx` dan penghitung PDH `PhysicalDisk` |
@@ -551,6 +551,7 @@ Selesai kalau ganti lagu tampil di bawah 1 detik, dan kontrol yang didukung berf
 - Warna angka: 80% ke atas `accent`, 95% ke atas `critical`. Untuk disk, batasnya 90% dan 97% dari ruang.
 - Suhu tidak ditampilkan, karena butuh driver atau hak admin.
 - Angkanya harus selisih maksimal 5 poin dari Task Manager saat beban stabil. Task Manager bisa memakai cara hitung CPU yang berbeda, jadi catat bandingannya. **[UJI]**
+- Catatan penerapan (K30): drive dipilih dengan mengeklik kartu Disk, mulai dari drive Windows, dan pilihan kembali ke awal setelah aplikasi dibuka ulang. Hanya drive terpasang tetap yang tampil. Grafik disk menunjukkan lalu lintas baca dan tulis, bukan ruang. Kunci `cards` dan `drives` belum dipakai.
 
 **Cuaca.**
 - Open-Meteo, tanpa kunci. Tampilkan sumbernya di halaman About dan cek syarat pemakaian kalau nanti ada versi berbayar.

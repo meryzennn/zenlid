@@ -16,6 +16,7 @@ use zenlid_core::{
     LimitWindow, Meter, NotchMode, Notice, NoticeQueue, SessionNotice, card_frame,
     config::Config,
     shelf::Shelf,
+    system::{Part, System},
     timer::{Countdown, PRESETS},
 };
 use zenlid_hook::pipe::LiveEvent;
@@ -36,6 +37,8 @@ pub enum Action {
     Player(u64, Control),
     Timer(TimerControl),
     Shelf(ShelfAction),
+    /// Show another GPU or drive.
+    Gauge(Part),
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ShelfAction {
@@ -92,6 +95,12 @@ pub const TILES: usize = 5;
 pub fn tile(index: usize) -> [f32; 4] {
     let left = 32.0 + 96.0 * index as f32;
     [left, 57.0, left + 92.0, 163.0]
+}
+/// Bounds of a card on the System page.
+pub fn gauge(index: usize) -> [f32; 4] {
+    let left = 19.0 + 255.0 * (index % 2) as f32;
+    let top = 49.0 + 86.0 * (index / 2) as f32;
+    [left, top, left + 247.0, top + 78.0]
 }
 const TRANSPORT_Y: std::ops::Range<f32> = 171.0..215.0;
 pub const TIMELINE: std::ops::Range<f32> = 74.0..458.0;
@@ -247,6 +256,8 @@ pub struct Dashboard {
     moved: Vec<u64>,
     /// Files are being dragged over the notch.
     pub dropping: bool,
+    pub system: System,
+    watching: bool,
     pub slide: Option<(Page, Instant)>,
     pub rotation: Option<(u64, Instant)>,
     pub readable: Option<u64>,
@@ -309,12 +320,19 @@ impl Dashboard {
             Page::Music => self.config.audio.enabled,
             Page::Timer => self.config.timer.enabled,
             Page::Shelf => self.config.shelf.enabled,
+            Page::System => self.config.system.enabled,
         };
         on && !self.config.tabs.hidden.iter().any(|s| s == page.id())
     }
     pub fn tabs(&self) -> impl Iterator<Item = Page> + '_ {
         let order = &self.config.tabs.order;
-        let mut pages = [Page::Agents, Page::Music, Page::Timer, Page::Shelf];
+        let mut pages = [
+            Page::Agents,
+            Page::Music,
+            Page::Timer,
+            Page::Shelf,
+            Page::System,
+        ];
         pages.sort_by_key(|p| {
             order
                 .iter()
@@ -360,6 +378,16 @@ impl Dashboard {
         }
         if matches!(control, TimerControl::Toggle | TimerControl::Reset) {
             self.send(Command::SaveTimer(self.timer));
+        }
+    }
+    /// Reading the PC only starts once its page is visible, and stops with it.
+    pub fn watch(&mut self, on: bool) {
+        if self.watching != on {
+            self.watching = on;
+            if on {
+                self.system.clear();
+            }
+            self.send(Command::Watch(on));
         }
     }
     fn shelf_changed(&mut self) {
@@ -464,6 +492,7 @@ impl Dashboard {
             Page::Agents if self.showing_detail() => 304.0,
             Page::Agents => 218.0 + self.visible_rows() as f32 * ROW,
             Page::Timer | Page::Shelf => 262.0,
+            Page::System => 282.0,
             Page::Music if self.audio.app.is_empty() => 234.0,
             Page::Music => 280.0,
         };
@@ -769,6 +798,7 @@ impl Dashboard {
                 Change::Shelf(paths) if self.shelf.items().is_empty() => {
                     self.shelf.add(paths, self.config.shelf.max_items as usize);
                 }
+                Change::System(sample) if self.watching => self.system.push(sample),
                 Change::Look(id, mut look) if self.shelf.get(id).is_some() => {
                     if look.missing && self.moved.contains(&id) {
                         self.shelf_control(ShelfAction::Remove(id));
@@ -1022,6 +1052,17 @@ impl Dashboard {
                 let row = self.others().nth(self.offset + index)?;
                 return Some(Action::Select(row.number));
             }
+        } else if page == Page::System {
+            return self
+                .system
+                .parts()
+                .enumerate()
+                .find(|(index, _)| {
+                    let [l, t, r, b] = gauge(*index);
+                    (l..r).contains(&x) && (t..b).contains(&y)
+                })
+                .filter(|(_, part)| self.system.switchable(*part))
+                .map(|(_, part)| Action::Gauge(part));
         } else if page == Page::Shelf {
             let items = self.shelf.items();
             if items.is_empty() {
@@ -1359,16 +1400,18 @@ mod tests {
             at(&d, 330.0, 148.0),
             Some(Action::Timer(TimerControl::Reset))
         ));
-        assert_eq!(d.neighbor(Page::Agents, -1), Some(Page::Shelf));
-        assert_eq!(d.neighbor(Page::Shelf, 1), Some(Page::Agents));
+        assert_eq!(d.neighbor(Page::Agents, -1), Some(Page::System));
+        assert_eq!(d.neighbor(Page::System, 1), Some(Page::Agents));
         d.config.tabs.order = vec!["timer".into(), "music".into()];
         assert!(
             d.tabs()
+                .take(4)
                 .eq([Page::Timer, Page::Music, Page::Agents, Page::Shelf])
         );
         d.config.audio.enabled = false;
         d.config.agents.enabled = false;
         d.config.shelf.enabled = false;
+        d.config.system.enabled = false;
         assert_eq!(d.neighbor(Page::Timer, 1), None);
     }
 
@@ -1392,6 +1435,32 @@ mod tests {
         assert!(at(&d, 78.0, 100.0) == Some(ShelfAction::Item(ids[1])));
         d.shelf_control(at(&d, 480.0, 195.0).unwrap());
         assert!(d.shelf.items().is_empty() && d.shelf_offset == 0);
+    }
+
+    #[test]
+    fn only_system_cards_with_a_choice_react_to_clicks() {
+        let drive = |letter| zenlid_core::system::Drive {
+            letter,
+            used: 1,
+            total: 2,
+            rate: None,
+        };
+        let mut d = Dashboard::default();
+        let at = |d: &Dashboard, x, y| match d.target(d.panel(Page::System), Page::System, x, y) {
+            Some(Action::Gauge(part)) => Some(part),
+            _ => None,
+        };
+        // Without a GPU the drive moves up to the third place.
+        d.system.push(zenlid_core::system::Sample {
+            cpu: Some(5.0),
+            memory: Some((1, 2)),
+            drives: vec![drive('C'), drive('D')],
+            ..Default::default()
+        });
+        assert_eq!(at(&d, 100.0, 170.0), Some(Part::Disk));
+        assert_eq!(at(&d, 400.0, 170.0), None);
+        assert_eq!(at(&d, 100.0, 80.0), None);
+        assert_eq!(at(&d, 270.0, 170.0), None);
     }
 
     #[test]
@@ -1464,6 +1533,8 @@ mod tests {
         d.config.timer.enabled = false;
         assert!(d.page(Page::Music) == Page::Shelf);
         d.config.shelf.enabled = false;
+        assert!(d.page(Page::Music) == Page::System);
+        d.config.system.enabled = false;
         assert!(matches!(
             d.target(NotchMode::Compact, Page::Agents, 20.0, 16.0),
             Some(Action::Settings)

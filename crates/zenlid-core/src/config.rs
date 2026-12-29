@@ -38,6 +38,7 @@ section!(Config {
     audio: Audio = Audio::default(),
     timer: Timer = Timer::default(),
     shelf: Shelf = Shelf::default(),
+    system: System = System::default(),
     #[serde(skip)]
     recovered: bool = false,
 });
@@ -109,6 +110,10 @@ section!(Shelf {
     remove_after_drag: bool = false,
 });
 
+section!(System {
+    enabled: bool = true,
+});
+
 fn invalid(reason: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, reason)
 }
@@ -136,6 +141,7 @@ impl Config {
             config.audio.enabled = false;
             config.timer.enabled = false;
             config.shelf.enabled = false;
+            config.system.enabled = false;
             config.claude.enabled = false;
             return Ok(config);
         }

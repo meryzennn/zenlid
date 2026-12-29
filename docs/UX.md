@@ -85,7 +85,7 @@ Scroll pada daftar panjang, volume atau slider menang atas perpindahan halaman. 
 | Timer | Hitung mundur: ring, sisa waktu, waktu selesai, Pause atau Resume, Reset. Fase dan total harian menyusul bersama Pomodoro | `Set a timer`, pilihan 1, 5, 10 dan 30 menit, − dan +, Start |
 | Shelf | Files dan Clipboard sesuai versi. Item hilang ditandai `Missing`. Panel terbuka sendiri di halaman ini saat file diseret ke notch, dan item yang dipindah keluar hilang dari rak | `Drop files here` dan penjelasan bahwa berkas asli tetap di lokasi awal |
 | Tasks | Jumlah selesai hari ini, Add Task dan daftar | `No tasks yet`. Edit nonaktif sampai item dipilih |
-| System | Kartu CPU, RAM, GPU dan Disk dengan riwayat 60 detik | Sembunyikan penghitung tidak tersedia. Jangan isi 0% fiktif |
+| System | Kartu CPU, RAM, GPU dan Disk dengan riwayat 60 detik. Klik kartu GPU atau Disk untuk ganti jika ada lebih dari satu | Sembunyikan penghitung tidak tersedia. Jangan isi 0% fiktif |
 
 ### Settings
 

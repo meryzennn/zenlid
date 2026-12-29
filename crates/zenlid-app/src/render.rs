@@ -28,6 +28,7 @@ mod icons;
 mod live;
 mod shelf;
 mod spin;
+mod system;
 mod timer;
 mod r#type;
 
@@ -122,6 +123,7 @@ pub enum Page {
     Music,
     Timer,
     Shelf,
+    System,
 }
 
 impl Page {
@@ -132,6 +134,7 @@ impl Page {
             Self::Music => "music",
             Self::Timer => "timer",
             Self::Shelf => "shelf",
+            Self::System => "system",
         }
     }
 }

@@ -1,6 +1,7 @@
 use super::{
     icons::Icon,
     shelf::SHELF,
+    system::SYSTEM,
     timer::TIMER,
     r#type::Anchor::{End, Middle, Start},
     *,
@@ -272,6 +273,8 @@ impl Renderer {
             "Music".into()
         } else if v.page == Page::Timer {
             "Timer".into()
+        } else if v.page == Page::System {
+            "System".into()
         } else if v.page == Page::Shelf {
             match d.shelf.items().len() {
                 0 => "Shelf".into(),
@@ -369,6 +372,7 @@ impl Renderer {
                 Page::Music => (Icon::Music, MUSIC),
                 Page::Timer => (Icon::Timer, TIMER),
                 Page::Shelf => (Icon::Shelf, SHELF),
+                Page::System => (Icon::System, SYSTEM),
             };
             let bounds = [x, y + 3.0, x + 36.0, y + 33.0];
             let color = if page == v.page {
@@ -532,6 +536,8 @@ impl Renderer {
             self.timer(v, d);
         } else if page == Page::Shelf {
             self.shelf(v, d);
+        } else if page == Page::System {
+            self.system(v, d);
         } else if d.idle() {
             self.ring([270.0, 83.0], 15.0, MUTED, false);
             let hint = "Activity appears when a connected agent starts work.";

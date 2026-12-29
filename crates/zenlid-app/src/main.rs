@@ -17,6 +17,8 @@ mod render;
 #[cfg(windows)]
 mod runtime;
 #[cfg(windows)]
+mod system;
+#[cfg(windows)]
 mod transcripts;
 #[cfg(windows)]
 mod visibility;

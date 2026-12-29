@@ -350,6 +350,7 @@ impl Notch {
             }
         }
         if hidden {
+            self.watch_system();
             self.mark_workload(hwnd, false)?;
             self.cancel_render_retry(hwnd);
             {
@@ -622,6 +623,7 @@ impl Notch {
                 );
             }
             self.stop_cards(hwnd);
+            self.watch_system();
             if self.animate.get() {
                 let now = Instant::now();
                 let mut motion = self.motion.get();

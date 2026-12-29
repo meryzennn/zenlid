@@ -68,6 +68,7 @@ impl Notch {
         if layout {
             self.refresh_layout(hwnd)?;
         }
+        self.watch_system();
         if !self.hidden.get() {
             // SAFETY: The live window is owned by the current message loop.
             unsafe {
@@ -146,6 +147,13 @@ impl Notch {
             cell.borrow().inspect();
         }
     }
+    pub(super) fn watch_system(&self) {
+        if let Some(cell) = &self.dashboard {
+            cell.borrow_mut().watch(
+                !self.hidden.get() && self.mode.get().is_panel() && self.page.get() == Page::System,
+            );
+        }
+    }
     pub(super) fn navigate(&self, hwnd: HWND, page: Page) -> Result<()> {
         let mut turned = false;
         if let Some(cell) = &self.dashboard {
@@ -207,6 +215,7 @@ impl Notch {
                 return self.navigate(hwnd, page);
             }
             Action::Timer(control) => cell.borrow_mut().timer_control(control),
+            Action::Gauge(part) => cell.borrow_mut().system.switch(part),
             Action::Shelf(ShelfAction::Item(id)) => self.click_item(id),
             Action::Shelf(action) => cell.borrow_mut().shelf_control(action),
             Action::Select(id) => cell.borrow_mut().select(id, false),
