@@ -96,6 +96,20 @@ section!(Tabs {
     order: Vec<String> = TABS.into_iter().map(String::from).collect(),
     hidden: Vec<String> = Vec::new(),
 });
+
+impl Tabs {
+    /// The saved order, followed by tabs that it does not know yet.
+    #[must_use]
+    pub fn complete(&self) -> Vec<String> {
+        let missing = TABS
+            .iter()
+            .filter(|id| !self.order.iter().any(|known| known == *id));
+        let mut order = self.order.clone();
+        order.extend(missing.map(ToString::to_string));
+        order
+    }
+}
+
 section!(Audio {
     enabled: bool = true,
     ignored_apps: Vec<String> = Vec::new(),
@@ -379,6 +393,22 @@ mod tests {
         let config = Config::from_json(br#"{"version":3,"agents":"different"}"#).unwrap();
         assert!(config.read_only() && config.validate().is_err());
         assert!(!config.claude.enabled && !config.audio.enabled);
+    }
+
+    #[test]
+    fn an_older_tab_order_gains_new_tabs_at_the_end() {
+        let config = Config::from_json(
+            br#"{"version":2,"tabs":{"order":["timer","tasks","agents","music","shelf"]}}"#,
+        )
+        .unwrap();
+        let complete = config.tabs.complete();
+        assert_eq!(
+            complete,
+            [
+                "timer", "tasks", "agents", "music", "shelf", "system", "weather"
+            ]
+        );
+        assert_eq!(Tabs::default().complete(), TABS);
     }
 
     #[test]

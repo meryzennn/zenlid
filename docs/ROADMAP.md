@@ -46,7 +46,7 @@ Kirim versi uji hanya dengan halaman yang berfungsi. Target keluar mengikuti PRD
 | B4 | System. Sudah dikerjakan lebih awal atas arahan pemilik (K30) | Pengukuran hanya ketika terlihat dan F03; PC dengan dua GPU atau tanpa penghitung GPU belum diuji |
 | B5 | Weather. Sudah dikerjakan lebih awal atas arahan pemilik (K33) | Pilihan lokasi, atribusi dan F04; lokasi otomatis dari Windows belum diuji |
 | B6 | Keputusan izin opsional | Desain disetujui, korelasi per permintaan, H05 dan H06 lulus untuk setiap host |
-| B7 | Pengaturan fitur dan urutan tab | Fitur mati tidak membuat pekerjaan latar belakang |
+| B7 | Pengaturan fitur dan urutan tab. Sudah dikerjakan lebih awal atas arahan pemilik (K34) | Fitur mati tidak membuat pekerjaan latar belakang |
 
 Anggaran diam tetap berlaku dengan semua fitur aktif. Fitur keputusan tetap mati jika alur kembali ke host belum terbukti. Penundaan fitur yang menjadi syarat keluar perlu keputusan pemilik.
 

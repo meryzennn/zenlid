@@ -638,6 +638,10 @@ Thread pengukur hanya ada saat halaman terlihat: hilang ketika panel ditutup, no
 
 Di Settings, pencarian asli `Bandung` memberi tiga hasil berbeda, memilih satu mengisi koordinat, nama yang tidak ada dan jaringan mati memberi pesan yang jelas, dan lintang 95 atau kota yang belum dipilih ditolak. Uji ini menemukan Settings berhenti saat hasil dipilih, karena label tombol kosong diteruskan ke `DrawTextW` dengan alamat tidak valid. Perbaikannya ada di fungsi label bersama. Format, Clippy workspace, 80 tes core, 49+1 tes app, 13 tes hook, 2 tes Settings dan build rilis lulus. Lokasi otomatis dari Windows belum dijalankan karena memerlukan izin pemilik, jadi bagian F04 tentang izin yang ditolak belum terpenuhi. Pemulihan setelah PC tidur dan penyegaran 30 menit juga belum ditunggu.
 
+**B7 · Urutan dan sakelar tab (K34).** Build rilis MSVC, profil terisolasi, 96 DPI. Tombol Up dan Down memindah tab, fokus mengikuti tab itu sampai ujung daftar, dan urutan tersimpan tanpa menggeser `tasks` keluar dari daftar. Sakelar di halaman Tabs dan di halaman fitur saling mengikuti. Tab yang disembunyikan manual tampil mati, tidak berubah saat disimpan, dan muncul lagi setelah dinyalakan. Menyalakan Weather tanpa kota lalu Save membuka halaman Weather dengan pesan yang jelas. Notch menampilkan urutan `timer, agents, music, system, weather, shelf` sesuai konfigurasi. Dengan semua fitur mati, thread media, limit, transkrip, pipe dan cuaca berhenti dan hanya `zenlid-services` yang tersisa dari thread bernama milik Zenlid; proses memakai 15,6 ms CPU dalam 8 detik. Ini cek singkat, bukan baseline. Format, Clippy workspace, 81 tes core, 49+1 tes app, 13 tes hook, 2 tes Settings dan build rilis lulus.
+
+Pemilik melaporkan cuaca belum muncul. Konfigurasinya menunjukkan Use Windows location menyala tetapi Show Weather mati. Memilih kota atau lokasi Windows kini sekaligus menyalakan Show Weather. Uji Settings pada build rilis memeriksa keduanya; Clippy dan tes Settings lulus.
+
 ### Checklist menunggu pemilik
 
 - [ ] P0-02: catat angka dan waktu reset CLI serta Claude Desktop berdampingan. Pemilik sudah melaporkan cocok pada profil asli.

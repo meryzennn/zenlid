@@ -643,6 +643,7 @@ Contoh `config.json` lintas versi. [USUL] Lirik daring awalnya mati sampai pengg
 ```
 
 - Untuk migrasi v1 ke v2 ganti ID tab `claude` menjadi `agents` dalam order dan hidden tanpa duplikasi. Pertahankan blok `claude` sebagai setelan provider. Jangan mengaktifkan penyedia, menghubungkan akun atau mengirim data akibat migrasi.
+- Catatan penerapan (K34): halaman Tabs memakai sakelar yang sama dengan halaman tiap fitur, jadi mematikan tab juga mematikan fiturnya. Kunci `tabs.hidden` tetap dihormati bila diisi manual, dan dibersihkan saat tab itu dinyalakan. `tasks` tetap ada dalam urutan tetapi belum tampil.
 - Kunci yang tidak dikenal dipertahankan. Kunci yang hilang diisi bawaan.
 - File yang rusak diganti nama jadi `config.broken.json`, lalu app jalan dengan bawaan dan memberi tahu pengguna.
 

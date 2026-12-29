@@ -271,7 +271,7 @@ impl Settings {
                     unsafe { let _ = DestroyWindow(self.hwnd); }
                 }
             }
-            form::GENERAL..=form::ABOUT => {
+            form::TABS..=form::ABOUT => {
                 let leaving_claude = self.page == form::CLAUDE && id != form::CLAUDE;
                 self.page = id;
                 self.form.page(id);
@@ -291,6 +291,7 @@ impl Settings {
                     self.form.set(form::MESSAGE, "Save applies changes to the notch without restarting.");
                 }
             }
+            form::UP..=form::LAST_DOWN => self.form.move_tab(id),
             form::RELOAD if self.discard() => self.start(Action::Load, "Reloading settings…"),
             form::LOGS => self.start(Action::OpenLogs, "Opening logs…"),
             form::RELEASES => self.start(Action::Releases, "Opening GitHub…"),
@@ -319,7 +320,7 @@ impl Settings {
             form::DISCONNECT if self.writable() && self.confirm("Remove Zenlid’s hooks and status line from the current Claude Code profile?") => {
                 self.start(Action::Disconnect, "Disconnecting Claude Code…");
             }
-            _ => {}
+            _ => self.form.mirror(id),
         }
     }
 }
@@ -477,8 +478,9 @@ pub fn run() -> Result<()> {
                 let id = GetDlgCtrlID(focus);
                 if matches!(
                     id,
-                    form::GENERAL
+                    form::TABS
                         ..=form::ABOUT
+                            | form::UP..=form::LAST_DOWN
                             | form::SAVE
                             | form::RELOAD
                             | form::CONNECT

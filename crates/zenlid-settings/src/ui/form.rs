@@ -17,6 +17,8 @@ use zenlid_core::{
     weather::{Place, valid_place},
 };
 
+/// The first page ID. IDs of pages have no gaps.
+pub const TABS: i32 = 9;
 pub const GENERAL: i32 = 10;
 pub const AGENTS: i32 = 11;
 pub const CLAUDE: i32 = 12;
@@ -88,6 +90,22 @@ const LONGITUDE: i32 = 82;
 /// The first of three buttons with search results.
 pub const RESULT: i32 = 83;
 pub const LAST_RESULT: i32 = 85;
+/// One row per tab: a switch, then buttons that move it.
+const TAB: i32 = 86;
+pub const UP: i32 = 92;
+const LAST_UP: i32 = UP + 5;
+pub const DOWN: i32 = 98;
+pub const LAST_DOWN: i32 = DOWN + 5;
+
+/// Tabs with a page, and the switch that turns each feature on.
+const PAGES: [(&str, &str, i32); 6] = [
+    ("agents", "Agents", SHOW_AGENTS),
+    ("music", "Music", AUDIO),
+    ("timer", "Timer", COUNTDOWN),
+    ("shelf", "Shelf", SHOW_SHELF),
+    ("system", "System", SHOW_SYSTEM),
+    ("weather", "Weather", SHOW_WEATHER),
+];
 
 /// Supporting text inside a card, and its label above the card.
 pub const HINT: i32 = -1;
@@ -135,6 +153,15 @@ const fn row(y: i32, height: i32) -> [i32; 4] {
     [PANE[0] + 6, y + 3, PANE[1] - 12, height - 6]
 }
 
+const fn tab(index: i32) -> [i32; 4] {
+    let [x, y, _, height] = row(82 + 44 * index, 44);
+    [x, y, 290, height]
+}
+
+const fn mover(index: i32, x: i32) -> [i32; 4] {
+    [x, 90 + 44 * index, 50, 28]
+}
+
 const fn section(y: i32) -> [i32; 4] {
     [PANE[0] + 6, y, PANE[1] - 12, 17]
 }
@@ -144,14 +171,15 @@ const fn section(y: i32) -> [i32; 4] {
 const CONTROLS: &[Spec] = &[
     (0, GENERAL, Button, [10, 42, 172, 30], "General"),
     (0, DISPLAY, Button, [10, 74, 172, 30], "Display"),
-    (0, AGENTS, Button, [10, 106, 172, 30], "Agents"),
-    (0, CLAUDE, Button, [10, 138, 172, 30], "Claude Code"),
-    (0, ALERTS, Button, [10, 170, 172, 30], "Alerts"),
-    (0, MUSIC, Button, [10, 202, 172, 30], "Music"),
-    (0, TIMER, Button, [10, 234, 172, 30], "Timer"),
-    (0, SHELF, Button, [10, 266, 172, 30], "Shelf"),
-    (0, SYSTEM, Button, [10, 298, 172, 30], "System"),
-    (0, WEATHER, Button, [10, 330, 172, 30], "Weather"),
+    (0, TABS, Button, [10, 106, 172, 30], "Tabs"),
+    (0, AGENTS, Button, [10, 138, 172, 30], "Agents"),
+    (0, CLAUDE, Button, [10, 170, 172, 30], "Claude Code"),
+    (0, ALERTS, Button, [10, 202, 172, 30], "Alerts"),
+    (0, MUSIC, Button, [10, 234, 172, 30], "Music"),
+    (0, TIMER, Button, [10, 266, 172, 30], "Timer"),
+    (0, SHELF, Button, [10, 298, 172, 30], "Shelf"),
+    (0, SYSTEM, Button, [10, 330, 172, 30], "System"),
+    (0, WEATHER, Button, [10, 362, 172, 30], "Weather"),
     (0, ABOUT, Button, [10, 508, 172, 30], "About"),
     (0, HEADING, Label, [214, 20, 418, 26], "General"),
 
@@ -170,6 +198,27 @@ const CONTROLS: &[Spec] = &[
     (GENERAL, SECTION, Label, section(340), "Interface"),
     (GENERAL, 0, Label, [228, 370, 190, 20], "Language"),
     (GENERAL, 0, Value, [428, 370, 190, 20], "English"),
+
+    (TABS, SECTION, Label, section(64), "Order and visibility"),
+    (TABS, TAB, Toggle, tab(0), ""),
+    (TABS, UP, Button, mover(0, 520), "Up"),
+    (TABS, DOWN, Button, mover(0, 574), "Down"),
+    (TABS, TAB + 1, Toggle, tab(1), ""),
+    (TABS, UP + 1, Button, mover(1, 520), "Up"),
+    (TABS, DOWN + 1, Button, mover(1, 574), "Down"),
+    (TABS, TAB + 2, Toggle, tab(2), ""),
+    (TABS, UP + 2, Button, mover(2, 520), "Up"),
+    (TABS, DOWN + 2, Button, mover(2, 574), "Down"),
+    (TABS, TAB + 3, Toggle, tab(3), ""),
+    (TABS, UP + 3, Button, mover(3, 520), "Up"),
+    (TABS, DOWN + 3, Button, mover(3, 574), "Down"),
+    (TABS, TAB + 4, Toggle, tab(4), ""),
+    (TABS, UP + 4, Button, mover(4, 520), "Up"),
+    (TABS, DOWN + 4, Button, mover(4, 574), "Down"),
+    (TABS, TAB + 5, Toggle, tab(5), ""),
+    (TABS, UP + 5, Button, mover(5, 520), "Up"),
+    (TABS, DOWN + 5, Button, mover(5, 574), "Down"),
+    (TABS, SECTION, Label, section(356), "Turning a tab off also stops its alerts and background work."),
 
     (AGENTS, SECTION, Label, section(64), "Visibility"),
     (AGENTS, SHOW_AGENTS, Toggle, row(82, 38), "Show Agents in the notch"),
@@ -298,6 +347,7 @@ const GROUPS: &[Group] = &[
     (GENERAL, 154, 202, &[]),
     (GENERAL, 232, 328, &[280]),
     (GENERAL, 358, 402, &[]),
+    (TABS, 82, 346, &[126, 170, 214, 258, 302]),
     (AGENTS, 82, 234, &[120, 158, 196]),
     (AGENTS, 264, 382, &[302, 342]),
     (AGENTS, 412, 455, &[]),
@@ -350,6 +400,8 @@ pub struct Form {
     controls: Vec<HWND>,
     /// The city that the coordinates belong to.
     chosen: RefCell<Option<Place>>,
+    /// Every tab ID, including tabs without a page yet.
+    order: RefCell<Vec<String>>,
 }
 
 pub type Invalid = (i32, String);
@@ -421,6 +473,7 @@ impl Form {
         Ok(Self {
             controls,
             chosen: RefCell::default(),
+            order: RefCell::default(),
         })
     }
 
@@ -443,7 +496,7 @@ impl Form {
         for (hwnd, page, id, _, _) in self.widgets() {
             // SAFETY: Each control belongs to this UI thread. USERDATA holds only a selection flag.
             unsafe {
-                if (GENERAL..=ABOUT).contains(&id) {
+                if (TABS..=ABOUT).contains(&id) {
                     SetWindowLongPtrW(hwnd, GWLP_USERDATA, isize::from(id == selected));
                     let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(hwnd), None, true);
                 }
@@ -465,7 +518,8 @@ impl Form {
         for (hwnd, _, id, kind, _) in self.widgets() {
             let enabled = match kind {
                 Label | Value | Readout => continue,
-                Button if (GENERAL..=ABOUT).contains(&id) => true,
+                Button if (TABS..=ABOUT).contains(&id) => true,
+                Button if matches!(id, UP | LAST_DOWN) => false,
                 Button if matches!(id, LOGS | RELEASES | GUIDE | RELOAD) => !busy,
                 _ => !busy && writable && (id != STARTUP || startup_known),
             };
@@ -491,6 +545,70 @@ impl Form {
             let len = GetWindowTextW(hwnd, &mut units) as usize;
             String::from_utf16_lossy(&units[..len])
         }
+    }
+
+    /// Tabs with a page, in order.
+    fn tabs(&self) -> Vec<(&'static str, &'static str, i32)> {
+        self.order
+            .borrow()
+            .iter()
+            .filter_map(|id| PAGES.into_iter().find(|page| page.0 == id))
+            .collect()
+    }
+
+    fn show_tabs(&self) {
+        for ((_, name, switch), id) in self.tabs().into_iter().zip(TAB..) {
+            self.set(id, name);
+            self.check(id, self.checked(switch));
+        }
+    }
+
+    /// Swaps a tab with its neighbor and keeps the focus on it.
+    pub fn move_tab(&self, button: i32) {
+        let down = button >= DOWN;
+        let from = (button - if down { DOWN } else { UP }) as usize;
+        let tabs = self.tabs();
+        let to = if down { from + 1 } else { from.wrapping_sub(1) };
+        let (Some(moved), Some(other)) = (tabs.get(from), tabs.get(to)) else {
+            return;
+        };
+        {
+            let mut order = self.order.borrow_mut();
+            let at = |id: &str| order.iter().position(|known| known == id);
+            if let (Some(a), Some(b)) = (at(moved.0), at(other.0)) {
+                order.swap(a, b);
+            }
+        }
+        self.show_tabs();
+        // The outermost buttons lead nowhere, so use the one next to them there.
+        let next = match button + if down { 1 } else { -1 } {
+            LAST_DOWN => LAST_UP,
+            UP => DOWN,
+            id => id,
+        };
+        // SAFETY: The enabled button is visible and owned by this window.
+        unsafe {
+            let _ = SetFocus(Some(self.handle(next)));
+        }
+    }
+
+    /// Each feature has a switch on its own page and one on the Tabs page. Asking for the
+    /// Windows location turns the Weather page on as well.
+    pub fn mirror(&self, clicked: i32) {
+        if clicked == WINDOWS_PLACE && self.checked(WINDOWS_PLACE) {
+            return self.show_weather();
+        }
+        for ((_, _, switch), id) in self.tabs().into_iter().zip(TAB..) {
+            if clicked == id {
+                self.check(switch, self.checked(id));
+            } else if clicked == switch {
+                self.check(id, self.checked(switch));
+            }
+        }
+    }
+
+    fn check(&self, id: i32, checked: bool) {
+        send(self.handle(id), BM_SETCHECK, usize::from(checked), 0);
     }
 
     /// A city to look up, unless it is the one already chosen.
@@ -529,8 +647,15 @@ impl Form {
         self.set(LONGITUDE, &longitude);
     }
 
+    /// Choosing a city also turns the page on.
     pub fn prefer_city(&self) {
-        send(self.handle(WINDOWS_PLACE), BM_SETCHECK, 0, 0);
+        self.check(WINDOWS_PLACE, false);
+        self.show_weather();
+    }
+
+    fn show_weather(&self) {
+        self.check(SHOW_WEATHER, true);
+        self.mirror(SHOW_WEATHER);
     }
 
     fn weather(&self, weather: &mut Weather) -> std::result::Result<(), Invalid> {
@@ -596,11 +721,12 @@ impl Form {
 
     pub fn load(&self, cfg: &Config, startup: Option<bool>) {
         let notify = &cfg.claude.notify;
+        let shown = |id: &str| !cfg.tabs.hidden.iter().any(|hidden| hidden == id);
         for (id, checked) in [
             (STARTUP, startup.unwrap_or(false)),
             (FULLSCREEN, cfg.general.hide_in_fullscreen),
             (SOUNDS, cfg.general.sounds),
-            (SHOW_AGENTS, cfg.agents.enabled),
+            (SHOW_AGENTS, cfg.agents.enabled && shown("agents")),
             (ROTATE, cfg.agents.rotation == "auto"),
             (PROJECTS, cfg.agents.show_project_names),
             (MODULE, cfg.claude.enabled),
@@ -611,19 +737,21 @@ impl Form {
             (FAILED, notify.failed),
             (LIMIT, notify.limit),
             (RESET, notify.reset),
-            (AUDIO, cfg.audio.enabled),
+            (AUDIO, cfg.audio.enabled && shown("music")),
             (ARTWORK, cfg.audio.show_artwork),
-            (COUNTDOWN, cfg.timer.enabled),
+            (COUNTDOWN, cfg.timer.enabled && shown("timer")),
             (AUTO_NEXT, cfg.timer.auto_next),
-            (SHOW_SHELF, cfg.shelf.enabled),
+            (SHOW_SHELF, cfg.shelf.enabled && shown("shelf")),
             (AFTER_DRAG, cfg.shelf.remove_after_drag),
-            (SHOW_SYSTEM, cfg.system.enabled),
-            (SHOW_WEATHER, cfg.weather.enabled),
+            (SHOW_SYSTEM, cfg.system.enabled && shown("system")),
+            (SHOW_WEATHER, cfg.weather.enabled && shown("weather")),
             (CLOSED, cfg.weather.show_closed),
             (WINDOWS_PLACE, cfg.weather.location_mode == "auto"),
         ] {
-            send(self.handle(id), BM_SETCHECK, usize::from(checked), 0);
+            self.check(id, checked);
         }
+        self.order.replace(cfg.tabs.complete());
+        self.show_tabs();
         for (id, value) in [
             (DWELL, cfg.agents.dwell_ms),
             (TRANSITION, cfg.agents.transition_ms),
@@ -714,7 +842,20 @@ impl Form {
             .ok_or_else(|| (IDLE, "Choose when to hide the idle notch.".into()))?
             .0;
         cfg.general.sounds = self.checked(SOUNDS);
-        cfg.agents.enabled = self.checked(SHOW_AGENTS);
+        // A tab can also be hidden by hand in the file. Leave that alone until it is turned on.
+        let hidden = &original.tabs.hidden;
+        let on = |id: &str, switch, before: bool| {
+            self.checked(switch) || (before && hidden.iter().any(|known| known == id))
+        };
+        for (id, _, switch) in PAGES {
+            if self.checked(switch) {
+                cfg.tabs.hidden.retain(|known| known != id);
+            }
+        }
+        if *self.order.borrow() != original.tabs.complete() {
+            cfg.tabs.order.clone_from(&self.order.borrow());
+        }
+        cfg.agents.enabled = on("agents", SHOW_AGENTS, original.agents.enabled);
         cfg.agents.show_project_names = self.checked(PROJECTS);
         cfg.agents.rotation = if self.checked(ROTATE) { "auto" } else { "off" }.into();
         let number = |id, name: &str, min, max| {
@@ -761,19 +902,20 @@ impl Form {
             .map_err(|_| (THRESHOLDS, "Separate whole percentages with commas.".into()))?;
         cfg.display.scale = number(SCALE, "Notch size", 100, 150)?;
         cfg.display.offset_top = number(OFFSET, "Distance from top", 0, 120)?;
-        cfg.audio.enabled = self.checked(AUDIO);
+        cfg.audio.enabled = on("music", AUDIO, original.audio.enabled);
         cfg.audio.show_artwork = self.checked(ARTWORK);
-        cfg.timer.enabled = self.checked(COUNTDOWN);
+        cfg.timer.enabled = on("timer", COUNTDOWN, original.timer.enabled);
         cfg.timer.focus_min = number(FOCUS, "Focus", 5, 120)?;
         cfg.timer.short_break_min = number(SHORT_BREAK, "Short break", 1, 30)?;
         cfg.timer.long_break_min = number(LONG_BREAK, "Long break", 5, 60)?;
         cfg.timer.rounds = number(ROUNDS, "Sessions", 2, 8)?;
         cfg.timer.auto_next = self.checked(AUTO_NEXT);
-        cfg.shelf.enabled = self.checked(SHOW_SHELF);
+        cfg.shelf.enabled = on("shelf", SHOW_SHELF, original.shelf.enabled);
         cfg.shelf.max_items = number(CAPACITY, "Items to keep", 1, 30)?;
         cfg.shelf.remove_after_drag = self.checked(AFTER_DRAG);
-        cfg.system.enabled = self.checked(SHOW_SYSTEM);
+        cfg.system.enabled = on("system", SHOW_SYSTEM, original.system.enabled);
         self.weather(&mut cfg.weather)?;
+        cfg.weather.enabled = on("weather", SHOW_WEATHER, original.weather.enabled);
         cfg.audio.ignored_apps = self
             .text(IGNORE)
             .lines()

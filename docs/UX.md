@@ -90,7 +90,7 @@ Scroll pada daftar panjang, volume atau slider menang atas perpindahan halaman. 
 
 ### Settings
 
-Gunakan jendela native terpisah dengan sidebar berikon, judul bagian dan kartu yang mengelompokkan baris terkait. General, Display, Agents, Claude Code, Alerts dan Music ada di atas; About ada di bawah. Tampilkan hanya kategori yang berfungsi. Pertahankan satuan, nilai, pesan validasi, Reload dan Save. Kartu monitor menjelaskan bahwa Zenlid mengikuti monitor utama; diagram bukan pemilih monitor. Jangan tampilkan badge berbayar atau kontrol dari versi yang belum dibuat.
+Gunakan jendela native terpisah dengan sidebar berikon, judul bagian dan kartu yang mengelompokkan baris terkait. General, Display, Tabs, Agents, Claude Code, Alerts, Music, Timer, Shelf, System dan Weather ada di atas; About ada di bawah. Halaman Tabs memindah urutan dengan tombol Up dan Down, dan fokus mengikuti tab yang dipindah. Tampilkan hanya kategori yang berfungsi. Pertahankan satuan, nilai, pesan validasi, Reload dan Save. Kartu monitor menjelaskan bahwa Zenlid mengikuti monitor utama; diagram bukan pemilih monitor. Jangan tampilkan badge berbayar atau kontrol dari versi yang belum dibuat.
 
 ### Warna, gerak dan aksesibilitas
 
