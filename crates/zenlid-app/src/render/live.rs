@@ -15,6 +15,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use zenlid_core::{
     Freshness, LimitAlertKind, LimitWindow, Meter, Notice, SessionNotice,
+    timer::Alarm,
     tokens::{Totals, compact_number},
 };
 
@@ -161,12 +162,26 @@ fn announcement(d: &Dashboard, notice: &Notice) -> Announcement {
                 tone,
             )
         }
-        Notice::Timer(minutes) => (
-            "Time's up".into(),
-            format!("{minutes} min timer"),
-            "Open",
-            TIMER,
-        ),
+        Notice::Timer(alarm) => {
+            let (title, detail, next) = match alarm {
+                Alarm::Countdown(minutes) => {
+                    ("Time's up".into(), format!("{minutes} min timer"), "Open")
+                }
+                Alarm::Focus { rest, long } => (
+                    format!("Focus done  ·  take {rest}"),
+                    if *long { "Long break" } else { "Short break" }.into(),
+                    "Start break",
+                ),
+                Alarm::Break { round, rounds } => (
+                    "Break over".into(),
+                    format!("Focus   ·   {round} of {rounds}"),
+                    "Start focus",
+                ),
+            };
+            // The next phase may already run.
+            let started = d.timer.clock().active();
+            (title, detail, if started { "Open" } else { next }, TIMER)
+        }
     };
     Announcement {
         title,

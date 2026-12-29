@@ -520,6 +520,7 @@ Selesai kalau ganti lagu tampil di bawah 1 detik, dan kontrol yang didukung berf
 - Fase yang habis saat PC tidur dianggap selesai, tapi fase berikutnya tidak mulai sendiri.
 - Saat habis: kabar `Focus done · take 5` dengan tombol untuk mulai fase berikutnya, dan bunyi.
 - Selama jalan, sisa waktu tampil di kiri notch tertutup kalau tidak ada suara. Kalau ada suara, tampil sebagai garis tipis di tepi bawah notch.
+- Catatan penerapan (K31): Reset kedua tidak dibatasi 3 detik. Setelah fase diulang, tombolnya bertuliskan `New round` dan mengulang putaran. Fase berikutnya hanya mulai sendiri jika fase sebelumnya berakhir kurang dari 10 detik lalu. Skip tidak menambah hitungan hari ini. Bunyi mengikuti Notification sounds, jadi kunci `timer.sound` tidak dipakai.
 
 **Rak file**
 

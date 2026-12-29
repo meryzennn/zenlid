@@ -23,7 +23,7 @@ use windows::{
     },
     core::{PCWSTR, w},
 };
-use zenlid_core::{chime, config::Config, system::Sample, timer::Countdown};
+use zenlid_core::{chime, config::Config, system::Sample, timer::Timer};
 use zenlid_hook::{
     config, connection,
     pipe::{Listener, LiveEvent},
@@ -44,7 +44,7 @@ pub enum Command {
     Quota(QuotaCommand),
     Media(u64, MediaCommand),
     Diagnostics(Diagnostics),
-    SaveTimer(Countdown),
+    SaveTimer(Timer),
     SaveShelf(Vec<String>),
     Inspect(Vec<Inspect>),
     Open(String),
@@ -86,7 +86,7 @@ pub enum Change {
     Limits(QuotaUpdate),
     Usage(UsageSnapshot),
     Audio(MediaSnapshot),
-    Timer(Countdown),
+    Timer(Timer),
     Shelf(Vec<String>),
     Look(u64, Look),
     System(Sample),
@@ -182,14 +182,6 @@ fn run(rx: Receiver<Command>, out: Publisher) {
         .filter(|p| p.is_absolute())
         .map(|p| p.join("Zenlid"));
     let saved = |name| fs::read(local.as_ref()?.join(name)).ok();
-    if let Some(timer) = saved("timer.json").and_then(|bytes| Countdown::from_json(&bytes)) {
-        out.post(Change::Timer(timer));
-    }
-    if let Some(shelf) =
-        saved("shelf.json").and_then(|bytes| serde_json::from_slice::<SavedShelf>(&bytes).ok())
-    {
-        out.post(Change::Shelf(shelf.paths));
-    }
     let profile_settings = connection::profile_dir().map(|p| p.join("settings.json"));
     let stamp = || {
         let modified = |p: &std::path::PathBuf| fs::metadata(p).ok()?.modified().ok();
@@ -254,6 +246,18 @@ fn run(rx: Receiver<Command>, out: Publisher) {
                 status = "Newer settings version. Read only.";
             }
             out.post(Change::Config(Box::new(cfg.clone()), connected, status));
+            // Saved state depends on the limits and lengths in the settings.
+            if previous.is_none() {
+                let timer = saved("timer.json").and_then(|bytes| Timer::from_json(&bytes));
+                if let Some(timer) = timer {
+                    out.post(Change::Timer(timer));
+                }
+                let shelf = saved("shelf.json")
+                    .and_then(|bytes| serde_json::from_slice::<SavedShelf>(&bytes).ok());
+                if let Some(shelf) = shelf {
+                    out.post(Change::Shelf(shelf.paths));
+                }
+            }
             if let Some(profile) = profile.filter(|_| online) {
                 if listener.is_none() {
                     let p = out.clone();

@@ -85,6 +85,13 @@ pub fn local_time(unix: i64) -> Option<SYSTEMTIME> {
     Some(local)
 }
 
+/// The local date as one number, such as 20261229.
+pub fn day(unix: i64) -> u32 {
+    local_time(unix).map_or(0, |at| {
+        u32::from(at.wYear) * 10_000 + u32::from(at.wMonth) * 100 + u32::from(at.wDay)
+    })
+}
+
 fn next_minute_ms(seconds: u16, milliseconds: u16) -> u32 {
     60_000 - u32::from(seconds) * 1000 - u32::from(milliseconds)
 }

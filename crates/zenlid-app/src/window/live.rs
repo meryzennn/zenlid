@@ -5,6 +5,7 @@ use crate::{
     quota::QuotaCommand,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
+use zenlid_core::timer::{Alarm, Mode};
 
 const BENCHMARK: PCWSTR = w!("Zenlid.Benchmark");
 
@@ -206,7 +207,11 @@ impl Notch {
                             d.front = Some(session);
                         }
                     }
-                    if matches!(d.notice, Some(zenlid_core::Notice::Timer(_))) {
+                    if let Some(zenlid_core::Notice::Timer(alarm)) = d.notice {
+                        // The button of a finished phase starts the next one.
+                        if !matches!(alarm, Alarm::Countdown(_)) && !d.timer.clock().active() {
+                            d.timer_control(TimerControl::Toggle);
+                        }
                         Page::Timer
                     } else {
                         Page::Agents
@@ -320,7 +325,12 @@ impl Notch {
             WheelTarget::Volume
         } else if mode.is_panel() && cell.borrow().over_list(self.page.get(), y) {
             WheelTarget::ClaudePages
-        } else if mode.is_panel() && self.page.get() == Page::Timer && x < 160.0 && y < 200.0 {
+        } else if mode.is_panel()
+            && self.page.get() == Page::Timer
+            && cell.borrow().timer.mode() == Mode::Countdown
+            && x < 160.0
+            && y < 200.0
+        {
             WheelTarget::Timer
         } else if mode.is_panel()
             && self.page.get() == Page::Shelf

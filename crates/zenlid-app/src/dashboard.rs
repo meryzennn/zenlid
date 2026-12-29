@@ -1,4 +1,5 @@
 use crate::{
+    clock,
     files::{Inspect, Look},
     media::{MediaCommand, MediaSnapshot},
     quota::{QuotaCommand, QuotaUpdate},
@@ -17,7 +18,7 @@ use zenlid_core::{
     config::Config,
     shelf::Shelf,
     system::{Part, System},
-    timer::{Countdown, PRESETS},
+    timer::{Mode, PRESETS, Timer},
 };
 use zenlid_hook::pipe::LiveEvent;
 
@@ -57,6 +58,9 @@ pub enum TimerControl {
     /// Start, pause or resume.
     Toggle,
     Reset,
+    /// Go to the next phase.
+    Skip,
+    Mode(Mode),
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Control {
@@ -78,8 +82,20 @@ pub const TRANSPORT: [(Control, f32); 5] = [
     (Control::Next, 338.0),
     (Control::Repeat, 406.0),
 ];
-/// Buttons of the Timer page. Only `Toggle` keeps its place in every state.
-const TIMER_BUTTONS: [(TimerControl, [f32; 4]); 8] = [
+/// The two modes of the Timer page, and below the buttons of each.
+const MODES: [(TimerControl, [f32; 4]); 2] = [
+    (TimerControl::Mode(Mode::Focus), [361.0, 60.0, 424.0, 84.0]),
+    (
+        TimerControl::Mode(Mode::Countdown),
+        [430.0, 60.0, 520.0, 84.0],
+    ),
+];
+const FOCUS_BUTTONS: [(TimerControl, [f32; 4]); 3] = [
+    (TimerControl::Toggle, [179.0, 133.0, 284.0, 163.0]),
+    (TimerControl::Skip, [292.0, 133.0, 367.0, 163.0]),
+    (TimerControl::Reset, [375.0, 133.0, 462.0, 163.0]),
+];
+const COUNTDOWN_BUTTONS: [(TimerControl, [f32; 4]); 8] = [
     (TimerControl::Set(PRESETS[0]), [179.0, 92.0, 237.0, 120.0]),
     (TimerControl::Set(PRESETS[1]), [244.0, 92.0, 302.0, 120.0]),
     (TimerControl::Set(PRESETS[2]), [309.0, 92.0, 367.0, 120.0]),
@@ -247,7 +263,7 @@ pub struct Dashboard {
     pub audio: MediaSnapshot,
     pub seek: Option<f64>,
     pub paused: Option<Instant>,
-    pub timer: Countdown,
+    pub timer: Timer,
     timer_tick: Option<Instant>,
     pub shelf: Shelf,
     pub shelf_offset: usize,
@@ -357,26 +373,39 @@ impl Dashboard {
     }
     /// Whether a countdown is running or paused.
     pub fn timing(&self) -> bool {
-        self.page_enabled(Page::Timer) && self.timer.active()
+        self.page_enabled(Page::Timer) && self.timer.clock().active()
     }
     pub fn timer_buttons(&self) -> impl Iterator<Item = (TimerControl, [f32; 4])> {
-        let active = self.timer.active();
-        TIMER_BUTTONS.into_iter().filter(move |(c, _)| match c {
-            TimerControl::Toggle => true,
-            TimerControl::Reset => active,
-            TimerControl::Set(_) | TimerControl::Step(_) => !active,
+        let active = self.timer.clock().active();
+        let focus = self.timer.mode() == Mode::Focus;
+        let fresh = focus && self.timer.pomodoro().fresh();
+        let buttons: &[_] = if focus {
+            &FOCUS_BUTTONS
+        } else {
+            &COUNTDOWN_BUTTONS
+        };
+        let buttons = MODES.iter().chain(buttons).copied();
+        buttons.filter(move |(c, _)| match c {
+            TimerControl::Toggle | TimerControl::Skip => true,
+            TimerControl::Reset => active || (focus && !fresh),
+            _ => !active,
         })
     }
     pub fn timer_control(&mut self, control: TimerControl) {
         match control {
             TimerControl::Set(minutes) => self.timer.set_minutes(minutes),
-            TimerControl::Step(steps) => self
-                .timer
-                .set_minutes(self.timer.minutes().saturating_add_signed(steps)),
+            TimerControl::Step(steps) => {
+                let minutes = self.timer.clock().minutes();
+                self.timer.set_minutes(minutes.saturating_add_signed(steps));
+            }
             TimerControl::Toggle => self.timer.toggle(unix_ms()),
             TimerControl::Reset => self.timer.reset(),
+            TimerControl::Skip => self.timer.skip(unix_ms()),
+            TimerControl::Mode(mode) => self.timer.set_mode(mode),
         }
-        if matches!(control, TimerControl::Toggle | TimerControl::Reset) {
+        if !matches!(control, TimerControl::Set(_) | TimerControl::Step(_)) {
+            // An older alarm no longer matches what comes next.
+            self.queue.retain(|n| !matches!(n, Notice::Timer(_)));
             self.send(Command::SaveTimer(self.timer));
         }
     }
@@ -475,7 +504,7 @@ impl Dashboard {
             && (self.notice.is_some()
                 || self.snapshot.waiting != 0
                 || (self.page_enabled(Page::Music) && self.audio.playing)
-                || (self.page_enabled(Page::Timer) && self.timer.running())
+                || (self.page_enabled(Page::Timer) && self.timer.clock().running())
                 || (self.page_enabled(Page::Agents) && self.working_rows().next().is_some()));
         let minutes = self.config.general.hide_when_idle_minutes;
         (!busy && minutes != 0).then(|| Duration::from_secs(u64::from(minutes) * 60))
@@ -724,9 +753,10 @@ impl Dashboard {
                     self.sessions
                         .set_done_minimum(self.config.claude.done_min_seconds);
                     self.queue.retain(|n| enabled(&self.config, n));
-                    if !self.config.timer.enabled && self.timer.active() {
+                    if !self.config.timer.enabled && self.timer.clock().active() {
                         self.timer_control(TimerControl::Reset);
                     }
+                    self.timer.apply(self.config.timer.plan());
                     if self.shelf.limit(self.config.shelf.max_items as usize) {
                         self.shelf_changed();
                     }
@@ -792,8 +822,11 @@ impl Dashboard {
                     }
                     self.audio = m;
                 }
-                Change::Timer(timer) if self.config.timer.enabled && !self.timer.active() => {
+                Change::Timer(timer)
+                    if self.config.timer.enabled && !self.timer.clock().active() =>
+                {
                     self.timer = timer;
+                    self.timer.apply(self.config.timer.plan());
                 }
                 Change::Shelf(paths) if self.shelf.items().is_empty() => {
                     self.shelf.add(paths, self.config.shelf.max_items as usize);
@@ -864,11 +897,12 @@ impl Dashboard {
             self.next_tick = None;
         }
         let wall = unix_ms();
-        if self.timer.finish(wall) {
+        if let Some(alarm) = self.timer.finish(wall, |at| clock::day(at / 1000)) {
             self.send(Command::SaveTimer(self.timer));
-            self.notify(Notice::Timer(self.timer.minutes()), false);
+            self.queue.retain(|n| !matches!(n, Notice::Timer(_)));
+            self.notify(Notice::Timer(alarm), false);
         }
-        self.timer_tick = self.timer.next_change(wall).map(|left| now + left);
+        self.timer_tick = self.timer.clock().next_change(wall).map(|left| now + left);
         // A paused notch shows no banner, so its time must not run out unseen.
         let held = hover || self.paused.is_some();
         let mut current = self.queue.current(&self.sessions, now, held).cloned();
@@ -1325,8 +1359,8 @@ mod tests {
     }
 
     /// A countdown that ended while nobody was looking.
-    fn overdue() -> Countdown {
-        Countdown::from_json(br#"{"minutes":5,"phase":{"running":{"ends_at":1}}}"#).unwrap()
+    fn overdue() -> Timer {
+        Timer::from_json(br#"{"minutes":5,"phase":{"running":{"ends_at":1}}}"#).unwrap()
     }
 
     #[test]
@@ -1358,7 +1392,7 @@ mod tests {
             ..Dashboard::default()
         };
         d.update(now, NotchMode::CompactIdle, false, false);
-        assert!(!d.timer.active() && d.timer_deadline().is_none());
+        assert!(!d.timer.clock().active() && d.timer_deadline().is_none());
         d.discard_transient();
         d.update(
             now + Duration::from_secs(30),
@@ -1373,7 +1407,8 @@ mod tests {
             false,
             true,
         );
-        assert!(d.banner() && d.notice == Some(Notice::Timer(5)));
+        let alarm = zenlid_core::timer::Alarm::Countdown(5);
+        assert!(d.banner() && d.notice == Some(Notice::Timer(alarm)));
         d.update(
             now + Duration::from_secs(68),
             NotchMode::Notice,
@@ -1387,13 +1422,32 @@ mod tests {
     fn timer_buttons_follow_its_state_and_tabs_go_around() {
         let mut d = Dashboard::default();
         let at = |d: &Dashboard, x, y| d.target(d.panel(Page::Timer), Page::Timer, x, y);
+        let focus = |d: &Dashboard, x| match at(d, x, 148.0) {
+            Some(Action::Timer(control)) => Some(control),
+            _ => None,
+        };
+        // Nothing to reset yet, then the phase, then the round.
+        assert!(focus(&d, 330.0) == Some(TimerControl::Skip) && focus(&d, 420.0).is_none());
+        d.timer_control(TimerControl::Toggle);
+        assert!(at(&d, 470.0, 70.0).is_none());
+        for _ in 0..2 {
+            d.timer_control(TimerControl::Skip);
+            assert!(focus(&d, 420.0) == Some(TimerControl::Reset));
+        }
+        d.timer_control(TimerControl::Reset);
+        assert!(focus(&d, 420.0).is_none());
+        assert!(at(&d, 330.0, 105.0).is_none());
+        let Some(Action::Timer(countdown)) = at(&d, 470.0, 70.0) else {
+            panic!("no mode switch");
+        };
+        d.timer_control(countdown);
         assert!(matches!(
             at(&d, 330.0, 105.0),
             Some(Action::Timer(TimerControl::Set(10)))
         ));
         d.timer_control(TimerControl::Set(1));
         d.timer_control(TimerControl::Step(-1));
-        assert_eq!(d.timer.minutes(), 1);
+        assert_eq!(d.timer.clock().minutes(), 1);
         d.timer_control(TimerControl::Toggle);
         assert!(at(&d, 330.0, 105.0).is_none());
         assert!(matches!(

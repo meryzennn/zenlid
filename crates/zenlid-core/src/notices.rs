@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::{ClaudeSessions, LimitAlert, LimitAlertKind, SessionNotice};
+use crate::{ClaudeSessions, LimitAlert, LimitAlertKind, SessionNotice, timer::Alarm};
 
 const LIFETIME: Duration = Duration::from_secs(6);
 const QUEUE_LIMIT: usize = 64;
@@ -11,8 +11,7 @@ const QUEUE_LIMIT: usize = 64;
 pub enum Notice {
     Session(SessionNotice),
     Limit(LimitAlert),
-    /// A finished countdown and its length in minutes.
-    Timer(u32),
+    Timer(Alarm),
 }
 
 impl Notice {

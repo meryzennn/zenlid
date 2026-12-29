@@ -69,6 +69,11 @@ const SHOW_SHELF: i32 = 67;
 const CAPACITY: i32 = 68;
 const AFTER_DRAG: i32 = 69;
 const SHOW_SYSTEM: i32 = 70;
+const FOCUS: i32 = 71;
+const SHORT_BREAK: i32 = 72;
+const LONG_BREAK: i32 = 73;
+const ROUNDS: i32 = 74;
+const AUTO_NEXT: i32 = 75;
 
 /// Supporting text inside a card, and its label above the card.
 pub const HINT: i32 = -1;
@@ -212,8 +217,18 @@ const CONTROLS: &[Spec] = &[
     (MUSIC, HINT, Value, [362, 221, 256, 20], "One app name or ID per line"),
     (MUSIC, IGNORE, List, [228, 248, 390, 158], ""),
 
-    (TIMER, SECTION, Label, section(64), "Countdown"),
+    (TIMER, SECTION, Label, section(64), "Focus and countdown"),
     (TIMER, COUNTDOWN, Toggle, row(82, 48), "Show Timer\nTurning this off also stops a running timer"),
+    (TIMER, SECTION, Label, section(142), "Focus sessions"),
+    (TIMER, 0, Label, [228, 170, 280, 20], "Focus (5–120 min)"),
+    (TIMER, FOCUS, Edit, [530, 165, 88, 30], ""),
+    (TIMER, 0, Label, [228, 210, 280, 20], "Short break (1–30 min)"),
+    (TIMER, SHORT_BREAK, Edit, [530, 205, 88, 30], ""),
+    (TIMER, 0, Label, [228, 250, 280, 20], "Long break (5–60 min)"),
+    (TIMER, LONG_BREAK, Edit, [530, 245, 88, 30], ""),
+    (TIMER, 0, Label, [228, 290, 280, 20], "Sessions before a long break (2–8)"),
+    (TIMER, ROUNDS, Edit, [530, 285, 88, 30], ""),
+    (TIMER, AUTO_NEXT, Toggle, row(320, 48), "Start the next session automatically\nNever after your PC was asleep"),
 
     (SHELF, SECTION, Label, section(64), "Files"),
     (SHELF, SHOW_SHELF, Toggle, row(82, 48), "Show Shelf\nDrag files to the notch to keep them at hand"),
@@ -260,6 +275,7 @@ const GROUPS: &[Group] = &[
     (MUSIC, 82, 178, &[130]),
     (MUSIC, 208, 420, &[]),
     (TIMER, 82, 130, &[]),
+    (TIMER, 160, 368, &[200, 240, 280, 320]),
     (SHELF, 82, 218, &[130, 170]),
     (SYSTEM, 82, 130, &[]),
     (ABOUT, 82, 187, &[]),
@@ -467,6 +483,7 @@ impl Form {
             (AUDIO, cfg.audio.enabled),
             (ARTWORK, cfg.audio.show_artwork),
             (COUNTDOWN, cfg.timer.enabled),
+            (AUTO_NEXT, cfg.timer.auto_next),
             (SHOW_SHELF, cfg.shelf.enabled),
             (AFTER_DRAG, cfg.shelf.remove_after_drag),
             (SHOW_SYSTEM, cfg.system.enabled),
@@ -479,6 +496,10 @@ impl Form {
             (SCALE, cfg.display.scale),
             (OFFSET, cfg.display.offset_top),
             (CAPACITY, cfg.shelf.max_items),
+            (FOCUS, cfg.timer.focus_min),
+            (SHORT_BREAK, cfg.timer.short_break_min),
+            (LONG_BREAK, cfg.timer.long_break_min),
+            (ROUNDS, cfg.timer.rounds),
         ] {
             self.set(id, &value.to_string());
         }
@@ -595,6 +616,11 @@ impl Form {
         cfg.audio.enabled = self.checked(AUDIO);
         cfg.audio.show_artwork = self.checked(ARTWORK);
         cfg.timer.enabled = self.checked(COUNTDOWN);
+        cfg.timer.focus_min = number(FOCUS, "Focus", 5, 120)?;
+        cfg.timer.short_break_min = number(SHORT_BREAK, "Short break", 1, 30)?;
+        cfg.timer.long_break_min = number(LONG_BREAK, "Long break", 5, 60)?;
+        cfg.timer.rounds = number(ROUNDS, "Sessions", 2, 8)?;
+        cfg.timer.auto_next = self.checked(AUTO_NEXT);
         cfg.shelf.enabled = self.checked(SHOW_SHELF);
         cfg.shelf.max_items = number(CAPACITY, "Items to keep", 1, 30)?;
         cfg.shelf.remove_after_drag = self.checked(AFTER_DRAG);

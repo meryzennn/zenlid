@@ -1,5 +1,6 @@
 //! Versioned, platform-independent user preferences. Enabling a module never connects a host.
 
+use crate::pomodoro::Plan;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::io;
@@ -102,7 +103,25 @@ section!(Audio {
 
 section!(Timer {
     enabled: bool = true,
+    focus_min: u32 = 25,
+    short_break_min: u32 = 5,
+    long_break_min: u32 = 15,
+    rounds: u32 = 4,
+    auto_next: bool = false,
 });
+
+impl Timer {
+    #[must_use]
+    pub fn plan(&self) -> Plan {
+        Plan {
+            focus: self.focus_min,
+            short_break: self.short_break_min,
+            long_break: self.long_break_min,
+            rounds: self.rounds,
+            auto_next: self.auto_next,
+        }
+    }
+}
 
 section!(Shelf {
     enabled: bool = true,
@@ -236,6 +255,15 @@ impl Config {
             {
                 return Err(invalid("Tab names must be known and unique."));
             }
+        }
+        if !(5..=120).contains(&self.timer.focus_min)
+            || !(1..=30).contains(&self.timer.short_break_min)
+            || !(5..=60).contains(&self.timer.long_break_min)
+            || !(2..=8).contains(&self.timer.rounds)
+        {
+            return Err(invalid(
+                "Use 5–120 min of focus, breaks of 1–30 and 5–60 min, and 2–8 sessions.",
+            ));
         }
         if !(1..=30).contains(&self.shelf.max_items) {
             return Err(invalid("Shelf capacity must be between 1 and 30 items."));

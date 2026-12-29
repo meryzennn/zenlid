@@ -1,11 +1,141 @@
-//! A single countdown. It stores when it ends, so sleep and restarts cannot skew it.
+//! A countdown, alone or as part of focus sessions. It stores when it ends, so sleep and
+//! restarts cannot skew it.
 
+use crate::pomodoro::{Plan, Pomodoro};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 /// Lengths offered as buttons, in minutes.
 pub const PRESETS: [u32; 4] = [1, 5, 10, 30];
 const MAX_MINUTES: u32 = 180;
+/// A phase that ended longer ago, in milliseconds, went by while nobody was looking.
+const ON_TIME: i64 = 10_000;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    #[default]
+    Focus,
+    Countdown,
+}
+
+/// What has just ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Alarm {
+    /// A countdown and its length in minutes.
+    Countdown(u32),
+    /// A focus session, followed by a break of this many minutes.
+    Focus { rest: u32, long: bool },
+    /// A break, followed by this focus session.
+    Break { round: u32, rounds: u32 },
+}
+
+/// The Timer page. Only one of its two modes runs at a time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Timer {
+    mode: Mode,
+    countdown: Countdown,
+    pomodoro: Pomodoro,
+}
+
+impl Timer {
+    /// Reads a saved timer and rejects values that this type never writes.
+    /// Earlier versions stored a countdown alone.
+    #[must_use]
+    pub fn from_json(bytes: &[u8]) -> Option<Self> {
+        if let Ok(saved) = serde_json::from_slice::<Self>(bytes) {
+            return (saved.countdown.valid() && saved.pomodoro.valid()).then_some(saved);
+        }
+        Some(Self {
+            mode: Mode::Countdown,
+            countdown: Countdown::from_json(bytes)?,
+            ..Self::default()
+        })
+    }
+
+    #[must_use]
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    #[must_use]
+    pub fn pomodoro(&self) -> &Pomodoro {
+        &self.pomodoro
+    }
+
+    /// The countdown of the current mode.
+    #[must_use]
+    pub fn clock(&self) -> &Countdown {
+        match self.mode {
+            Mode::Focus => self.pomodoro.clock(),
+            Mode::Countdown => &self.countdown,
+        }
+    }
+
+    fn clock_mut(&mut self) -> &mut Countdown {
+        match self.mode {
+            Mode::Focus => self.pomodoro.clock_mut(),
+            Mode::Countdown => &mut self.countdown,
+        }
+    }
+
+    pub fn apply(&mut self, plan: Plan) {
+        self.pomodoro.apply(plan);
+    }
+
+    pub fn set_mode(&mut self, mode: Mode) {
+        if !self.clock().active() {
+            self.mode = mode;
+        }
+    }
+
+    /// Changes the length of the plain countdown. Focus lengths come from the settings.
+    pub fn set_minutes(&mut self, minutes: u32) {
+        if self.mode == Mode::Countdown {
+            self.countdown.set_minutes(minutes);
+        }
+    }
+
+    /// Starts, pauses or resumes.
+    pub fn toggle(&mut self, now: i64) {
+        self.clock_mut().toggle(now);
+    }
+
+    /// Repeats the current length. Another reset starts the round over.
+    pub fn reset(&mut self) {
+        if self.mode == Mode::Focus && !self.clock().active() {
+            self.pomodoro.restart();
+        } else {
+            self.clock_mut().reset();
+        }
+    }
+
+    /// Leaves the current phase without counting it.
+    pub fn skip(&mut self, now: i64) {
+        if self.mode == Mode::Focus {
+            self.pomodoro.advance();
+            if self.pomodoro.plan().auto_next {
+                self.toggle(now);
+            }
+        }
+    }
+
+    /// Returns what ended, once. `day` numbers the day of a moment in milliseconds.
+    pub fn finish(&mut self, now: i64, day: impl FnOnce(i64) -> u32) -> Option<Alarm> {
+        let ended = self.clock().ends_at()?;
+        if !self.clock_mut().finish(now) {
+            return None;
+        }
+        if self.mode == Mode::Countdown {
+            return Some(Alarm::Countdown(self.countdown.minutes));
+        }
+        let alarm = self.pomodoro.complete(day(ended));
+        if self.pomodoro.plan().auto_next && now.saturating_sub(ended) < ON_TIME {
+            self.toggle(now);
+        }
+        Some(alarm)
+    }
+}
 
 /// Times are Unix milliseconds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,25 +154,29 @@ pub struct Countdown {
 
 impl Default for Countdown {
     fn default() -> Self {
-        Self {
-            minutes: 5,
-            phase: Phase::Ready,
-        }
+        Self::ready(5)
     }
 }
 
 impl Countdown {
-    /// Reads a saved countdown and rejects values that this type never writes.
-    #[must_use]
-    pub fn from_json(bytes: &[u8]) -> Option<Self> {
-        let saved: Self = serde_json::from_slice(bytes).ok()?;
-        let valid = (1..=MAX_MINUTES).contains(&saved.minutes)
-            && match saved.phase {
+    pub(crate) fn ready(minutes: u32) -> Self {
+        Self {
+            minutes,
+            phase: Phase::Ready,
+        }
+    }
+
+    fn from_json(bytes: &[u8]) -> Option<Self> {
+        serde_json::from_slice(bytes).ok().filter(Self::valid)
+    }
+
+    pub(crate) fn valid(&self) -> bool {
+        (1..=MAX_MINUTES).contains(&self.minutes)
+            && match self.phase {
                 Phase::Ready => true,
                 Phase::Running { ends_at } => ends_at > 0,
-                Phase::Paused { left } => (1..=saved.total()).contains(&left),
-            };
-        valid.then_some(saved)
+                Phase::Paused { left } => (1..=self.total()).contains(&left),
+            }
     }
 
     #[must_use]

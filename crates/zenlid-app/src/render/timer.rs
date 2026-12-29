@@ -2,13 +2,17 @@
 
 use super::{
     icons::Icon,
-    r#type::Anchor::{Middle, Start},
+    r#type::Anchor::{End, Middle, Start},
     *,
 };
 use crate::{
     clock,
     dashboard::{Action, Dashboard, TimerControl},
     runtime::unix_ms,
+};
+use zenlid_core::{
+    pomodoro::{Phase, duration},
+    timer::{Countdown, Mode},
 };
 
 pub(super) const TIMER: u32 = 0x9b7bff;
@@ -22,10 +26,20 @@ enum Look {
     Plain,
 }
 
+fn ends(clock: &Countdown) -> Option<String> {
+    let at = clock::local_time(clock.ends_at()? / 1000)?;
+    Some(format!("Ends at {}", clock::label(&at)))
+}
+
+fn sessions(count: u32) -> String {
+    format!("{count} session{}", if count == 1 { "" } else { "s" })
+}
+
 impl Renderer {
     pub(super) fn timer(&self, v: &View<'_>, d: &Dashboard) {
         let now = unix_ms();
-        let t = &d.timer;
+        let t = d.timer.clock();
+        let focus = d.timer.mode() == Mode::Focus;
         self.progress([90.0, 122.0], 53.0, t.fraction(now));
         self.write(
             [90.0, 130.0],
@@ -35,11 +49,11 @@ impl Renderer {
             Middle,
         );
         let length = format!("{} min timer", t.minutes());
-        if t.active() {
-            let (title, detail) = if let Some(at) = t.ends_at() {
-                let end = clock::local_time(at / 1000)
-                    .map_or_else(String::new, |at| format!("Ends at {}", clock::label(&at)));
-                (length, end)
+        if focus {
+            self.focus(d, now);
+        } else if t.active() {
+            let (title, detail) = if t.running() {
+                (length, ends(t).unwrap_or_default())
             } else {
                 ("Paused".into(), length)
             };
@@ -64,7 +78,21 @@ impl Renderer {
                 TimerControl::Set(m) if m == t.minutes() => (format!("{m} min"), Look::Selected),
                 TimerControl::Set(m) => (format!("{m} min"), Look::Plain),
                 TimerControl::Step(n) => (if n < 0 { "−" } else { "+" }.into(), Look::Plain),
+                TimerControl::Reset if !t.active() => ("New round".into(), Look::Plain),
                 TimerControl::Reset => ("Reset".into(), Look::Plain),
+                TimerControl::Skip => ("Skip".into(), Look::Plain),
+                TimerControl::Mode(mode) => {
+                    let label = match mode {
+                        Mode::Focus => "Focus",
+                        Mode::Countdown => "Countdown",
+                    };
+                    let look = if mode == d.timer.mode() {
+                        Look::Selected
+                    } else {
+                        Look::Plain
+                    };
+                    (label.into(), look)
+                }
             };
             let action = Action::Timer(control);
             let down = v.down == Some(action);
@@ -72,13 +100,52 @@ impl Renderer {
         }
     }
 
+    /// The phase, today's sessions, and the whole round as a line of its phases.
+    fn focus(&self, d: &Dashboard, now: i64) {
+        let p = d.timer.pomodoro();
+        let plan = p.plan();
+        let title = match p.phase() {
+            Phase::Focus => format!("Focus  ·  {} of {}", p.round(), plan.rounds),
+            Phase::ShortBreak => format!("Break  ·  {} of {}", p.round(), plan.rounds),
+            Phase::LongBreak => "Long break".into(),
+        };
+        self.write([179.0, 83.0], 180.0, &title, (18.0, 650, WHITE), Start);
+        let (minutes, done) = p.today(clock::day(now / 1000));
+        let today = format!("Today    {}   ·   {}", duration(minutes), sessions(done));
+        self.write([179.0, 108.0], 330.0, &today, (13.0, 500, MUTED), Start);
+
+        const GAP: f32 = 3.0;
+        let total: u32 = p.phases().sum();
+        let unit = (341.0 - GAP * (p.phases().count() - 1) as f32) / total as f32;
+        let mut left = 179.0;
+        for (index, minutes) in p.phases().enumerate() {
+            let width = unit * minutes as f32;
+            let part = match index.cmp(&p.position()) {
+                std::cmp::Ordering::Less => 1.0,
+                std::cmp::Ordering::Equal => 1.0 - p.clock().fraction(now),
+                std::cmp::Ordering::Greater => 0.0,
+            };
+            self.card([left, 176.0, left + width, 180.0], 2.0, TRACK);
+            if part > 0.0 {
+                let right = left + (width * part).max(4.0).min(width);
+                self.card([left, 176.0, right, 180.0], 2.0, TIMER);
+            }
+            left += width + GAP;
+        }
+        let round = format!("{}   ·   {}", duration(total), sessions(plan.rounds));
+        self.write([179.0, 198.0], 200.0, &round, (11.0, 500, MUTED), Start);
+        if let Some(end) = ends(p.clock()) {
+            self.write([520.0, 198.0], 140.0, &end, (11.0, 500, MUTED), End);
+        }
+    }
+
     /// The time left takes the place of the clock.
     pub(super) fn timer_compact(&self, d: &Dashboard) {
-        let label = d.timer.label(unix_ms());
+        let label = d.timer.clock().label(unix_ms());
         let accent = self.ink(TIMER);
         self.icon(Icon::Timer, [23.0, 15.5], 17.0, accent, 1.0);
         self.write([38.0, 21.0], 70.0, &label, (13.0, 600, WHITE), Start);
-        if !d.timer.running() {
+        if !d.timer.clock().running() {
             let x = 38.0 + self.fonts.measure(&label, 13.0, 600).ceil() + 8.0;
             self.write([x, 21.0], 70.0, "Paused", (12.0, 500, MUTED), Start);
         }
@@ -86,7 +153,7 @@ impl Renderer {
 
     /// A line along the bottom edge while music has the left side.
     pub(super) fn timer_line(&self, d: &Dashboard) {
-        let right = 14.0 + 412.0 * d.timer.fraction(unix_ms());
+        let right = 14.0 + 412.0 * d.timer.clock().fraction(unix_ms());
         self.card([14.0, 30.0, right, 32.0], 1.0, TIMER);
     }
 
