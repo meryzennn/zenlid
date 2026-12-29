@@ -15,6 +15,8 @@ pub(super) struct Icons {
     shoulder_edge: ID2D1PathGeometry,
     /// Multi-color radial gradient layers for the Antigravity mark in its 24×24 grid.
     antigravity: [ID2D1RadialGradientBrush; 4],
+    /// The OMP SVG's diagonal three-stop brand gradient.
+    omp: ID2D1LinearGradientBrush,
 }
 
 impl Icons {
@@ -172,6 +174,31 @@ impl Icons {
                 radial(0xfc413d, 16.5, 5.2, 10.8, 9.5, 0.98)?,
                 radial(0x749bff, 19.2, 18.0, 10.0, 9.0, 0.9)?,
             ];
+            let stops = [
+                D2D1_GRADIENT_STOP {
+                    position: 0.0,
+                    color: with_alpha(0xf84fcc, 1.0),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 0.5,
+                    color: with_alpha(0x9362f4, 1.0),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 1.0,
+                    color: with_alpha(0x00dbe4, 1.0),
+                },
+            ];
+            let rt: &ID2D1RenderTarget = target;
+            let stops =
+                rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
+            let omp = rt.CreateLinearGradientBrush(
+                &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                    startPoint: point(0.0, 0.0),
+                    endPoint: point(24.0, 24.0),
+                },
+                None,
+                &stops,
+            )?;
             Ok(Self {
                 shapes,
                 round,
@@ -179,6 +206,7 @@ impl Icons {
                 shoulder,
                 shoulder_edge,
                 antigravity,
+                omp,
             })
         }
     }
@@ -269,24 +297,8 @@ impl Renderer {
                     }
                 }
                 Icon::Omp => {
-                    self.brush.SetColor(&with_alpha(0xfafafa, alpha));
-                    self.target.FillGeometry(shape, &self.brush, None);
-                    let plug = D2D1_ROUNDED_RECT {
-                        rect: rect([14.42, 14.2, 18.82, 17.72]),
-                        radiusX: 0.66,
-                        radiusY: 0.66,
-                    };
-                    self.brush.SetColor(&with_alpha(0xf97316, alpha));
-                    self.target.FillRoundedRectangle(&plug, &self.brush);
-                    self.brush.SetColor(&with_alpha(0x0d0d0d, alpha));
-                    for [l, r] in [[15.52, 16.18], [16.84, 17.5]] {
-                        let pin = D2D1_ROUNDED_RECT {
-                            rect: rect([l, 15.08, r, 16.84]),
-                            radiusX: 0.22,
-                            radiusY: 0.22,
-                        };
-                        self.target.FillRoundedRectangle(&pin, &self.brush);
-                    }
+                    self.icons.omp.SetOpacity(alpha);
+                    self.target.FillGeometry(shape, &self.icons.omp, None);
                 }
                 _ => {}
             }

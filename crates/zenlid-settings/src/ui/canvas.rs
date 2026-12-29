@@ -75,6 +75,31 @@ impl Canvas {
             GdipDeleteBrush(brush.cast());
         }
     }
+    fn fill_omp_gradient(&self, path: *mut GpPath, [left, top, size]: [f32; 3]) {
+        let start = PointF { X: left, Y: top };
+        let end = PointF {
+            X: left + size,
+            Y: top + size,
+        };
+        let colors = [
+            argb(COLORREF(0x00cc_4ff8)),
+            argb(COLORREF(0x00f4_6293)),
+            argb(COLORREF(0x00e4_db00)),
+        ];
+        let positions = [0.0, 0.5, 1.0];
+        let mut brush = ptr::null_mut();
+        // SAFETY: The temporary gradient and live stop arrays outlast this synchronous path fill.
+        unsafe {
+            if GdipCreateLineBrush(&start, &end, colors[0], colors[2], WrapModeTile, &mut brush)
+                == Ok
+                && !brush.is_null()
+            {
+                GdipSetLinePresetBlend(brush, colors.as_ptr(), positions.as_ptr(), 3);
+                GdipFillPath(self.0, brush.cast(), path);
+                GdipDeleteBrush(brush.cast());
+            }
+        }
+    }
 
     fn stroke(&self, path: *mut GpPath, color: COLORREF, width: f32) {
         let mut pen = ptr::null_mut();
@@ -215,29 +240,7 @@ impl Canvas {
                             return;
                         }
                         Icon::Omp => {
-                            self.fill(path, COLORREF(0x00fa_fafa));
-                            self.plate(
-                                [
-                                    left + 14.42 * scale,
-                                    top + 14.2 * scale,
-                                    4.4 * scale,
-                                    3.52 * scale,
-                                ],
-                                0.66 * scale,
-                                COLORREF(0x0016_73f9),
-                            );
-                            for lx in [15.52, 16.84] {
-                                self.plate(
-                                    [
-                                        left + lx * scale,
-                                        top + 15.08 * scale,
-                                        0.66 * scale,
-                                        1.76 * scale,
-                                    ],
-                                    0.22 * scale,
-                                    COLORREF(0x000d_0d0d),
-                                );
-                            }
+                            self.fill_omp_gradient(path, [left, top, size]);
                             return;
                         }
                         _ => {}
@@ -317,6 +320,80 @@ fn arc(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn antigravity_preserves_warm_green_and_blue_regions_at_settings_size() {
+        let _session = Session::start().expect("GDI+ session");
+        let mut bitmap = ptr::null_mut();
+        let mut graphics = ptr::null_mut();
+        let size = 16;
+        // SAFETY: GDI+ allocates the bitmap, which outlives its graphics and the pixel reads.
+        unsafe {
+            let format_32bpp_argb = 0x0026_200a;
+            assert_eq!(
+                GdipCreateBitmapFromScan0(size, size, 0, format_32bpp_argb, None, &mut bitmap),
+                Ok
+            );
+            assert_eq!(
+                GdipGetImageGraphicsContext(bitmap.cast(), &mut graphics),
+                Ok
+            );
+            {
+                let canvas = Canvas(graphics);
+                canvas.brand_icon(Icon::Antigravity, [0.0, 0.0], size as f32, COLORREF(0));
+            }
+            let pixel = |x, y| {
+                let mut value: u32 = 0;
+                assert_eq!(GdipBitmapGetPixel(bitmap, x, y, &mut value), Ok);
+                value.to_be_bytes()
+            };
+            let edge = pixel(0, 0);
+            let [_, warm_r, warm_g, warm_b] = pixel(9, 3);
+            let [_, green_r, green_g, green_b] = pixel(5, 5);
+            let [_, blue_r, blue_g, blue_b] = pixel(12, 11);
+            GdipDisposeImage(bitmap.cast());
+            assert_eq!(edge[0], 0);
+            assert!(warm_r > warm_g && warm_g > warm_b);
+            assert!(green_g > green_r && green_g > green_b);
+            assert!(blue_b > blue_g && blue_g > blue_r);
+        }
+    }
+
+    #[test]
+    fn omp_uses_the_svg_gradient_at_settings_size() {
+        let _session = Session::start().expect("GDI+ session");
+        let mut bitmap = ptr::null_mut();
+        let mut graphics = ptr::null_mut();
+        let size = 64;
+        // SAFETY: GDI+ allocates the bitmap, which outlives its graphics and the pixel reads.
+        unsafe {
+            let format_32bpp_argb = 0x0026_200a;
+            assert_eq!(
+                GdipCreateBitmapFromScan0(size, size, 0, format_32bpp_argb, None, &mut bitmap),
+                Ok
+            );
+            assert_eq!(
+                GdipGetImageGraphicsContext(bitmap.cast(), &mut graphics),
+                Ok
+            );
+            {
+                let canvas = Canvas(graphics);
+                canvas.brand_icon(Icon::Omp, [0.0, 0.0], size as f32, COLORREF(0));
+            }
+            let pixel = |x, y| {
+                let mut value: u32 = 0;
+                assert_eq!(GdipBitmapGetPixel(bitmap, x, y, &mut value), Ok);
+                value.to_be_bytes()
+            };
+            let [_, pink_r, pink_g, pink_b] = pixel(12, 18);
+            let [_, purple_r, purple_g, purple_b] = pixel(48, 16);
+            let [_, cyan_r, cyan_g, cyan_b] = pixel(42, 52);
+            GdipDisposeImage(bitmap.cast());
+            assert!(pink_r > pink_g && pink_b > pink_g);
+            assert!(purple_b > purple_r && purple_r > purple_g);
+            assert!(cyan_b > cyan_g && cyan_g > cyan_r);
+        }
+    }
 
     #[test]
     fn arcs_turn_clockwise_around_the_expected_center() {
