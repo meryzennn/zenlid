@@ -118,7 +118,7 @@ impl Notch {
             .as_ref()
             .is_some_and(|d| d.borrow().working());
         let id = match (self.preview, self.mode.get(), active, ring) {
-            (Preview::BenchmarkIdle, NotchMode::Compact, false, false) => 1,
+            (Preview::BenchmarkIdle, NotchMode::CompactIdle, false, false) => 1,
             (Preview::BenchmarkWorking, NotchMode::Compact, true, true) => 2,
             (Preview::BenchmarkPanel, NotchMode::Panel(_), _, _) => 3,
             _ => 0,
@@ -221,7 +221,7 @@ impl Notch {
             let mut d = cell.borrow_mut();
             if let Some(seconds) = d.seek.take()
                 && d.audio.generation == g
-                && d.audio.can_seek
+                && d.control(Control::Seek)
             {
                 d.send(Command::Media(g, MediaCommand::Seek(seconds)));
             }
@@ -255,7 +255,7 @@ impl Notch {
             .flatten();
         repaint |= d.fx.point_at(hot, Instant::now());
         if self.seeking()
-            && let Some(end) = d.audio.duration
+            && let Some(end) = d.audio.seek_duration()
         {
             d.seek = Some(
                 f64::from(((x - TIMELINE.start) / (TIMELINE.end - TIMELINE.start)).clamp(0.0, 1.0))
@@ -360,7 +360,8 @@ impl Notch {
                     },
                 )?;
                 AppendMenuW(menu, MF_STRING, 3, w!("Quit"))?;
-                Ok(TrackPopupMenu(
+                self.menu_open.set(true);
+                let choice = TrackPopupMenu(
                     menu,
                     TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
                     point.x,
@@ -369,7 +370,9 @@ impl Notch {
                     hwnd,
                     None,
                 )
-                .0)
+                .0;
+                self.menu_open.set(false);
+                Ok(choice)
             })();
             let _ = DestroyMenu(menu);
             selected?

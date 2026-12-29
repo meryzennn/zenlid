@@ -278,6 +278,17 @@ impl Dashboard {
             self.tabs().next().unwrap_or(Page::Agents)
         }
     }
+    pub fn compact_mode(&self) -> NotchMode {
+        let media = self.page_enabled(Page::Music) && !self.audio.app.is_empty();
+        if self.paused.is_none()
+            && (media || (self.page_enabled(Page::Agents) && self.working_rows().next().is_some()))
+        {
+            NotchMode::Compact
+        } else {
+            NotchMode::CompactIdle
+        }
+    }
+
     pub fn panel(&self, page: Page) -> NotchMode {
         if !self.page_enabled(page) {
             return NotchMode::ExpandedEmpty;
@@ -658,8 +669,8 @@ impl Dashboard {
             self.working = active;
             self.send(Command::Quota(QuotaCommand::Activity(active)));
         }
-        if (active && (mode == NotchMode::Compact || mode.is_panel()))
-            || (mode.is_panel() && self.audio.playing && self.audio.duration.is_some())
+        if (active && (mode.is_compact() || mode.is_panel()))
+            || (mode.is_panel() && self.audio.playing && self.control(Control::Seek))
         {
             self.next_tick.get_or_insert(now + Duration::from_secs(1));
         } else {
@@ -723,7 +734,7 @@ impl Dashboard {
             Control::Repeat => m.repeat.is_some(),
             Control::Mute => m.volume.is_some(),
             Control::Cycle => m.sources > 1,
-            Control::Seek => m.can_seek && m.duration.is_some(),
+            Control::Seek => m.seek_duration().is_some(),
         }
     }
     pub fn player(&self, g: u64, c: Control) {
@@ -746,9 +757,12 @@ impl Dashboard {
         if mode == NotchMode::Notice {
             return Some(Action::Banner(self.banner_id));
         }
-        if mode == NotchMode::Compact {
+        if mode.is_compact() {
             if self.tabs().next().is_none() {
                 return Some(Action::Settings);
+            }
+            if mode == NotchMode::CompactIdle {
+                return Some(Action::Page(self.page(page)));
             }
             return Some(if x < 246.0 && self.page_enabled(Page::Music) {
                 Action::Page(Page::Music)
@@ -821,7 +835,9 @@ impl Dashboard {
                     .into_iter()
                     .find(|(_, center)| (x - center).abs() < 26.0)?
                     .0
-            } else if (62.0..107.0).contains(&y) && x >= 468.0 {
+            } else if ((62.0..107.0).contains(&y) && (468.0..516.0).contains(&x))
+                || ((87.0..113.0).contains(&y) && (110.0..462.0).contains(&x))
+            {
                 Control::Cycle
             } else {
                 return None;
@@ -997,6 +1013,60 @@ mod tests {
             d.target(mode, Page::Music, 270.0, 233.0),
             Some(Action::Player(_, Control::Toggle))
         ));
+    }
+
+    #[test]
+    fn closed_notch_stays_narrow_until_media_or_a_session_is_active() {
+        let mut d = Dashboard::default();
+        let now = Instant::now();
+        assert_eq!(d.compact_mode(), NotchMode::CompactIdle);
+        assert!(matches!(
+            d.target(d.compact_mode(), Page::Agents, 110.0, 16.0),
+            Some(Action::Page(Page::Agents))
+        ));
+        d.audio.app = "Browser".into();
+        assert_eq!(d.compact_mode(), NotchMode::Compact);
+        d.config.audio.enabled = false;
+        assert_eq!(d.compact_mode(), NotchMode::CompactIdle);
+        hook(&mut d, now, "UserPromptSubmit", "one");
+        assert_eq!(d.compact_mode(), NotchMode::Compact);
+        d.paused = Some(now + Duration::from_secs(1));
+        assert_eq!(d.compact_mode(), NotchMode::CompactIdle);
+    }
+
+    #[test]
+    fn music_source_label_behaves_like_switch_only_with_multiple_sources() {
+        let mut d = Dashboard::default();
+        d.audio.app = "Player".into();
+        let at = |d: &Dashboard, x, y| d.target(d.panel(Page::Music), Page::Music, x, y);
+        d.audio.sources = 1;
+        assert!(at(&d, 180.0, 99.0).is_none());
+        assert!(at(&d, 492.0, 83.0).is_none());
+        d.audio.sources = 2;
+        for (x, y) in [(180.0, 99.0), (492.0, 83.0)] {
+            assert!(matches!(
+                at(&d, x, y),
+                Some(Action::Player(_, Control::Cycle))
+            ));
+        }
+        assert!(at(&d, 180.0, 77.0).is_none());
+        assert!(at(&d, 60.0, 99.0).is_none());
+    }
+
+    #[test]
+    fn music_timeline_requires_seek_support_and_a_valid_duration() {
+        let mut d = Dashboard::default();
+        d.audio.app = "Player".into();
+        let at = |d: &Dashboard| d.target(d.panel(Page::Music), Page::Music, 270.0, 147.0);
+        d.audio.duration = Some(180.0);
+        assert!(at(&d).is_none());
+        d.audio.can_seek = true;
+        for duration in [None, Some(0.0), Some(f64::INFINITY), Some(f64::NAN)] {
+            d.audio.duration = duration;
+            assert!(at(&d).is_none());
+        }
+        d.audio.duration = Some(180.0);
+        assert!(matches!(at(&d), Some(Action::Player(_, Control::Seek))));
     }
 
     #[test]

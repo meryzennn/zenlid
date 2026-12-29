@@ -251,7 +251,7 @@ impl View<'_> {
             NotchMode::Expanded | NotchMode::ExpandedEmpty | NotchMode::Panel(_) => {
                 Some(RingPosition::Header)
             }
-            NotchMode::Notice => None,
+            NotchMode::Notice | NotchMode::CompactIdle => None,
         }
     }
 }
@@ -477,6 +477,9 @@ impl Renderer {
                             false,
                         );
                     }
+                }
+                (NotchMode::CompactIdle, _) => {
+                    self.text([16.0, 7.0, 204.0, 28.0], &view.clock.time, WHITE, false);
                 }
                 (NotchMode::Notice, snapshot) => self.draw_notice(&view, snapshot),
                 (_, _) => self.panel(&view),

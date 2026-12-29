@@ -72,6 +72,11 @@ pub struct MediaSnapshot {
 }
 
 impl MediaSnapshot {
+    pub fn seek_duration(&self) -> Option<f64> {
+        self.duration
+            .filter(|end| self.can_seek && end.is_finite() && *end > 0.0)
+    }
+
     pub fn position(&self, now: Instant) -> f64 {
         self.timeline.map_or(0.0, |t| t.position(now))
     }

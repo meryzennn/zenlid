@@ -73,7 +73,7 @@ Scroll over the compact demo card or the cards in **Agents** to cycle sessions i
 
 Clicking during a rotation selects the card whose text was visible when you pressed the mouse button. If both labels were hidden, the panel shows **Choose a session** instead. Releasing over a different control cancels the click.
 
-The notch only appears on the main display chosen in Windows settings, and follows it when you pick another one. It hides when the foreground app goes borderless fullscreen on that display or when Windows reports that the session display is off. Pending notices stay queued and appear when the notch returns.
+The notch follows the main display selected in Windows and shrinks to a clock and status when idle. With **Hide in full screen** on, the notch hides behind a fullscreen app. Hold the pointer at the top center to reveal it without changing focus; move away to hide it again. Windows display power-off always hides the notch. Exclusive fullscreen may prevent the overlay from appearing. Pending notices stay queued when hidden.
 
 After the PC wakes, the notch checks the main display again. It stays hidden if the display is still off. When it returns, it shows the oldest pending request or the compact notch; the last tab is still available when you reopen the panel.
 

@@ -118,14 +118,14 @@ Kalau CLI tidak tersedia, status sesi lokal tetap boleh tampil bila hook terbukt
 
 ## 4. Tampilan dan perilaku
 
-Semua ukuran dalam piksel logis (DIP) pada skala 100%.
+Tabel memakai DIP pada grid desain. Tampilan live pada setelan ukuran 100% memakai 80% dari grid ini. Skala Windows tetap diterapkan terpisah. Ukuran 125% mengembalikan ukuran grid.
 
 ### 4.1 Bentuk
 
 | Kondisi | Lebar | Tinggi | Radius sudut bawah |
 | --- | --- | --- | --- |
 | Tersembunyi | 0 | 0 | 0 |
-| Tertutup | 220 sampai 440, ikut isi | 32 | 14 |
+| Tertutup | 220 saat tidak ada pemutar atau sesi aktif; 440 saat aktif | 32 | 14 |
 | Kabar | 480 | 72, atau lebih kalau perintahnya panjang | 22 |
 | Terbuka | 540 | Ikut isi, maksimal 420 | 22 |
 
@@ -144,10 +144,12 @@ Semua ukuran dalam piksel logis (DIP) pada skala 100%.
 | Tertutup | Kabar | Ada kabar baru |
 | Kabar | Tertutup | 6 detik tanpa kursor di atasnya. Kabar izin bertahan sampai dijawab |
 | Kabar | Terbuka | Klik badan kabar |
-| Apa saja | Tersembunyi | App layar penuh di monitor yang sama, kalau pengaturannya nyala |
+| Apa saja | Tersembunyi | App layar penuh di monitor yang sama jika pengaturannya aktif |
+| Tersembunyi | Terbuka sementara | Kursor di tengah tepi atas monitor utama selama 200 ms |
+| Terbuka sementara | Tersembunyi | Kursor di luar panel dan zona tengah atas selama 400 ms, selama aplikasi masih layar penuh |
 | Tersembunyi | Kondisi sebelumnya | Layar penuh selesai |
 
-Jangan menangkap Esc secara global. Jika jendela pasif tidak menerima input tersebut, pertahankan cara tutup lewat pointer. Perilaku detail ada di [spesifikasi UX](docs/UX.md).
+Reveal tidak mengambil fokus atau menangkap input saat tersembunyi. Overlay belum tentu terlihat di layar penuh eksklusif. Jangan menangkap Esc secara global. Jika jendela pasif tidak menerima input tersebut, pertahankan cara tutup lewat pointer. Perilaku detail ada di [spesifikasi UX](docs/UX.md).
 
 Kabar baru tidak menutup panel yang sedang terbuka. Isinya masuk sebagai baris di atas panel.
 
@@ -474,7 +476,7 @@ Sumber metadata dan transport adalah kontrol media Windows (`GlobalSystemMediaTr
 
 - App jarang mengirim posisi. Hitung sendiri dari posisi terakhir, waktu terimanya, dan kecepatan putar, lalu koreksi saat data baru datang.
 - Saat identitas lagu berubah, segera kosongkan sampul lama. Hanya hasil yang cocok dengan sesi dan generasi aktif yang boleh muncul. Gunakan ikon bila sampul belum tersedia.
-- Kalau tidak ada judul, pakai nama dan ikon app dengan level suara tertinggi.
+- Kalau tidak ada judul, pakai identitas pemutar atau browser yang memenuhi syarat. Sesi audio tanpa kontrol media hanya menjadi sumber untuk pemutar dan browser yang dikenali. Terminal, mixer audio seperti VoiceMeeter, dan proses lain yang sekadar mengeluarkan bunyi tidak masuk daftar Music.
 - Empat batang merupakan visualisasi level puncak dari `IAudioMeterInformation`, tanpa klaim spektrum frekuensi. Suara tidak direkam.
 
 Selesai kalau ganti lagu tampil di bawah 1 detik, dan kontrol yang didukung berfungsi di Spotify desktop serta YouTube Music di browser. App tanpa metadata cukup menampilkan identitas yang tersedia dan indikator suara.

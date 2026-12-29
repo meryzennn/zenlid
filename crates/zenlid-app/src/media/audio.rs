@@ -36,6 +36,34 @@ impl Stream {
         self.path.file_stem().and_then(|s| s.to_str()).unwrap_or("")
     }
 
+    /// Audio alone identifies a source only for known browsers and media players.
+    pub fn media_fallback(&self) -> bool {
+        let name = self.name();
+        [
+            "Spotify",
+            "AppleMusic",
+            "iTunes",
+            "Rustify",
+            "vlc",
+            "mpv",
+            "foobar2000",
+            "MusicBee",
+            "wmplayer",
+            "Music.UI",
+            "chrome",
+            "msedge",
+            "firefox",
+            "brave",
+            "opera",
+            "vivaldi",
+            "chromium",
+            "arc",
+            "zen",
+        ]
+        .iter()
+        .any(|app| name.eq_ignore_ascii_case(app))
+    }
+
     pub fn matches(&self, source: &str) -> bool {
         !source.is_empty()
             && (source.eq_ignore_ascii_case(&self.app_id)
@@ -150,7 +178,7 @@ fn identify(control: &IAudioSessionControl2) -> Result<Option<Stream>> {
         return Ok(None);
     };
     let active = state == AudioSessionStateActive;
-    let mut stream = Stream {
+    Ok(Some(Stream {
         key: 0,
         id,
         path,
@@ -159,12 +187,13 @@ fn identify(control: &IAudioSessionControl2) -> Result<Option<Stream>> {
         peak: 0.0,
         meter: active.then(|| control.cast().ok()).flatten(),
         volume: single.then(|| control.cast().ok()).flatten(),
-    };
-    stream.sample();
-    Ok(Some(stream))
+    }))
 }
 
-pub(super) fn enumerate(ignored: &[String]) -> Result<Vec<Stream>> {
+pub(super) fn enumerate(
+    ignored: &[String],
+    is_media: impl Fn(&Stream) -> bool,
+) -> Result<Vec<Stream>> {
     let mut streams = Vec::new();
     // SAFETY: The worker has initialized the MTA. Every index is bounded by its own
     // collection; no Core Audio object is transferred to callbacks or the UI.
@@ -178,9 +207,11 @@ pub(super) fn enumerate(ignored: &[String]) -> Result<Vec<Stream>> {
             let sessions = manager.GetSessionEnumerator()?;
             for j in 0..sessions.GetCount()? {
                 let control = sessions.GetSession(j)?.cast()?;
-                if let Some(stream) = identify(&control)?
+                if let Some(mut stream) = identify(&control)?
+                    && is_media(&stream)
                     && !ignored.iter().any(|app| stream.matches(app))
                 {
+                    stream.sample();
                     streams.push(stream);
                 }
             }
@@ -194,7 +225,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn peak_fallback_honors_manual_selection_but_never_guesses_a_volume_target() {
+    fn audio_fallback_skips_utilities_and_preserves_player_selection() {
         let stream = |key, name: &str, peak| Stream {
             key,
             id: key.to_string(),
@@ -206,17 +237,49 @@ mod tests {
             volume: None,
         };
         let mut sources = super::super::Sources::default();
-        sources
-            .streams
-            .extend([stream(1, "One.exe", 0.2), stream(2, "Two.exe", 0.8)]);
+        sources.streams.extend([
+            stream(1, "Spotify.exe", 0.2),
+            stream(2, "brave.exe", 0.8),
+            stream(3, "voicemeeter8x64.exe", 1.0),
+            stream(4, "PowerShell.exe", 1.0),
+            stream(5, "Game.exe", 1.0),
+        ]);
+        assert_eq!(sources.count(), 2);
         assert_eq!(sources.choose(0), Some(2));
         sources.cycle(2);
         assert_eq!(sources.choose(2), Some(1));
         sources.streams.remove(0);
         assert_eq!(sources.choose(1), Some(2));
         assert!(sources.volume_target(2).is_some());
-        sources.streams.push(stream(3, "two.exe", 0.1));
+        sources.streams.push(stream(6, "BRAVE.exe", 0.1));
         assert!(sources.volume_target(2).is_none());
+        sources.streams.retain(|s| s.key != 2 && s.key != 6);
+        assert_eq!(sources.count(), 0);
+        assert_eq!(sources.choose(2), None);
+    }
+
+    #[test]
+    fn audio_fallback_recognizes_player_executable_names() {
+        let mut stream = Stream {
+            key: 0,
+            id: String::new(),
+            path: PathBuf::new(),
+            app_id: String::new(),
+            active: true,
+            peak: 0.0,
+            meter: None,
+            volume: None,
+        };
+        for path in [
+            r"C:\Apps\APPLEMusic.exe",
+            r"C:\Apps\Rustify.exe",
+            r"C:\Apps\vlc.exe",
+        ] {
+            stream.path = path.into();
+            assert!(stream.media_fallback(), "{path}");
+        }
+        stream.path = "SpotifyHelper.exe".into();
+        assert!(!stream.media_fallback());
     }
 
     #[test]

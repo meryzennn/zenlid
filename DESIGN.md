@@ -34,7 +34,7 @@ Impor SVG per layar ke editor vektor seperti Inkscape, Penpot atau Figma. Untuk 
 | [08 Shelf](design/frames/08-shelf.svg) | 540 × 262 | Area lepas file dan penjelasan lokasi asli | v0.5 |
 | [09 Tasks](design/frames/09-tasks.svg) | 540 × 282 | Penghitung selesai hari ini dan centang tugas | v1.0 |
 | [10 System](design/frames/10-system.svg) | 540 × 282 | CPU, memori, GPU, disk seluruh PC | v0.5 |
-| [11 Settings](design/frames/11-settings.svg) | 560 × 346 | Jendela terpisah dengan navigasi samping | v0.1, kategori bertahap |
+| [11 Settings](design/frames/11-settings.svg) | 560 × 346 | Sketsa awal navigasi samping. Implementasi native memakai jendela 652 × 552 DIP, ikon kategori, dan kartu berkelompok | v0.1, hanya fitur tersedia |
 | [12 Tanpa sesi](design/frames/12-empty.svg) | 540 × 234 | Keadaan terhubung sambil menunggu pekerjaan | v0.1 |
 
 ## 3. Komponen dan batas ukuran
@@ -49,7 +49,7 @@ Impor SVG per layar ke editor vektor seperti Inkscape, Penpot atau Figma. Untuk 
 | Tab bawah | Tinggi wadah 36. Agents, Music, Timer, Shelf, Tasks, System, pemisah, Settings | Hanya tab tersedia. Jaga Settings dapat diakses |
 | Izin | Nama layanan dan kebutuhan di baris 1, alias dan alat di baris 2, tindakan di kanan | Tambah tinggi bila perlu. Jangan tampilkan argumen sensitif |
 
-Semua ukuran produk dalam DIP. Pada 150%, 440 × 32 menjadi 660 × 48 piksel fisik dan 72 DIP menjadi 108 piksel. Ukur glyph sebelum menetapkan elipsis. Jendela settings punya fokus, notch tetap pasif. Angka biaya berawalan ≈ hanya ilustrasi estimasi tarif API. Persen berarti terpakai, jumlah tersisa berlabel `left`. Ketika suatu meter tak didukung, gunakan `—` dengan alasan atau hilangkan kolom yang tidak relevan.
+Ukuran pada grid desain memakai DIP. Tampilan live memakai 80% dari grid pada ukuran notch 100%; DPI Windows tetap diterapkan terpisah. Saat tidak ada pemutar atau sesi aktif, gunakan grid 220 × 32 untuk jam dan status ringkas. Ukur glyph sebelum menetapkan elipsis. Jendela Settings punya fokus, notch tetap pasif. Angka biaya berawalan ≈ hanya ilustrasi estimasi tarif API. Persen berarti terpakai, jumlah tersisa berlabel `left`. Ketika suatu meter tak didukung, gunakan `—` dengan alasan atau hilangkan kolom yang tidak relevan.
 
 ## 4. Gaya, status dan aksesibilitas
 
@@ -66,7 +66,7 @@ Urutan tab keyboard mengikuti pembacaan visual. Sediakan nama kontrol, state pin
 
 ## 5. Perilaku kritis untuk implementasi
 
-- **Prioritas** disembunyikan pada monitor fullscreen sesuai setting, lalu permintaan tertua, pin, pilihan pengguna, rotasi dan jam. Sembunyikan UI tanpa menolak atau menyetujui permintaan.
+- **Prioritas** disembunyikan saat fullscreen kecuali dibuka sementara lewat hover di tengah tepi atas. Permintaan tertua mendahului pin, pilihan pengguna, rotasi dan jam. Perubahan visibilitas tidak menolak atau menyetujui permintaan.
 - **Gerak** baca 4 detik penuh, transisi 320 ms. Kartu depan turun, mengecil dan memudar. Tukar urutan saat teks hilang di sekitar 144 ms. Kartu berikutnya naik. Lihat [spesifikasi gerak](docs/ANIMASI-KARTU.md).
 - **Saat panel terbuka** hentikan rotasi. Kabar masuk berada di atas isi tanpa mengganti halaman pilihan. Gerak bentuk 0,38 detik dengan damping 0,82 berbeda dari gerak kartu. Buka hover 200 ms, tutup setelah keluar 400 ms. Nonaktifkan gerak otomatis bila Windows meminta pengurangan gerak.
 - **Saat sumber terputus** hapus tindakan lama, tunjukkan `Check host` untuk permintaan tak terkonfirmasi. Bedakan `Not connected` dari `No active sessions`. Status tanpa meter tetap berguna.

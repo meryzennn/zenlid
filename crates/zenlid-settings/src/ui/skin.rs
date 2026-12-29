@@ -5,7 +5,8 @@ use super::{
     canvas::Canvas,
     form::{self, Form, Kind},
 };
-use std::cell::Cell;
+use crate::actions::ClaudeIcon;
+use std::cell::{Cell, RefCell};
 use windows::{
     Win32::{
         Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM},
@@ -36,19 +37,18 @@ pub fn style() -> WINDOW_STYLE {
 }
 
 // COLORREF uses BGR byte order.
-const BASE: u32 = 0x1e1b1b;
-const SIDE: u32 = 0x131111;
-const CARD: u32 = 0x2a2727;
-const RAISED: u32 = 0x353131;
-const FIELD: u32 = 0x191717;
-const LINE: u32 = 0x443f3f;
-const BUTTON: u32 = 0x484343;
+const BASE: u32 = 0x1d1b1b;
+const SIDE: u32 = 0x171515;
+const CARD: u32 = 0x282626;
+const RAISED: u32 = 0x333131;
+const FIELD: u32 = 0x1c1a1a;
+const LINE: u32 = 0x3a3838;
+const BUTTON: u32 = 0x454343;
 const TEXT: u32 = 0xffffff;
-const MUTED: u32 = 0xaea7a7;
+const MUTED: u32 = 0xaaa8a8;
 const ACCENT: u32 = 0x459fff;
-const ON: u32 = 0x8ad35f;
-const ON_KNOB: u32 = 0x243810;
-const OFF: u32 = 0x4e4747;
+const ON: u32 = 0x56aa24;
+const OFF: u32 = 0x4c4a4a;
 
 /// Subclass and timer ID for the painted controls.
 const PAINT: usize = 1;
@@ -59,6 +59,7 @@ thread_local! {
     static PAGE: Cell<i32> = const { Cell::new(form::GENERAL) };
     static HOT: Cell<isize> = const { Cell::new(0) };
     static SMALL: Cell<HFONT> = const { Cell::new(HFONT(std::ptr::null_mut())) };
+    static CLAUDE_ICON: RefCell<Option<ClaudeIcon>> = const { RefCell::new(None) };
 }
 
 fn px(dip: i32) -> i32 {
@@ -187,8 +188,8 @@ impl Fonts {
             SMALL.set(next.0[1]);
             for (child, _, id, _, _) in form.widgets() {
                 let font = next.0[match id {
-                    form::BRAND | form::HEADING => 2,
-                    form::HINT | form::NOTE | form::RECENT | form::MESSAGE | form::PATH => 1,
+                    form::HEADING => 2,
+                    form::HINT | form::SECTION | form::RECENT | form::MESSAGE | form::PATH => 1,
                     _ => 0,
                 }];
                 SendMessageW(
@@ -276,7 +277,10 @@ fn plate(canvas: &Canvas, bounds: [f32; 4], radius: i32, fill: u32) {
 
 pub fn background(dc: HDC) {
     let (width, height) = form::SIZE;
-    for (x, w, rgb) in [(168, width - 168, BASE), (0, 168, SIDE)] {
+    for (x, w, rgb) in [
+        (form::SIDEBAR, width - form::SIDEBAR, BASE),
+        (0, form::SIDEBAR, SIDE),
+    ] {
         let rect = RECT {
             left: px(x),
             top: 0,
@@ -289,15 +293,28 @@ pub fn background(dc: HDC) {
         }
     }
     let canvas = Canvas::new(dc);
-    canvas.ring(
-        [px(33) as f32, px(33) as f32],
-        px(10) as f32,
-        color(BUTTON, COLOR_WINDOWTEXT),
-        color(ACCENT, COLOR_HIGHLIGHT),
-    );
+    let line = color(LINE, COLOR_WINDOWTEXT);
+    let rule = |x, y, w| canvas.plate(scaled([x, y, w, 1]), 0.0, line);
+    let [left, span] = form::PANE;
+    rule(16, form::FOOTER, form::SIDEBAR - 32);
+    rule(left, form::FOOTER, span);
+
     let page = PAGE.get();
-    for card in form::cards(page) {
-        plate(&canvas, scaled(card), 10, CARD);
+    for (card, rows) in form::groups(page) {
+        plate(&canvas, scaled(card), 12, CARD);
+        for &y in rows {
+            rule(left + 14, y, span - 28);
+        }
+    }
+    if page == form::DISPLAY {
+        let preview = scaled([left + (span - 134) / 2, 273, 134, 66]);
+        plate(&canvas, preview, 7, FIELD);
+        canvas.outline(preview, px(7) as f32, line, px(1) as f32);
+        canvas.plate(
+            scaled([left + (span - 28) / 2, 275, 28, 4]),
+            px(2) as f32,
+            color(0x080808, COLOR_WINDOWTEXT),
+        );
     }
     // SAFETY: These queries only read focus state on this thread.
     let focus = unsafe { GetDlgCtrlID(GetFocus()) };
@@ -318,13 +335,12 @@ pub fn control(dc: HDC, child: HWND, field: bool) -> HBRUSH {
     unsafe {
         let id = GetDlgCtrlID(child);
         let background = match id {
-            form::BRAND => SIDE,
-            form::HEADING | form::MESSAGE | form::NOTE => BASE,
+            form::HEADING | form::MESSAGE | form::SECTION => BASE,
             _ if field => FIELD,
             _ => CARD,
         };
         let text = match id {
-            form::HINT | form::NOTE | form::MESSAGE | form::RECENT | form::PATH => MUTED,
+            form::HINT | form::SECTION | form::MESSAGE | form::RECENT | form::PATH => MUTED,
             _ => TEXT,
         };
         let fill = color(background, COLOR_WINDOW);
@@ -388,14 +404,23 @@ fn caption(hwnd: HWND) -> (String, HFONT) {
     }
 }
 
-fn nav_icon(id: i32) -> Option<Icon> {
+pub fn set_claude_icon(button: HWND, icon: Option<ClaudeIcon>) {
+    CLAUDE_ICON.set(icon);
+    // SAFETY: The button is live on the Settings thread.
+    unsafe {
+        let _ = InvalidateRect(Some(button), None, false);
+    }
+}
+
+fn nav_icon(id: i32) -> (Option<Icon>, u32) {
     match id {
-        form::GENERAL => Some(Icon::Settings),
-        form::AGENTS => Some(Icon::Agents),
-        form::DISPLAY => Some(Icon::Display),
-        form::MUSIC => Some(Icon::Music),
-        form::ABOUT => Some(Icon::About),
-        _ => None,
+        form::GENERAL => (Some(Icon::Settings), 0x777477),
+        form::DISPLAY => (Some(Icon::Display), 0xa75158),
+        form::AGENTS => (Some(Icon::Agents), 0xa26628),
+        form::CLAUDE => (None, 0x3b5586),
+        form::ALERTS => (Some(Icon::Speaker), 0x5b3f9e),
+        form::MUSIC => (Some(Icon::Music), 0x693db1),
+        _ => (Some(Icon::About), 0x625e62),
     }
 }
 
@@ -465,7 +490,7 @@ fn paint_button(dc: HDC, item: &DRAWITEMSTRUCT) {
         FillRect(dc, &rect, brush(dc, color(behind, COLOR_WINDOW)));
     }
     let bounds = [0.0, 0.0, rect.right as f32, rect.bottom as f32];
-    let radius = px(9) as f32;
+    let radius = px(7) as f32;
     let canvas = Canvas::new(dc);
     if let Some(fill) = fill {
         canvas.plate(bounds, radius, fill);
@@ -474,18 +499,35 @@ fn paint_button(dc: HDC, item: &DRAWITEMSTRUCT) {
         }
     }
     let mut text = rect;
-    let mut align = DT_CENTER;
-    if nav {
-        align = DT_LEFT;
-        text.left = px(38);
-        if let Some(icon) = nav_icon(id) {
-            let size = px(17) as f32;
-            let tint = if active {
-                color(ACCENT, COLOR_HIGHLIGHTTEXT)
-            } else {
-                ink
-            };
-            canvas.icon(icon, [px(11) as f32, (bounds[3] - size) / 2.0], size, tint);
+    let align = if nav {
+        text.left = px(40);
+        DT_LEFT
+    } else {
+        DT_CENTER
+    };
+    let official = id == form::CLAUDE && !SYSTEM.get() && CLAUDE_ICON.with_borrow(Option::is_some);
+    if nav && !official {
+        let (icon, tint) = nav_icon(id);
+        let edge = px(22) as f32;
+        let left = px(8) as f32;
+        let top = (bounds[3] - edge) / 2.0;
+        let tile = [left, top, edge, edge];
+        let front = color(TEXT, COLOR_WINDOWTEXT);
+        canvas.plate(tile, px(5) as f32, color(tint, COLOR_WINDOW));
+        if SYSTEM.get() {
+            canvas.outline(tile, px(5) as f32, front, px(1) as f32);
+        }
+        if let Some(icon) = icon {
+            let size = px(15) as f32;
+            let pad = (edge - size) / 2.0;
+            canvas.icon(icon, [left + pad, top + pad], size, front);
+        } else {
+            canvas.ring(
+                [left + edge / 2.0, top + edge / 2.0],
+                px(6) as f32,
+                color(0xa2a0a0, COLOR_WINDOWTEXT),
+                front,
+            );
         }
     }
     if has(ODS_FOCUS) && !has(ODS_NOFOCUSRECT) {
@@ -493,6 +535,27 @@ fn paint_button(dc: HDC, item: &DRAWITEMSTRUCT) {
         canvas.outline(bounds, radius, color(line, COLOR_HIGHLIGHT), px(2) as f32);
     }
     drop(canvas);
+    if official {
+        CLAUDE_ICON.with_borrow(|icon| {
+            if let Some(icon) = icon {
+                let edge = px(24);
+                // SAFETY: The buffer DC and icon stay live for this synchronous draw.
+                unsafe {
+                    let _ = DrawIconEx(
+                        dc,
+                        px(7),
+                        (rect.bottom - edge) / 2,
+                        icon.handle(),
+                        edge,
+                        edge,
+                        0,
+                        None,
+                        DI_NORMAL,
+                    );
+                }
+            }
+        });
+    }
     let (caption, font) = caption(item.hwndItem);
     label(dc, font, &caption, text, ink, align);
 }
@@ -648,7 +711,7 @@ fn mix(from: u32, to: u32, t: i32) -> u32 {
 fn paint_toggle(dc: HDC, hwnd: HWND, rect: RECT) {
     // SAFETY: The buffer DC and the control are live for these synchronous calls.
     let (enabled, at) = unsafe {
-        FillRect(dc, &rect, brush(dc, color(BASE, COLOR_WINDOW)));
+        FillRect(dc, &rect, brush(dc, color(CARD, COLOR_WINDOW)));
         (
             IsWindowEnabled(hwnd).as_bool(),
             GetWindowLongPtrW(hwnd, GWLP_USERDATA) as i32,
@@ -657,9 +720,11 @@ fn paint_toggle(dc: HDC, hwnd: HWND, rect: RECT) {
     let canvas = Canvas::new(dc);
     let bounds = [0.0, 0.0, rect.right as f32, rect.bottom as f32];
     let hot = enabled && HOT.get() == hwnd.0 as isize;
-    plate(&canvas, bounds, 10, if hot { RAISED } else { CARD });
-    let (w, h) = (px(36), px(20));
-    let (x, y) = (rect.right - px(16) - w, (rect.bottom - h) / 2);
+    if hot && !SYSTEM.get() {
+        canvas.plate(bounds, px(7) as f32, COLORREF(RAISED));
+    }
+    let (w, h) = (px(38), px(22));
+    let (x, y) = (rect.right - px(8) - w, (rect.bottom - h) / 2);
     let track = [x as f32, y as f32, w as f32, h as f32];
     let round = h as f32 / 2.0;
     let (fill, knob) = if SYSTEM.get() {
@@ -678,10 +743,7 @@ fn paint_toggle(dc: HDC, hwnd: HWND, rect: RECT) {
         (None, color(0, system))
     } else {
         let fade = |c| if enabled { c } else { mix(CARD, c, 40) };
-        (
-            Some(COLORREF(fade(mix(OFF, ON, at)))),
-            COLORREF(fade(mix(TEXT, ON_KNOB, at))),
-        )
+        (Some(COLORREF(fade(mix(OFF, ON, at)))), COLORREF(fade(TEXT)))
     };
     if let Some(fill) = fill {
         canvas.plate(track, round, fill);
@@ -692,7 +754,7 @@ fn paint_toggle(dc: HDC, hwnd: HWND, rect: RECT) {
     canvas.plate([left, track[1] + inset, d, d], d / 2.0, knob);
     if focused(hwnd) {
         let line = color(ACCENT, COLOR_HIGHLIGHT);
-        canvas.outline(bounds, px(10) as f32, line, px(2) as f32);
+        canvas.outline(bounds, px(7) as f32, line, px(2) as f32);
     }
     drop(canvas);
     let (text, font) = caption(hwnd);
@@ -702,7 +764,7 @@ fn paint_toggle(dc: HDC, hwnd: HWND, rect: RECT) {
         color(0x857d7d, COLOR_GRAYTEXT)
     };
     let row = |top, bottom| RECT {
-        left: px(16),
+        left: px(8),
         top,
         right: x - px(12),
         bottom,
@@ -710,12 +772,12 @@ fn paint_toggle(dc: HDC, hwnd: HWND, rect: RECT) {
     match text.split_once('\n') {
         Some((title, hint)) => {
             let middle = rect.bottom / 2;
-            label(dc, font, title, row(px(9), middle + px(1)), ink, DT_LEFT);
+            label(dc, font, title, row(middle - px(16), middle), ink, DT_LEFT);
             label(
                 dc,
                 SMALL.get(),
                 hint,
-                row(middle + px(1), rect.bottom - px(8)),
+                row(middle, middle + px(16)),
                 if enabled {
                     color(MUTED, COLOR_WINDOWTEXT)
                 } else {

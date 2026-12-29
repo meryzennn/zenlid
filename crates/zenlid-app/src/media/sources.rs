@@ -6,6 +6,44 @@ use windows::core::Result;
 use super::audio::{self, Stream};
 use super::{Change, Event, Manager, Session, handler, ticket};
 
+fn media_session(app: &str) -> bool {
+    let leaf = app.rsplit(['\\', '/']).next().unwrap_or(app);
+    let name = if let Some((family, _)) = leaf.split_once('!') {
+        family.split_once('_').map_or(family, |(name, _)| name)
+    } else {
+        leaf
+    };
+    !name.is_empty()
+        && ![
+            "powershell",
+            "pwsh",
+            "powershell_ise",
+            "cmd",
+            "conhost",
+            "openconsole",
+            "windowsterminal",
+            "wt",
+            "Microsoft.Windows.PowerShell",
+            "Microsoft.PowerShell",
+            "Microsoft.PowerShellPreview",
+            "Microsoft.WindowsTerminal",
+            "Microsoft.WindowsTerminalPreview",
+            "Microsoft.WindowsTerminalCanary",
+        ]
+        .iter()
+        .any(|utility| audio::same_executable(utility, name))
+        && !["voicemeeter", "VB-Audio.Voicemeeter"]
+            .iter()
+            .any(|prefix| {
+                name.get(..prefix.len())
+                    .is_some_and(|part| part.eq_ignore_ascii_case(prefix))
+            })
+}
+
+fn media_stream(stream: &Stream, players: &[Player]) -> bool {
+    stream.media_fallback() || players.iter().any(|p| stream.matches(&p.app))
+}
+
 pub(super) struct Player {
     pub key: u64,
     pub app: String,
@@ -122,7 +160,7 @@ impl Sources {
                 continue;
             };
             let app = id.to_string_lossy();
-            if ignored.iter().any(|s| audio::same_executable(s, &app)) {
+            if !media_session(&app) || ignored.iter().any(|s| audio::same_executable(s, &app)) {
                 continue;
             }
             let mut player = if let Some(i) = self.players.iter().position(|p| p.session == session)
@@ -171,7 +209,8 @@ impl Sources {
     }
 
     pub fn scan_audio(&mut self, ignored: &[String]) {
-        let mut streams = audio::enumerate(ignored).unwrap_or_default();
+        let mut streams =
+            audio::enumerate(ignored, |s| media_stream(s, &self.players)).unwrap_or_default();
         for stream in &mut streams {
             stream.key = self
                 .streams
@@ -190,7 +229,11 @@ impl Sources {
         self.players.iter().map(|p| p.key).chain(
             self.streams
                 .iter()
-                .filter(|s| s.active && !self.players.iter().any(|p| s.matches(&p.app)))
+                .filter(|s| {
+                    s.active
+                        && s.media_fallback()
+                        && !self.players.iter().any(|p| s.matches(&p.app))
+                })
                 .map(|s| s.key),
         )
     }
@@ -219,7 +262,7 @@ impl Sources {
         let loudest = self
             .streams
             .iter()
-            .filter(|s| s.active && s.peak > 0.0)
+            .filter(|s| s.active && s.peak > 0.0 && media_stream(s, &self.players))
             .max_by(|a, b| a.peak.total_cmp(&b.peak));
         let playing = self.players.iter().filter(|p| p.playing).max_by_key(|p| {
             (
@@ -264,7 +307,10 @@ impl Sources {
 
     pub fn stream(&self, key: u64) -> Option<&Stream> {
         let Some(player) = self.player(key) else {
-            return self.streams.iter().find(|s| s.key == key && s.active);
+            return self
+                .streams
+                .iter()
+                .find(|s| s.key == key && s.active && s.media_fallback());
         };
         let mut matches = self.streams.iter().filter(|s| s.matches(&player.app));
         let stream = matches.next()?;
@@ -278,5 +324,35 @@ impl Sources {
             return None;
         }
         Some(stream)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transport_sessions_exclude_utilities_but_keep_media_hosts() {
+        for app in [
+            "",
+            "PowerShell",
+            r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.EXE",
+            "pwsh.exe",
+            "Microsoft.PowerShell_8wekyb3d8bbwe!App",
+            "Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe!App",
+            "voicemeeter8x64.exe",
+            "VoicemeeterMacroButtons.exe",
+        ] {
+            assert!(!media_session(app), "{app}");
+        }
+        for app in [
+            "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify",
+            "AppleInc.AppleMusicWin_nzyj5cx40ttqa!App",
+            "Rustify.exe",
+            "Brave",
+            "OtherPlayer.exe",
+        ] {
+            assert!(media_session(app), "{app}");
+        }
     }
 }

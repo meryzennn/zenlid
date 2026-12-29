@@ -39,7 +39,10 @@ use zenlid_core::{
 };
 use zenlid_hook::pipe::{Listener, Update};
 mod live;
+mod peek;
 mod tray;
+
+use peek::{PEEK_TIMER, Peek};
 
 use crate::{
     clock::Clock,
@@ -55,7 +58,9 @@ use crate::{
 const CLOCK_TIMER: usize = usize::MAX;
 const CARD_TIMER: usize = usize::MAX - 1;
 const RENDER_TIMER: usize = usize::MAX - 2;
+const VISIBILITY_TIMER: usize = usize::MAX - 4;
 const RENDER_RETRY_MS: u32 = 250;
+const VISIBILITY_SETTLE_MS: u32 = 150;
 const CARD_DWELL_MS: u32 = 4_000;
 // Transitions last under half a second, so they follow the display instead of saving frames.
 const MAX_MOTION_FPS: u32 = 240;
@@ -72,7 +77,7 @@ enum HoverAction {
 impl HoverAction {
     fn at(mode: NotchMode, inside: bool) -> Option<Self> {
         match (mode, inside) {
-            (NotchMode::Compact, true) => Some(Self::Open),
+            (mode, true) if mode.is_compact() => Some(Self::Open),
             (mode, false) if mode.is_panel() => Some(Self::Close),
             _ => None,
         }
@@ -204,6 +209,8 @@ struct Notch {
     display_off: Cell<bool>,
     suspended: Cell<bool>,
     hidden: Cell<bool>,
+    peek: Cell<Peek>,
+    menu_open: Cell<bool>,
     mode: Cell<NotchMode>,
     page: Cell<Page>,
     sessions: Cell<DemoSessions>,
@@ -213,6 +220,8 @@ struct Notch {
     claude_page: Cell<u8>,
     card_deadline: Cell<Option<Instant>>,
     rotation: Cell<Option<Rotation>>,
+    /// Scale before the product's compact layout factor, for physical placement and the tray.
+    display_dpi: Cell<u32>,
     dpi: Cell<u32>,
     tracking_mouse: Cell<bool>,
     pressed: Cell<Option<(Target, Option<DemoSession>)>>,
@@ -252,7 +261,12 @@ impl Notch {
     fn apply_suppression(&self, hwnd: HWND, fullscreen: bool) -> Result<()> {
         let off = self.display_off.get();
         let suspended = self.suspended.get();
-        let suppress = suspended || off || fullscreen;
+        let was_peeking = self.peek.get().showing();
+        self.watch_top_edge(
+            hwnd,
+            self.preview == Preview::Live && fullscreen && !off && !suspended,
+        )?;
+        let suppress = suspended || off || (fullscreen && !self.peek.get().showing());
         if self.preview.fixed() || self.preview == Preview::Smoke {
             // SAFETY: The property on our live HWND holds a suppression code,
             // not a dereferenceable pointer or a foreground window handle.
@@ -270,7 +284,11 @@ impl Notch {
                 }
             }
         }
-        self.apply_visibility(hwnd, suppress)
+        self.apply_visibility(hwnd, suppress)?;
+        if was_peeking && !self.peek.get().showing() && !suppress {
+            self.refresh_hover(hwnd, pointer_inside(hwnd));
+        }
+        Ok(())
     }
 
     fn suspend(&self, hwnd: HWND) -> Result<()> {
@@ -516,7 +534,7 @@ impl Notch {
             return if d.notice.is_some() && d.paused.is_none() {
                 NotchMode::Notice
             } else {
-                NotchMode::Compact
+                d.compact_mode()
             };
         }
         if self.notice_source().is_some() {
@@ -720,7 +738,14 @@ impl Notch {
             .dashboard
             .as_ref()
             .map_or(100, |d| d.borrow().config.display.scale);
-        self.dpi.set((dpi.max(96) * scale + 50) / 100);
+        let layout_dpi = (dpi.max(96) * scale + 50) / 100;
+        self.display_dpi.set(layout_dpi);
+        self.dpi.set(if self.dashboard.is_some() {
+            // At 100%, the live surface uses 80% of the design grid. Keep offsets in DIP.
+            (layout_dpi * 4 + 2) / 5
+        } else {
+            layout_dpi
+        });
         self.send(Command::Artwork((self.dpi.get() * 72 + 48) / 96));
         self.monitor_bounds.set(monitor.monitorInfo.rcMonitor);
         self.applied_shape.set(None);
@@ -742,7 +767,7 @@ impl Notch {
                 hwnd,
                 Some(HWND_TOPMOST),
                 bounds.left + (bounds.right - bounds.left - width) / 2,
-                bounds.top + ((offset * self.dpi.get() + 48) / 96) as i32,
+                bounds.top + ((offset * self.display_dpi.get() + 48) / 96) as i32,
                 width,
                 height,
                 SWP_NOACTIVATE | SWP_NOOWNERZORDER,
@@ -939,9 +964,15 @@ impl Notch {
 
     fn start_hover(&self, hwnd: HWND, action: HoverAction, now: Instant) {
         self.cancel_timer(hwnd);
+        if self.peek.get().showing() {
+            return;
+        }
         let id = self.next_timer.get();
-        self.next_timer
-            .set(if id == RENDER_TIMER - 1 { 1 } else { id + 1 });
+        self.next_timer.set(if id == VISIBILITY_TIMER - 1 {
+            1
+        } else {
+            id + 1
+        });
         let delay = action.delay_ms();
         // SAFETY: The timeout posts WM_TIMER to this window and has no callback.
         if unsafe { SetTimer(Some(hwnd), id, delay, None) } != 0 {
@@ -1284,7 +1315,14 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
     };
 
     let outcome = match message {
-        REFRESH_VISIBILITY => state.update_visibility(hwnd),
+        REFRESH_VISIBILITY => {
+            // Activation can arrive before the foreground app finishes sizing its window.
+            // SAFETY: This one-shot recheck posts only to the live notch HWND.
+            unsafe {
+                let _ = SetTimer(Some(hwnd), VISIBILITY_TIMER, VISIBILITY_SETTLE_MS, None);
+            }
+            state.update_visibility(hwnd)
+        }
         runtime::DATA => state.update_live(hwnd, true),
         tray::MESSAGE if state.preview == Preview::Live => state.tray(hwnd, l.0 as u32),
         message if message == state.config_changed => {
@@ -1374,7 +1412,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 state
                     .tracking_mouse
                     .set(unsafe { TrackMouseEvent(&mut event) }.is_ok());
-                if state.mode.get() == NotchMode::Compact {
+                if state.mode.get().is_compact() {
                     if state.tracking_mouse.get() && state.card_deadline.get().is_some() {
                         state.stop_cards(hwnd);
                     }
@@ -1420,6 +1458,14 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             state.refresh_clock(hwnd);
             Ok(())
         }
+        WM_TIMER if w.0 == PEEK_TIMER => state.poll_top_edge(hwnd),
+        WM_TIMER if w.0 == VISIBILITY_TIMER => {
+            // SAFETY: Stop the recheck before classifying the foreground window.
+            unsafe {
+                let _ = KillTimer(Some(hwnd), VISIBILITY_TIMER);
+            }
+            state.update_visibility(hwnd)
+        }
         WM_TIMER if w.0 == RENDER_TIMER => {
             if state.cancel_render_retry(hwnd) && !state.hidden.get() {
                 // Retry once after giving the driver time to recover. If that
@@ -1458,7 +1504,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
         message if message == state.taskbar_created => {
             let result = state.refresh_layout(hwnd);
             if state.preview == Preview::Live {
-                tray::show(hwnd, state.dpi.get());
+                tray::show(hwnd, state.display_dpi.get());
             }
             result
         }
@@ -1467,6 +1513,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 tray::remove(hwnd);
             }
             state.watcher.take();
+            let _ = state.watch_top_edge(hwnd, false);
             state.cancel_timer(hwnd);
             state.cancel_render_retry(hwnd);
             state.stop_cards(hwnd);
@@ -1474,6 +1521,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             // SAFETY: The main window is being destroyed on its owner thread.
             unsafe {
                 let _ = KillTimer(Some(hwnd), CLOCK_TIMER);
+                let _ = KillTimer(Some(hwnd), VISIBILITY_TIMER);
                 PostQuitMessage(0);
             }
             Ok(())
@@ -1528,6 +1576,8 @@ pub fn run(preview: Preview) -> Result<()> {
         NotchMode::Panel(zenlid_core::MAX_PANEL_HEIGHT)
     } else if preview == Preview::EmptyPanel {
         NotchMode::ExpandedEmpty
+    } else if matches!(preview, Preview::Live | Preview::BenchmarkIdle) {
+        NotchMode::CompactIdle
     } else {
         NotchMode::Compact
     };
@@ -1549,6 +1599,8 @@ pub fn run(preview: Preview) -> Result<()> {
         display_off: Cell::new(false),
         suspended: Cell::new(false),
         hidden: Cell::new(!smoke),
+        peek: Cell::new(Peek::Off),
+        menu_open: Cell::new(false),
         mode: Cell::new(initial_mode),
         page: Cell::new(Page::Agents),
         sessions: Cell::new(DemoSessions::default()),
@@ -1558,6 +1610,7 @@ pub fn run(preview: Preview) -> Result<()> {
         claude_page: Cell::new(0),
         card_deadline: Cell::new(None),
         rotation: Cell::new(None),
+        display_dpi: Cell::new(96),
         dpi: Cell::new(96),
         tracking_mouse: Cell::new(false),
         pressed: Cell::new(None),
@@ -1636,7 +1689,7 @@ pub fn run(preview: Preview) -> Result<()> {
             }
             // The shell can dispatch messages to us here, so no dashboard borrow may be held.
             if preview == Preview::Live {
-                tray::show(hwnd, state.dpi.get());
+                tray::show(hwnd, state.display_dpi.get());
             }
             if let Some(primary) = &state.primary {
                 primary.announce(hwnd)?;
@@ -2329,9 +2382,51 @@ fn test_suspend_resume(hwnd: HWND, state: &Notch) -> Result<()> {
     Ok(())
 }
 
+fn test_peek_window(hwnd: HWND, state: &Notch) -> Result<()> {
+    state.apply_visibility(hwnd, true)?;
+    state.watch_top_edge(hwnd, true)?;
+    let now = Instant::now();
+    let at = |ms| now + Duration::from_millis(ms);
+    let visible = || {
+        // SAFETY: This only reads a window owned by the smoke fixture.
+        unsafe { IsWindowVisible(hwnd).as_bool() }
+    };
+    state.advance_peek(hwnd, true, at(0))?;
+    state.advance_peek(hwnd, true, at(199))?;
+    if visible() {
+        return Err(Error::new(
+            E_FAIL,
+            "Fullscreen reveal did not wait for hover",
+        ));
+    }
+    state.advance_peek(hwnd, true, at(200))?;
+    // SAFETY: Only compares the current foreground window to the fixture.
+    if !visible() || !state.mode.get().is_panel() || unsafe { GetForegroundWindow() } == hwnd {
+        return Err(Error::new(
+            E_FAIL,
+            "Fullscreen reveal did not open without activation",
+        ));
+    }
+    state.advance_peek(hwnd, false, at(250))?;
+    state.advance_peek(hwnd, false, at(649))?;
+    if !visible() {
+        return Err(Error::new(
+            E_FAIL,
+            "Fullscreen reveal did not wait before closing",
+        ));
+    }
+    state.advance_peek(hwnd, false, at(650))?;
+    if visible() || state.mode.get().is_panel() {
+        return Err(Error::new(E_FAIL, "Fullscreen reveal did not hide again"));
+    }
+    state.watch_top_edge(hwnd, false)?;
+    state.apply_visibility(hwnd, false)
+}
+
 fn test_shapes(hwnd: HWND, state: &Notch) -> Result<()> {
     for mode in [
         NotchMode::Compact,
+        NotchMode::CompactIdle,
         NotchMode::Notice,
         NotchMode::Expanded,
         NotchMode::ExpandedEmpty,
@@ -2376,6 +2471,7 @@ fn test_shapes(hwnd: HWND, state: &Notch) -> Result<()> {
     test_demo_interactions(hwnd, state)?;
     test_notice_navigation(hwnd, state)?;
     test_render_recovery(hwnd, state)?;
+    test_peek_window(hwnd, state)?;
     test_suspend_resume(hwnd, state)?;
     state.change_mode(hwnd, NotchMode::Compact)?;
     // Exercise changes of reason while still hidden without turning a monitor off.

@@ -101,7 +101,8 @@ impl Settings {
         self.pending = None;
         match result {
             Err(error) => self.error(&error),
-            Ok(Outcome::Loaded(cfg, startup)) => {
+            Ok(Outcome::Loaded(cfg, startup, icon)) => {
+                skin::set_claude_icon(self.form.handle(form::CLAUDE), icon);
                 self.startup = startup.as_ref().ok().copied();
                 self.form.load(&cfg, self.startup);
                 if cfg.read_only() {

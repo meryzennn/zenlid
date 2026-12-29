@@ -202,6 +202,7 @@ impl Renderer {
         unsafe { self.brush.SetOpacity(entered) };
         match v.mode {
             NotchMode::Compact => self.live_compact(v, d),
+            NotchMode::CompactIdle => self.live_idle(v, d),
             NotchMode::Notice => self.live_notice(v, d),
             _ => self.live_panel(v, d, entered),
         }
@@ -385,6 +386,21 @@ impl Renderer {
         let ink = self.ink(MUTED);
         self.icon(Icon::Settings, [right - 24.0, center], 18.0, ink, 1.0);
     }
+    fn live_idle(&self, v: &View<'_>, d: &Dashboard) {
+        let label = if d.paused.is_some() {
+            "Paused"
+        } else if !d.status.is_empty() {
+            d.status
+        } else if d.page_enabled(Page::Agents) && d.config.claude.enabled && !d.connected {
+            "Not linked"
+        } else {
+            "Idle"
+        };
+        self.ring([18.0, 16.0], 6.0, ACCENT, false);
+        self.write([31.0, 21.0], 81.0, &v.clock.time, (15.0, 650, WHITE), Start);
+        self.write([205.0, 20.5], 89.0, label, (14.0, 500, MUTED), End);
+    }
+
     fn live_compact(&mut self, v: &View<'_>, d: &Dashboard) {
         let (id, frame) = d.frame(v.now);
         if !d.audio.app.is_empty() && d.page_enabled(Page::Music) && d.paused.is_none() {
@@ -793,6 +809,8 @@ impl Renderer {
         // A new track rises into place. The controls below never move.
         let fresh = d.fx.track(v.now);
         let y = 5.0 * (1.0 - fresh);
+        let action = |control| Action::Player(m.generation, control);
+        let source_hot = d.fx.hover(action(Control::Cycle), v.now);
         self.faded(fresh, |s| {
             let title = if m.title.is_empty() { &m.app } else { &m.title };
             s.write([114.0, 77.0 + y], 346.0, title, (19.0, 650, WHITE), Start);
@@ -806,18 +824,16 @@ impl Renderer {
             } else {
                 format!("{}   ·   {app}", m.artist)
             };
-            s.write([114.0, 99.0 + y], 346.0, &line, (13.0, 500, MUTED), Start);
+            let ink = mix(MUTED, WHITE, source_hot);
+            s.write([114.0, 99.0 + y], 346.0, &line, (13.0, 500, ink), Start);
         });
-        let action = |control| Action::Player(m.generation, control);
         if m.sources > 1 {
-            let hot = d.fx.hover(action(Control::Cycle), v.now);
-            self.glow([471.0, 62.0, 513.0, 104.0], hot);
+            self.glow([471.0, 62.0, 513.0, 104.0], source_hot);
             self.icon(Icon::Switch, [492.0, 83.0], 20.0, self.ink(MUSIC), 1.0);
         }
-        if let Some(end) = m.duration.filter(|&end| end > 0.0) {
+        if let Some(end) = m.seek_duration() {
             let pos = d.seek.unwrap_or_else(|| m.position(v.now)).clamp(0.0, end);
             let x = TIMELINE.start + (TIMELINE.end - TIMELINE.start) * (pos / end) as f32;
-            let ink = if m.can_seek { WHITE } else { MUTED };
             // High contrast needs an outlined track to set it apart from the fill.
             let track = if self.contrast.is_some() {
                 SURFACE
@@ -826,17 +842,15 @@ impl Renderer {
             };
             self.card([TIMELINE.start, 145.0, TIMELINE.end, 150.0], 2.5, track);
             if x - TIMELINE.start >= 1.0 {
-                self.card([TIMELINE.start, 145.0, x, 150.0], 2.5, ink);
+                self.card([TIMELINE.start, 145.0, x, 150.0], 2.5, WHITE);
             }
-            if m.can_seek {
-                let grown = if d.seek.is_some() {
-                    1.0
-                } else {
-                    d.fx.hover(action(Control::Seek), v.now)
-                };
-                let r = 5.0 + 1.5 * grown;
-                self.card([x - r, 147.5 - r, x + r, 147.5 + r], r, ink);
-            }
+            let grown = if d.seek.is_some() {
+                1.0
+            } else {
+                d.fx.hover(action(Control::Seek), v.now)
+            };
+            let r = 5.0 + 1.5 * grown;
+            self.card([x - r, 147.5 - r, x + r, 147.5 + r], r, WHITE);
             self.write(
                 [24.0, 152.0],
                 48.0,
@@ -849,10 +863,6 @@ impl Renderer {
         }
         for (control, x) in TRANSPORT {
             let enabled = d.control(control);
-            // Players without these modes do not get a dead button.
-            if !enabled && matches!(control, Control::Shuffle | Control::Repeat) {
-                continue;
-            }
             let hot = d.fx.hover(action(control), v.now);
             let down = v.down == Some(action(control));
             // Filled icons overlap their own outline, so dim the color instead of the opacity.

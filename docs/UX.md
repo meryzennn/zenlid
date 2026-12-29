@@ -14,7 +14,7 @@ Dari referensi yang dikirim, ambil tiga gagasan. Notch menyatu dengan tepi layar
 
 | Keadaan | Ukuran DIP | Isi dan tindakan utama |
 | --- | --- | --- |
-| Tertutup | 220–440 × 32, radius bawah 14 | Informasi kiri fleksibel, kanan stabil. Hover 200 ms atau klik |
+| Tertutup | Grid 220 × 32 saat idle, 440 × 32 saat aktif, radius bawah 14 | Jam dan status saat idle; dua zona saat aktif. Hover 200 ms atau klik |
 | Kabar | 480 × minimal 72, radius bawah 22 | Judul, konteks, nama alat dan petunjuk. Klik badan membuka halaman sumber |
 | Terbuka | 540 × tinggi konten hingga 420, radius bawah 22 | Header dan navigasi menetap. Konten tengah bergulir jika perlu |
 | Tersembunyi | Tanpa area input | Hentikan gambar. Pertahankan sesi dan deadline |
@@ -53,7 +53,7 @@ stateDiagram-v2
     Open --> Open: Kabar masuk sebagai baris
 ```
 
-Fullscreen menjadi kondisi terpisah yang menyembunyikan seluruh keadaan di atas pada monitor terkait. Saat kembali, tampilkan izin yang masih relevan. Buang kabar biasa yang kedaluwarsa, validasi posisi pointer sebelum mengembalikan panel dan jangan mengulang bunyi lama.
+Fullscreen pada monitor utama langsung menyembunyikan notch bila opsi aktif. Tahan kursor 200 ms pada jalur setinggi 4 DIP di tengah tepi atas, selebar notch idle, untuk membuka panel tanpa mengubah fokus. Panel sembunyi kembali setelah 400 ms di luar panel dan jalur tersebut. Drag dan menu yang sedang aktif menahan penutupan. Layar mati atau suspend menonaktifkan reveal. Saat kembali, tampilkan izin yang masih relevan. Buang kabar biasa yang kedaluwarsa dan jangan mengulang bunyi lama.
 
 1. Hover mulai ketika pointer masuk bentuk tertutup. Keluar sebelum 200 ms membatalkan pembukaan. Klik langsung membatalkan timer hover dan membuka tujuan klik.
 2. Keluar dari panel memulai penundaan 400 ms. Masuk kembali, drag slider atau menu aktif membatalkan hitung mundur. Setelah drag selesai, periksa kembali posisi pointer.
@@ -79,7 +79,7 @@ Scroll pada daftar panjang, volume atau slider menang atas perpindahan halaman. 
 | Halaman | Saat tersedia | Saat kosong atau gagal |
 | --- | --- | --- |
 | Agents › Claude | Sesi dan status, This session, 5-hour limit, Weekly limit, Today, sesi lain dan umur data | `No active session`, `Limits unavailable` atau instruksi login sesuai bukti |
-| Music | Sampul 72 DIP, judul, artis, app, timeline dan kontrol yang didukung | `Nothing playing`. Jika hanya ada suara, tampilkan nama aplikasi tanpa timeline palsu |
+| Music | Sampul 72 DIP, judul, artis, app, timeline dan kontrol yang didukung | `Nothing playing`. Jika hanya ada suara dari pemutar atau browser yang dikenali, tampilkan nama aplikasi tanpa timeline palsu |
 | Timer | Fase dan urutan, sisa waktu, ring, aksi, total harian | `Ready to focus` dan Start |
 | Shelf | Files dan Clipboard sesuai versi. Item hilang ditandai `Missing` | `Drop files here` dan penjelasan bahwa berkas asli tetap di lokasi awal |
 | Tasks | Jumlah selesai hari ini, Add Task dan daftar | `No tasks yet`. Edit nonaktif sampai item dipilih |
@@ -87,7 +87,7 @@ Scroll pada daftar panjang, volume atau slider menang atas perpindahan halaman. 
 
 ### Settings
 
-Gunakan jendela terpisah dengan sidebar kategori dan kartu pengaturan. General, Agents, Display, Music dan About tersedia pertama. Tampilkan satuan, nilai dan kesalahan di dekat kontrol. Tidak ada badge paket berbayar sebelum model bisnis diputuskan. Tampilkan perubahan posisi secara langsung, dengan pilihan kembali ke monitor utama jika monitor pilihan hilang.
+Gunakan jendela native terpisah dengan sidebar berikon, judul bagian dan kartu yang mengelompokkan baris terkait. General, Display, Agents, Claude Code, Alerts dan Music ada di atas; About ada di bawah. Tampilkan hanya kategori yang berfungsi. Pertahankan satuan, nilai, pesan validasi, Reload dan Save. Kartu monitor menjelaskan bahwa Zenlid mengikuti monitor utama; diagram bukan pemilih monitor. Jangan tampilkan badge berbayar atau kontrol dari versi yang belum dibuat.
 
 ### Warna, gerak dan aksesibilitas
 

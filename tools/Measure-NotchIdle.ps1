@@ -213,10 +213,12 @@ function Invoke-NotchRun {
             } until ($listenerVerified -or $timeout.ElapsedMilliseconds -ge 3000)
             if (!$listenerVerified) { throw 'The demo listener was not owned by the preview process.' }
         }
-        $compactWidth = [Math]::Floor(440 * $dpi / 96 + 0.5)
-        $compactHeight = [Math]::Floor(32 * $dpi / 96 + 0.5)
-        $width = if ($Scenario -eq 'B03') { [Math]::Floor(540 * $dpi / 96 + 0.5) } else { $compactWidth }
-        $height = if ($Scenario -eq 'B03') { [Math]::Floor(390 * $dpi / 96 + 0.5) } else { $compactHeight }
+        $renderDpi = if ($Scenario) { [Math]::Floor(([Math]::Max([int]$dpi, 96) * 4 + 2) / 5) } else { $dpi }
+        $compactDip = if ($Scenario -eq 'B01') { 220 } else { 440 }
+        $compactWidth = [Math]::Floor($compactDip * $renderDpi / 96 + 0.5)
+        $compactHeight = [Math]::Floor(32 * $renderDpi / 96 + 0.5)
+        $width = if ($Scenario -eq 'B03') { [Math]::Floor(540 * $renderDpi / 96 + 0.5) } else { $compactWidth }
+        $height = if ($Scenario -eq 'B03') { [Math]::Floor(390 * $renderDpi / 96 + 0.5) } else { $compactHeight }
         $instance = (Get-Counter '\Process(zenlid*)\ID Process').CounterSamples |
             Where-Object { $_.CookedValue -eq $process.Id } | Select-Object -First 1 -ExpandProperty InstanceName
         if (!$instance) { throw 'The preview performance counter was not found.' }
