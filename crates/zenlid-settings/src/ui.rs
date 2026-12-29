@@ -24,12 +24,19 @@ use windows::{
     },
     core::{Error, HSTRING, PCWSTR, Result, w},
 };
-use zenlid_core::config::Config;
+use zenlid_core::{
+    config::Config,
+    weather::{Place, SEARCH_HOST, places, search_path},
+};
+use zenlid_hook::http;
 
 const CLASS: PCWSTR = w!("Zenlid.Settings");
 const TITLE: PCWSTR = w!("Zenlid Settings");
 const COMPLETED: u32 = WM_APP + 1;
 const LAYOUT: u32 = WM_APP + 2;
+const FOUND: u32 = WM_APP + 3;
+const SEARCH_TIMER: usize = 1;
+const SEARCH_DELAY_MS: u32 = 300;
 
 // State never leaves the owning GUI thread. Native control callbacks can be reentrant.
 thread_local! { static UI: RefCell<Option<Settings>> = const { RefCell::new(None) }; }
@@ -42,6 +49,9 @@ struct Settings {
     current: Option<Box<Config>>,
     startup: Option<bool>,
     pending: Option<Receiver<io::Result<Outcome>>>,
+    /// The latest city search. A newer one replaces it.
+    search: Option<Receiver<Option<Vec<Place>>>>,
+    places: Vec<Place>,
 }
 
 impl Settings {
@@ -182,6 +192,50 @@ impl Settings {
         );
     }
 
+    fn show_places(&mut self, places: Vec<Place>) {
+        self.form.results(&places, self.page == form::WEATHER);
+        self.places = places;
+    }
+
+    fn find_city(&mut self) {
+        self.search = None;
+        self.show_places(Vec::new());
+        let Some(query) = self.form.query() else {
+            return;
+        };
+        let (tx, rx) = mpsc::sync_channel(1);
+        let window = self.hwnd.0 as usize;
+        let worker = thread::Builder::new()
+            .name("city-search".into())
+            .spawn(move || {
+                let answer = http::get(SEARCH_HOST, &search_path(&query));
+                if tx.send(answer.ok().and_then(|b| places(&b))).is_ok() {
+                    // SAFETY: No data or pointers cross this message.
+                    unsafe {
+                        let _ = PostMessageW(Some(HWND(window as _)), FOUND, WPARAM(0), LPARAM(0));
+                    }
+                }
+            });
+        if worker.is_ok() {
+            self.search = Some(rx);
+            self.form.set(form::MESSAGE, "Searching for the city…");
+        }
+    }
+
+    fn found_city(&mut self) {
+        let Some(answer) = self.search.as_ref().and_then(|rx| rx.try_recv().ok()) else {
+            return;
+        };
+        self.search = None;
+        let message = match &answer {
+            None => "Open-Meteo.com cannot be reached. Enter coordinates or try again.",
+            Some(places) if places.is_empty() => "No city found. Check the spelling.",
+            Some(_) => "Pick a city from the results.",
+        };
+        self.form.set(form::MESSAGE, message);
+        self.show_places(answer.unwrap_or_default());
+    }
+
     fn confirm(&self, question: &str) -> bool {
         // SAFETY: This owner and both strings remain valid for the synchronous dialog.
         unsafe {
@@ -227,6 +281,14 @@ impl Settings {
                     } else if leaving_claude {
                         self.form.set(form::MESSAGE, "Save applies changes to the notch without restarting.");
                     }
+                }
+            }
+            form::RESULT..=form::LAST_RESULT => {
+                if let Some(place) = self.places.get((id - form::RESULT) as usize) {
+                    self.form.choose(Some(place.clone()));
+                    self.form.prefer_city();
+                    self.show_places(Vec::new());
+                    self.form.set(form::MESSAGE, "Save applies changes to the notch without restarting.");
                 }
             }
             form::RELOAD if self.discard() => self.start(Action::Load, "Reloading settings…"),
@@ -301,8 +363,16 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
             WM_COMMAND if matches!((w.0 >> 16) as u32, EN_SETFOCUS | EN_KILLFOCUS) => {
                 skin::field_focus(hwnd);
             }
+            WM_COMMAND
+                if (w.0 >> 16) as u32 == EN_CHANGE && (w.0 & 0xffff) as i32 == form::CITY =>
+            {
+                SetTimer(Some(hwnd), SEARCH_TIMER, SEARCH_DELAY_MS, None);
+            }
             WM_COMMAND if w.0 >> 16 != BN_CLICKED as usize => return LRESULT(0),
-            WM_COMMAND | WM_CLOSE | COMPLETED | LAYOUT => {
+            WM_COMMAND | WM_CLOSE | WM_TIMER | COMPLETED | LAYOUT | FOUND => {
+                if msg == WM_TIMER {
+                    let _ = KillTimer(Some(hwnd), SEARCH_TIMER);
+                }
                 UI.with(|slot| {
                     let Ok(mut state) = slot.try_borrow_mut() else {
                         return;
@@ -310,6 +380,8 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                     let Some(ui) = state.as_mut() else { return };
                     match msg {
                         COMPLETED => ui.completed(),
+                        WM_TIMER => ui.find_city(),
+                        FOUND => ui.found_city(),
                         LAYOUT => {
                             if let Err(error) = ui.fonts.layout(hwnd, &ui.form, false) {
                                 ui.form.set(form::MESSAGE, &error.to_string());
@@ -379,6 +451,8 @@ pub fn run() -> Result<()> {
             current: None,
             startup: None,
             pending: None,
+            search: None,
+            places: Vec::new(),
         };
         ui.start(Action::Load, "Loading settings…");
         UI.with(|slot| slot.replace(Some(ui)));
@@ -413,6 +487,7 @@ pub fn run() -> Result<()> {
                             | form::GUIDE
                             | form::LOGS
                             | form::RELEASES
+                            | form::RESULT..=form::LAST_RESULT
                 ) {
                     SendMessageW(focus, BM_CLICK, None, None);
                     continue;

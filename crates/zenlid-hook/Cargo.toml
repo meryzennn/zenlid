@@ -9,6 +9,7 @@ serde.workspace = true
 serde_json.workspace = true
 zenlid-core.workspace = true
 windows = { workspace = true, features = [
+    "Win32_Networking_WinHttp",
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",

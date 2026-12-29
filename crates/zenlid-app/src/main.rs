@@ -23,6 +23,8 @@ mod transcripts;
 #[cfg(windows)]
 mod visibility;
 #[cfg(windows)]
+mod weather;
+#[cfg(windows)]
 mod window;
 
 fn main() -> std::process::ExitCode {

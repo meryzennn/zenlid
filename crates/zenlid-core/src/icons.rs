@@ -28,10 +28,18 @@ pub enum Icon {
     Down,
     Close,
     System,
+    Sun,
+    Moon,
+    Cloud,
+    CloudSun,
+    Rain,
+    Snow,
+    Storm,
+    Fog,
 }
 
 /// Every icon, in the order of its discriminant.
-pub const ALL: [Icon; 24] = [
+pub const ALL: [Icon; 32] = [
     Icon::Agents,
     Icon::Music,
     Icon::Settings,
@@ -56,6 +64,14 @@ pub const ALL: [Icon; 24] = [
     Icon::Down,
     Icon::Close,
     Icon::System,
+    Icon::Sun,
+    Icon::Moon,
+    Icon::Cloud,
+    Icon::CloudSun,
+    Icon::Rain,
+    Icon::Snow,
+    Icon::Storm,
+    Icon::Fog,
 ];
 
 #[derive(Clone, Copy)]
@@ -104,7 +120,108 @@ impl Icon {
             Line(4.0, 18.0),
             Line(7.0, 21.0),
         ];
+        /// A cloud with room for rain, snow or lightning below.
+        const HIGH_CLOUD: &[Step] = &[
+            Move(7.0, 15.0),
+            Arc(7.0, 7.5, 3.75, 3.75, false),
+            Arc(16.5, 6.0, 5.2, 5.2, false),
+            Arc(17.5, 15.0, 4.55, 4.55, false),
+            Close,
+        ];
         match self {
+            Self::Sun => &[&[
+                Move(12.0, 7.5),
+                Arc(12.0, 16.5, 4.5, 4.5, false),
+                Arc(12.0, 7.5, 4.5, 4.5, false),
+                Close,
+                Move(12.0, 2.0),
+                Line(12.0, 4.0),
+                Move(12.0, 20.0),
+                Line(12.0, 22.0),
+                Move(2.0, 12.0),
+                Line(4.0, 12.0),
+                Move(20.0, 12.0),
+                Line(22.0, 12.0),
+                Move(4.9, 4.9),
+                Line(6.3, 6.3),
+                Move(17.7, 17.7),
+                Line(19.1, 19.1),
+                Move(19.1, 4.9),
+                Line(17.7, 6.3),
+                Move(6.3, 17.7),
+                Line(4.9, 19.1),
+            ]],
+            Self::Moon => &[&[
+                Move(20.0, 14.5),
+                Arc(9.5, 4.0, 8.5, 8.5, true),
+                Move(20.0, 14.5),
+                Arc(9.5, 4.0, 9.0, 9.0, false),
+            ]],
+            Self::Cloud => &[&[
+                Move(7.0, 19.0),
+                Arc(7.0, 11.0, 4.0, 4.0, false),
+                Arc(16.5, 9.5, 5.2, 5.2, false),
+                Arc(17.5, 19.0, 4.8, 4.8, false),
+                Close,
+            ]],
+            Self::CloudSun => &[&[
+                Move(6.0, 21.0),
+                Arc(6.0, 14.0, 3.5, 3.5, false),
+                Arc(14.0, 13.0, 4.4, 4.4, false),
+                Arc(15.0, 21.0, 4.05, 4.05, false),
+                Close,
+                Move(11.7, 7.4),
+                Arc(18.7, 11.4, 4.1, 4.1, false),
+                Move(15.5, 1.5),
+                Line(15.5, 2.6),
+                Move(21.0, 3.5),
+                Line(20.2, 4.3),
+                Move(23.0, 9.0),
+                Line(22.0, 9.0),
+                Move(9.6, 3.6),
+                Line(10.4, 4.4),
+            ]],
+            Self::Rain => &[
+                HIGH_CLOUD,
+                &[
+                    Move(8.0, 18.5),
+                    Line(7.0, 21.5),
+                    Move(12.5, 18.5),
+                    Line(11.5, 21.5),
+                    Move(17.0, 18.5),
+                    Line(16.0, 21.5),
+                ],
+            ],
+            Self::Snow => &[
+                HIGH_CLOUD,
+                &[
+                    Move(7.5, 18.6),
+                    Line(7.5, 18.7),
+                    Move(12.0, 21.4),
+                    Line(12.0, 21.5),
+                    Move(16.5, 18.6),
+                    Line(16.5, 18.7),
+                ],
+            ],
+            Self::Storm => &[
+                HIGH_CLOUD,
+                &[
+                    Move(12.8, 16.8),
+                    Line(10.8, 19.4),
+                    Line(13.4, 19.4),
+                    Line(11.4, 22.2),
+                ],
+            ],
+            Self::Fog => &[&[
+                Move(7.0, 6.0),
+                Line(17.0, 6.0),
+                Move(3.0, 10.0),
+                Line(18.0, 10.0),
+                Move(6.0, 14.0),
+                Line(21.0, 14.0),
+                Move(7.0, 18.0),
+                Line(16.0, 18.0),
+            ]],
             Self::Agents => &[&[
                 Move(3.0, 6.0),
                 Line(21.0, 6.0),

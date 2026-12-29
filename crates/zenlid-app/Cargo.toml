@@ -16,6 +16,7 @@ zenlid-hook.workspace = true
 windows = { workspace = true, features = [
     "Foundation",
     "ApplicationModel",
+    "Devices_Geolocation",
     "Media_Control",
     "Storage_Streams",
     "Win32_Globalization",

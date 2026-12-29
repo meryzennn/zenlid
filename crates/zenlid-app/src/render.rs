@@ -31,6 +31,7 @@ mod spin;
 mod system;
 mod timer;
 mod r#type;
+mod weather;
 
 const WHITE: u32 = 0xffffff;
 const MUTED: u32 = 0xa3a3a3;
@@ -124,6 +125,7 @@ pub enum Page {
     Timer,
     Shelf,
     System,
+    Weather,
 }
 
 impl Page {
@@ -135,6 +137,7 @@ impl Page {
             Self::Timer => "timer",
             Self::Shelf => "shelf",
             Self::System => "system",
+            Self::Weather => "weather",
         }
     }
 }

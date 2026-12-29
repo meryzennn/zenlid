@@ -86,6 +86,7 @@ Scroll pada daftar panjang, volume atau slider menang atas perpindahan halaman. 
 | Shelf | Files dan Clipboard sesuai versi. Item hilang ditandai `Missing`. Panel terbuka sendiri di halaman ini saat file diseret ke notch, dan item yang dipindah keluar hilang dari rak | `Drop files here` dan penjelasan bahwa berkas asli tetap di lokasi awal |
 | Tasks | Jumlah selesai hari ini, Add Task dan daftar | `No tasks yet`. Edit nonaktif sampai item dipilih |
 | System | Kartu CPU, RAM, GPU dan Disk dengan riwayat 60 detik. Klik kartu GPU atau Disk untuk ganti jika ada lebih dari satu | Sembunyikan penghitung tidak tersedia. Jangan isi 0% fiktif |
+| Weather | Suhu, kondisi, tertinggi dan terendah, enam jam ke depan menurut jam setempat, umur data dan sumber. Saat offline data terakhir tetap tampil dengan tanda `Offline` | `Where are you?` atau `Location is off in Windows` dengan tautan ke Settings, `Checking the weather…`, `Weather unavailable` |
 
 ### Settings
 

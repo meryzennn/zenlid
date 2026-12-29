@@ -1,6 +1,6 @@
 //! Native controls retain Windows keyboard navigation, focus indicators and accessibility roles.
 
-use std::path::Path;
+use std::{cell::RefCell, path::Path};
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, WPARAM},
@@ -12,7 +12,10 @@ use windows::{
     },
     core::{HSTRING, Result, w},
 };
-use zenlid_core::config::Config;
+use zenlid_core::{
+    config::{Config, Weather},
+    weather::{Place, valid_place},
+};
 
 pub const GENERAL: i32 = 10;
 pub const AGENTS: i32 = 11;
@@ -23,7 +26,8 @@ pub const MUSIC: i32 = 15;
 pub const TIMER: i32 = 16;
 pub const SHELF: i32 = 17;
 pub const SYSTEM: i32 = 18;
-pub const ABOUT: i32 = 19;
+pub const WEATHER: i32 = 19;
+pub const ABOUT: i32 = 20;
 pub const HEADING: i32 = 21;
 pub const MESSAGE: i32 = 22;
 pub const SAVE: i32 = 23;
@@ -74,6 +78,16 @@ const SHORT_BREAK: i32 = 72;
 const LONG_BREAK: i32 = 73;
 const ROUNDS: i32 = 74;
 const AUTO_NEXT: i32 = 75;
+const SHOW_WEATHER: i32 = 76;
+const CLOSED: i32 = 77;
+const UNIT: i32 = 78;
+const WINDOWS_PLACE: i32 = 79;
+pub const CITY: i32 = 80;
+const LATITUDE: i32 = 81;
+const LONGITUDE: i32 = 82;
+/// The first of three buttons with search results.
+pub const RESULT: i32 = 83;
+pub const LAST_RESULT: i32 = 85;
 
 /// Supporting text inside a card, and its label above the card.
 pub const HINT: i32 = -1;
@@ -91,6 +105,8 @@ const IDLE_DELAYS: [(u32, i32); 4] = [
     (5, IDLE + 101),
     (10, IDLE + 102),
 ];
+
+const UNITS: [(&str, i32); 2] = [("c", UNIT), ("f", UNIT + 100)];
 
 pub const SIZE: (i32, i32) = (652, 552);
 pub const SIDEBAR: i32 = 192;
@@ -135,6 +151,7 @@ const CONTROLS: &[Spec] = &[
     (0, TIMER, Button, [10, 234, 172, 30], "Timer"),
     (0, SHELF, Button, [10, 266, 172, 30], "Shelf"),
     (0, SYSTEM, Button, [10, 298, 172, 30], "System"),
+    (0, WEATHER, Button, [10, 330, 172, 30], "Weather"),
     (0, ABOUT, Button, [10, 508, 172, 30], "About"),
     (0, HEADING, Label, [214, 20, 418, 26], "General"),
 
@@ -239,6 +256,25 @@ const CONTROLS: &[Spec] = &[
     (SYSTEM, SECTION, Label, section(64), "Performance"),
     (SYSTEM, SHOW_SYSTEM, Toggle, row(82, 48), "Show System\nMeasures your PC only while this page is open"),
 
+    (WEATHER, SECTION, Label, section(64), "Forecast"),
+    (WEATHER, SHOW_WEATHER, Toggle, row(82, 48), "Show Weather\nSends the area below to Open-Meteo.com twice an hour"),
+    (WEATHER, CLOSED, Toggle, row(130, 38), "Show the temperature in the closed notch"),
+    (WEATHER, 0, Label, [228, 178, 158, 20], "Temperature"),
+    (WEATHER, UNIT, Segment, [391, 174, 112, 26], "Celsius"),
+    (WEATHER, UNIT + 100, Segment, [504, 174, 111, 26], "Fahrenheit"),
+    (WEATHER, SECTION, Label, section(220), "Location"),
+    (WEATHER, WINDOWS_PLACE, Toggle, row(238, 48), "Use Windows location\nWorks only if Windows lets desktop apps see it"),
+    (WEATHER, 0, Label, [228, 296, 100, 20], "City"),
+    (WEATHER, CITY, Edit, [330, 291, 288, 30], ""),
+    (WEATHER, 0, Label, [228, 337, 70, 20], "Latitude"),
+    (WEATHER, LATITUDE, Edit, [300, 332, 110, 30], ""),
+    (WEATHER, 0, Label, [432, 337, 76, 20], "Longitude"),
+    (WEATHER, LONGITUDE, Edit, [508, 332, 110, 30], ""),
+    (WEATHER, SECTION, Label, section(380), "Type a city to search on Open-Meteo.com"),
+    (WEATHER, RESULT, Button, [214, 401, 418, 27], ""),
+    (WEATHER, RESULT + 1, Button, [214, 431, 418, 27], ""),
+    (WEATHER, RESULT + 2, Button, [214, 461, 418, 27], ""),
+
     (ABOUT, SECTION, Label, section(64), "Application"),
     (ABOUT, 0, Label, [228, 95, 210, 20], "Zenlid for Windows"),
     (ABOUT, 0, Value, [460, 95, 158, 20], env!("CARGO_PKG_VERSION")),
@@ -248,7 +284,7 @@ const CONTROLS: &[Spec] = &[
     (ABOUT, SECTION, Label, section(200), "Data sources"),
     (ABOUT, 0, Label, [228, 231, 390, 20], "Where the numbers come from"),
     (ABOUT, HINT, Label, [228, 257, 390, 56], "Claude Code supplies session events and usage limits. Token counts come from local logs. API cost estimates use Anthropic’s published rates."),
-    (ABOUT, HINT, Label, [228, 319, 390, 44], "Windows supplies media controls and artwork. Zenlid does not send diagnostics automatically."),
+    (ABOUT, HINT, Label, [228, 319, 390, 62], "Windows supplies media controls and artwork. Weather data by Open-Meteo.com, licensed under CC BY 4.0. Zenlid does not send diagnostics automatically."),
 
     (0, MESSAGE, Label, [214, 502, 228, 44], "Loading settings…"),
     (0, RELOAD, Button, [454, 510, 82, 32], "Reload"),
@@ -279,9 +315,12 @@ const GROUPS: &[Group] = &[
     (SHELF, 82, 218, &[130, 170]),
     (SYSTEM, 82, 130, &[]),
     (ABOUT, 82, 187, &[]),
-    (ABOUT, 218, 371, &[]),
+    (WEATHER, 82, 208, &[130, 168]),
+    (WEATHER, 238, 368, &[286, 327]),
+    (ABOUT, 218, 389, &[]),
 ];
-const SEGMENTS: [(i32, [i32; 4]); 2] = [
+const SEGMENTS: [(i32, [i32; 4]); 3] = [
+    (WEATHER, [388, 171, 230, 32]),
     (GENERAL, [388, 288, 230, 32]),
     (AGENTS, [388, 417, 230, 32]),
 ];
@@ -309,6 +348,8 @@ pub fn fields(page: i32) -> impl Iterator<Item = (i32, [i32; 4])> {
 
 pub struct Form {
     controls: Vec<HWND>,
+    /// The city that the coordinates belong to.
+    chosen: RefCell<Option<Place>>,
 }
 
 pub type Invalid = (i32, String);
@@ -331,7 +372,7 @@ impl Form {
                 ),
                 Segment => {
                     // The first option starts the group that arrow keys move within.
-                    let first = if matches!(id, METER | IDLE) {
+                    let first = if matches!(id, METER | IDLE | UNIT) {
                         WS_GROUP | WS_TABSTOP
                     } else {
                         WINDOW_STYLE::default()
@@ -377,7 +418,10 @@ impl Form {
             }
             controls.push(hwnd);
         }
-        Ok(Self { controls })
+        Ok(Self {
+            controls,
+            chosen: RefCell::default(),
+        })
     }
 
     pub fn widgets(&self) -> impl Iterator<Item = (HWND, i32, i32, Kind, [i32; 4])> + '_ {
@@ -403,9 +447,10 @@ impl Form {
                     SetWindowLongPtrW(hwnd, GWLP_USERDATA, isize::from(id == selected));
                     let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(hwnd), None, true);
                 }
+                let unused = (RESULT..=LAST_RESULT).contains(&id) && self.text(id).is_empty();
                 let _ = ShowWindow(
                     hwnd,
-                    if page == 0 || page == selected {
+                    if page == 0 || (page == selected && !unused) {
                         SW_SHOW
                     } else {
                         SW_HIDE
@@ -448,6 +493,92 @@ impl Form {
         }
     }
 
+    /// A city to look up, unless it is the one already chosen.
+    pub fn query(&self) -> Option<String> {
+        let text = self.text(CITY).trim().to_string();
+        let known = |place: &Place| place.name == text;
+        let new = !self.chosen.borrow().as_ref().is_some_and(known);
+        (new && (2..=100).contains(&text.chars().count())).then_some(text)
+    }
+
+    /// Shows search results on the Weather page.
+    pub fn results(&self, places: &[Place], visible: bool) {
+        for (index, id) in (RESULT..=LAST_RESULT).enumerate() {
+            let label = places.get(index).map_or("", |place| &place.label);
+            self.set(id, label);
+            let show = visible && !label.is_empty();
+            // SAFETY: The button belongs to this UI thread.
+            unsafe {
+                let _ = ShowWindow(self.handle(id), if show { SW_SHOW } else { SW_HIDE });
+            }
+        }
+    }
+
+    pub fn choose(&self, place: Option<Place>) {
+        let [city, latitude, longitude] = place.as_ref().map_or_else(Default::default, |p| {
+            [
+                p.name.clone(),
+                p.latitude.to_string(),
+                p.longitude.to_string(),
+            ]
+        });
+        // The change notification of the city field compares with this.
+        self.chosen.replace(place);
+        self.set(CITY, &city);
+        self.set(LATITUDE, &latitude);
+        self.set(LONGITUDE, &longitude);
+    }
+
+    pub fn prefer_city(&self) {
+        send(self.handle(WINDOWS_PLACE), BM_SETCHECK, 0, 0);
+    }
+
+    fn weather(&self, weather: &mut Weather) -> std::result::Result<(), Invalid> {
+        weather.enabled = self.checked(SHOW_WEATHER);
+        weather.show_closed = self.checked(CLOSED);
+        for (unit, id) in UNITS {
+            if self.checked(id) {
+                weather.unit = unit.into();
+            }
+        }
+        let [latitude, longitude] =
+            [LATITUDE, LONGITUDE].map(|id| self.text(id).trim().to_string());
+        let position = if latitude.is_empty() && longitude.is_empty() {
+            None
+        } else {
+            let place = latitude.parse().ok().zip(longitude.parse().ok());
+            let place = place.filter(|&(latitude, longitude)| valid_place(latitude, longitude));
+            Some(place.ok_or_else(|| {
+                let reason = "Use a latitude from -90 to 90 and a longitude from -180 to 180.";
+                (LATITUDE, reason.into())
+            })?)
+        };
+        let city = self.text(CITY).trim().to_string();
+        let matches = |place: &Place| {
+            place.name == city && position == Some((place.latitude, place.longitude))
+        };
+        if !city.is_empty() && !self.chosen.borrow().as_ref().is_some_and(matches) {
+            let reason = "Pick a city from the results, or clear it to use the coordinates.";
+            return Err((CITY, reason.into()));
+        }
+        let automatic = self.checked(WINDOWS_PLACE);
+        weather.location_mode = if automatic {
+            "auto"
+        } else if position.is_some() && city.is_empty() {
+            "coordinates"
+        } else {
+            "city"
+        }
+        .into();
+        weather.city = (!city.is_empty()).then_some(city);
+        (weather.lat, weather.lon) = position.unzip();
+        if weather.enabled && weather.source().is_none() {
+            let reason = "Pick a city, enter coordinates or use Windows location.";
+            return Err((CITY, reason.into()));
+        }
+        Ok(())
+    }
+
     fn checked(&self, id: i32) -> bool {
         send(self.handle(id), BM_GETCHECK, 0, 0) == 1
     }
@@ -487,6 +618,9 @@ impl Form {
             (SHOW_SHELF, cfg.shelf.enabled),
             (AFTER_DRAG, cfg.shelf.remove_after_drag),
             (SHOW_SYSTEM, cfg.system.enabled),
+            (SHOW_WEATHER, cfg.weather.enabled),
+            (CLOSED, cfg.weather.show_closed),
+            (WINDOWS_PLACE, cfg.weather.location_mode == "auto"),
         ] {
             send(self.handle(id), BM_SETCHECK, usize::from(checked), 0);
         }
@@ -503,6 +637,20 @@ impl Form {
         ] {
             self.set(id, &value.to_string());
         }
+        for (unit, id) in UNITS {
+            let checked = usize::from(unit == cfg.weather.unit);
+            send(self.handle(id), BM_SETCHECK, checked, 0);
+        }
+        let weather = &cfg.weather;
+        self.choose(weather.lat.zip(weather.lon).map(|(latitude, longitude)| {
+            let name = weather.city.clone().unwrap_or_default();
+            Place {
+                label: name.clone(),
+                name,
+                latitude,
+                longitude,
+            }
+        }));
         self.set(MINIMUM, &cfg.claude.done_min_seconds.to_string());
         self.set(
             THRESHOLDS,
@@ -625,6 +773,7 @@ impl Form {
         cfg.shelf.max_items = number(CAPACITY, "Items to keep", 1, 30)?;
         cfg.shelf.remove_after_drag = self.checked(AFTER_DRAG);
         cfg.system.enabled = self.checked(SHOW_SYSTEM);
+        self.weather(&mut cfg.weather)?;
         cfg.audio.ignored_apps = self
             .text(IGNORE)
             .lines()

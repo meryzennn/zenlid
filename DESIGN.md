@@ -34,6 +34,7 @@ Impor SVG per layar ke editor vektor seperti Inkscape, Penpot atau Figma. Untuk 
 | [08 Shelf](design/frames/08-shelf.svg) | 540 × 262 | Area lepas file dan penjelasan lokasi asli. Saat terisi: lima item per layar, Clear all dan penanda gulir | Sudah ada (K29) |
 | [09 Tasks](design/frames/09-tasks.svg) | 540 × 282 | Penghitung selesai hari ini dan centang tugas | v1.0 |
 | [10 System](design/frames/10-system.svg) | 540 × 282 | CPU, memori, GPU, disk seluruh PC. Ikon tukar menandai kartu yang bisa diklik | Sudah ada (K30) |
+| Weather, tanpa SVG | 540 × 262 | Ikon dan suhu besar, kondisi, tertinggi dan terendah, enam jam ke depan, umur data dan sumber. Aksen `#5AB8FF` | Sudah ada (K33) |
 | [11 Settings](design/frames/11-settings.svg) | 560 × 346 | Sketsa awal navigasi samping. Implementasi native memakai jendela 652 × 552 DIP, ikon kategori, dan kartu berkelompok | v0.1, hanya fitur tersedia |
 | [12 Tanpa sesi](design/frames/12-empty.svg) | 540 × 234 | Keadaan terhubung sambil menunggu pekerjaan | v0.1 |
 

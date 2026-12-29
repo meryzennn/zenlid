@@ -17,6 +17,7 @@ pub mod shelf;
 pub mod system;
 pub mod timer;
 pub mod tokens;
+pub mod weather;
 
 pub use claude::{
     ClaudeRow, ClaudeSessions, ClaudeSnapshot, ClaudeStatus, ClaudeTool, SessionNotice,

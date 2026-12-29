@@ -70,4 +70,5 @@ Catat perubahan keputusan dengan tanggal, pilihan, alasan, dampak, bukti dan per
 | K29 | Arah pemilik | Rak file (B3) dikerjakan sebelum v0.5. Ini tidak membuka Clipboard atau fitur v0.5 lain. Zenlid hanya menyimpan lokasi file dan tidak pernah menerima drop sebagai pemindahan. Menyeret keluar menyalin, dan memindah hanya jika Shift ditahan |
 | K30 | Arah pemilik | Halaman System (B4) dikerjakan sebelum v0.5. Ini tidak membuka fitur v0.5 lain. Angka CPU mengikuti ukuran utility seperti Task Manager karena waktu sibuk dari `GetSystemTimes` berselisih lebih dari 5 poin saat beban |
 | K31 | Arah pemilik | Pomodoro (sisa B2) dikerjakan sebelum v0.5. Halaman Timer punya mode Focus dan Countdown, dan hanya satu yang berjalan. Reset ganda diganti dua tahap yang terlihat: Reset, lalu New round |
-| K32 | Arah pemilik | Cuaca (B5) disetujui untuk dikerjakan nanti, dengan lokasi diatur dari Settings |
+| K32 | Arah pemilik | Cuaca (B5) disetujui, dengan lokasi diatur dari Settings |
+| K33 | Arah pemilik | Cuaca (B5) dikerjakan sebelum v0.5. Ini tidak membuka fitur v0.5 lain. Halamannya sendiri dan mati secara bawaan. Layanan gratis Open-Meteo hanya untuk pemakaian nonkomersial, jadi versi berbayar atau beriklan memerlukan langganan atau sumber lain |

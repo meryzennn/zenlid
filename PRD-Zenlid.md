@@ -560,6 +560,7 @@ Selesai kalau ganti lagu tampil di bawah 1 detik, dan kontrol yang didukung berf
 - Pencarian kota lewat geocoding Open-Meteo, jeda ketik 300 ms.
 - Suhu sekarang, kondisi, tertinggi dan terendah, dan 6 jam ke depan. Perbarui tiap 30 menit.
 - Tanpa internet, tampilkan data terakhir beserta umurnya.
+- Catatan penerapan (K33): cuaca punya halaman sendiri setelah System, dengan aksen `#5AB8FF`, dan mati sampai pengguna memilih lokasi. Koordinat dibulatkan ke dua desimal sebelum dikirim. Permintaan memakai WinHTTP bawaan Windows, jadi tidak ada klien HTTP tambahan. Prakiraan terakhir ada di `%LOCALAPPDATA%\Zenlid\weather.json` dan dihapus saat cuaca dimatikan. Notch tertutup berhenti menampilkan suhu yang lebih tua dari 3 jam.
 
 **Izinkan dari notch.** Lihat 5.5.
 

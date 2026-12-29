@@ -14,6 +14,7 @@ Dokumen ini mendefinisikan persyaratan implementasi. Setiap klaim privasi publik
 | Pengaturan Claude | Connect dan Disconnect mulai v0.1 | Maksimal tiga backup lokal dengan perlindungan akses setara file asli. Jangan lampirkan ke laporan |
 | Media | Kontrol lokal melalui Windows | Sampul sementara. Hanya untuk sumber sah dan pilihan eksplisit. Cache maksimal 20 MB bila hak penyimpanan jelas |
 | Shelf | Menampilkan referensi berkas | Simpan lokasi lokal. Remove dan Clear tidak menghapus sumber |
+| Cuaca | Prakiraan untuk lokasi pilihan. Mati secara bawaan | Koordinat yang dibulatkan ke dua desimal dikirim ke Open-Meteo.com dua kali per jam. Teks pencarian kota dikirim ke layanan yang sama. Prakiraan terakhir di `weather.json`, dihapus saat cuaca dimatikan. Kota dan koordinat pilihan ada di konfigurasi |
 | Clipboard v1.0 | Riwayat lokal opsional | Maksimal 20 item, DPAPI per pengguna, hormati penanda pengecualian dan sediakan Clear |
 | Diagnostik | Kategori gagal, versi dan durasi | Tiga file maksimal 1 MB per file. Tidak ada pengiriman otomatis |
 

@@ -1,12 +1,14 @@
 //! Versioned, platform-independent user preferences. Enabling a module never connects a host.
 
-use crate::pomodoro::Plan;
+use crate::{pomodoro::Plan, weather};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::io;
 
 pub const VERSION: u64 = 2;
-pub const TABS: [&str; 6] = ["agents", "music", "timer", "shelf", "tasks", "system"];
+pub const TABS: [&str; 7] = [
+    "agents", "music", "timer", "shelf", "tasks", "system", "weather",
+];
 /// Choices for hiding an idle notch, in minutes. Zero keeps it visible.
 pub const IDLE_MINUTES: [u32; 4] = [0, 1, 5, 10];
 
@@ -40,6 +42,7 @@ section!(Config {
     timer: Timer = Timer::default(),
     shelf: Shelf = Shelf::default(),
     system: System = System::default(),
+    weather: Weather = Weather::default(),
     #[serde(skip)]
     recovered: bool = false,
 });
@@ -133,6 +136,39 @@ section!(System {
     enabled: bool = true,
 });
 
+section!(Weather {
+    enabled: bool = false,
+    location_mode: String = "city".into(),
+    city: Option<String> = None,
+    lat: Option<f64> = None,
+    lon: Option<f64> = None,
+    unit: String = "c".into(),
+    show_closed: bool = false,
+});
+
+impl Weather {
+    /// Where to ask for, or nothing while the page is off or no place is known.
+    #[must_use]
+    pub fn source(&self) -> Option<weather::Source> {
+        if !self.enabled {
+            None
+        } else if self.location_mode == "auto" {
+            Some(weather::Source::Windows)
+        } else {
+            Some(weather::Source::Place(self.lat?, self.lon?))
+        }
+    }
+
+    #[must_use]
+    pub fn place(&self) -> &str {
+        match self.location_mode.as_str() {
+            "auto" => "Current location",
+            "city" => self.city.as_deref().unwrap_or("Saved location"),
+            _ => "Saved location",
+        }
+    }
+}
+
 fn invalid(reason: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, reason)
 }
@@ -161,6 +197,7 @@ impl Config {
             config.timer.enabled = false;
             config.shelf.enabled = false;
             config.system.enabled = false;
+            config.weather.enabled = false;
             config.claude.enabled = false;
             return Ok(config);
         }
@@ -264,6 +301,25 @@ impl Config {
             return Err(invalid(
                 "Use 5–120 min of focus, breaks of 1–30 and 5–60 min, and 2–8 sessions.",
             ));
+        }
+        let place = match (self.weather.lat, self.weather.lon) {
+            (Some(latitude), Some(longitude)) => weather::valid_place(latitude, longitude),
+            (None, None) => true,
+            _ => false,
+        };
+        if !place
+            || !matches!(
+                self.weather.location_mode.as_str(),
+                "city" | "coordinates" | "auto"
+            )
+            || !matches!(self.weather.unit.as_str(), "c" | "f")
+            || self
+                .weather
+                .city
+                .as_deref()
+                .is_some_and(|s| s.trim().is_empty() || s.contains(char::is_control))
+        {
+            return Err(invalid("Choose a city or enter valid coordinates."));
         }
         if !(1..=30).contains(&self.shelf.max_items) {
             return Err(invalid("Shelf capacity must be between 1 and 30 items."));

@@ -4,6 +4,7 @@ use super::{
     system::SYSTEM,
     timer::TIMER,
     r#type::Anchor::{End, Middle, Start},
+    weather::WEATHER,
     *,
 };
 use crate::{
@@ -290,6 +291,8 @@ impl Renderer {
             "Timer".into()
         } else if v.page == Page::System {
             "System".into()
+        } else if v.page == Page::Weather {
+            "Weather".into()
         } else if v.page == Page::Shelf {
             match d.shelf.items().len() {
                 0 => "Shelf".into(),
@@ -388,6 +391,7 @@ impl Renderer {
                 Page::Timer => (Icon::Timer, TIMER),
                 Page::Shelf => (Icon::Shelf, SHELF),
                 Page::System => (Icon::System, SYSTEM),
+                Page::Weather => (Icon::CloudSun, WEATHER),
             };
             let bounds = [x, y + 3.0, x + 36.0, y + 33.0];
             let color = if page == v.page {
@@ -420,7 +424,9 @@ impl Renderer {
         };
         self.ring([18.0, 16.0], 6.0, ACCENT, false);
         self.write([31.0, 21.0], 81.0, &v.clock.time, (15.0, 650, WHITE), Start);
-        self.write([205.0, 20.5], 89.0, label, (14.0, 500, MUTED), End);
+        if label != "Idle" || !self.weather_compact(d, 205.0, true) {
+            self.write([205.0, 20.5], 89.0, label, (14.0, 500, MUTED), End);
+        }
     }
 
     fn live_compact(&mut self, v: &View<'_>, d: &Dashboard) {
@@ -458,6 +464,10 @@ impl Renderer {
                 .and_then(|n| d.sessions.project(n));
             let text = project.unwrap_or(&v.clock.time);
             self.write([16.0, 21.0], 220.0, text, (13.0, 600, WHITE), Start);
+            if project.is_none() && d.paused.is_none() {
+                let x = 16.0 + self.fonts.measure(text, 13.0, 600).ceil() + 14.0;
+                self.weather_compact(d, x, false);
+            }
         }
         if d.paused.is_some()
             || !d.status.is_empty()
@@ -553,6 +563,8 @@ impl Renderer {
             self.shelf(v, d);
         } else if page == Page::System {
             self.system(v, d);
+        } else if page == Page::Weather {
+            self.weather(v, d);
         } else if d.idle() {
             self.ring([270.0, 83.0], 15.0, MUTED, false);
             let hint = "Activity appears when a connected agent starts work.";

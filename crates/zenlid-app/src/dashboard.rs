@@ -6,6 +6,7 @@ use crate::{
     render::Page,
     runtime::{Change, Command, Diagnostics, Runtime, unix_ms, unix_now},
     transcripts::UsageSnapshot,
+    weather::Report,
 };
 use std::{
     collections::HashMap,
@@ -19,6 +20,7 @@ use zenlid_core::{
     shelf::Shelf,
     system::{Part, System},
     timer::{Mode, PRESETS, Timer},
+    weather::Forecast,
 };
 use zenlid_hook::pipe::LiveEvent;
 
@@ -105,6 +107,17 @@ const COUNTDOWN_BUTTONS: [(TimerControl, [f32; 4]); 8] = [
     (TimerControl::Step(1), [344.0, 133.0, 388.0, 163.0]),
     (TimerControl::Reset, [292.0, 133.0, 367.0, 163.0]),
 ];
+/// How the last attempt to get a forecast went.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Outlook {
+    #[default]
+    Checking,
+    Ready,
+    Offline,
+    NoLocation,
+}
+/// Seconds after which a temperature is too old for the closed notch.
+const WEATHER_CLOSED_AGE: i64 = 3 * 3600;
 /// Shelf items that fit side by side.
 pub const TILES: usize = 5;
 /// Bounds of a visible shelf item.
@@ -274,6 +287,8 @@ pub struct Dashboard {
     pub dropping: bool,
     pub system: System,
     watching: bool,
+    pub weather: Option<Forecast>,
+    pub outlook: Outlook,
     pub slide: Option<(Page, Instant)>,
     pub rotation: Option<(u64, Instant)>,
     pub readable: Option<u64>,
@@ -337,6 +352,7 @@ impl Dashboard {
             Page::Timer => self.config.timer.enabled,
             Page::Shelf => self.config.shelf.enabled,
             Page::System => self.config.system.enabled,
+            Page::Weather => self.config.weather.enabled,
         };
         on && !self.config.tabs.hidden.iter().any(|s| s == page.id())
     }
@@ -348,6 +364,7 @@ impl Dashboard {
             Page::Timer,
             Page::Shelf,
             Page::System,
+            Page::Weather,
         ];
         pages.sort_by_key(|p| {
             order
@@ -408,6 +425,17 @@ impl Dashboard {
             self.queue.retain(|n| !matches!(n, Notice::Timer(_)));
             self.send(Command::SaveTimer(self.timer));
         }
+    }
+    /// Whether the Weather page can only go on with a visit to Settings.
+    pub fn weather_link(&self) -> bool {
+        self.weather.is_none()
+            && (self.config.weather.source().is_none() || self.outlook == Outlook::NoLocation)
+    }
+    /// The forecast for the closed notch, if wanted and recent.
+    pub fn weather_closed(&self, now: i64) -> Option<&Forecast> {
+        self.weather
+            .as_ref()
+            .filter(|f| self.config.weather.show_closed && now - f.at < WEATHER_CLOSED_AGE)
     }
     /// Reading the PC only starts once its page is visible, and stops with it.
     pub fn watch(&mut self, on: bool) {
@@ -520,7 +548,7 @@ impl Dashboard {
             }
             Page::Agents if self.showing_detail() => 304.0,
             Page::Agents => 218.0 + self.visible_rows() as f32 * ROW,
-            Page::Timer | Page::Shelf => 262.0,
+            Page::Timer | Page::Shelf | Page::Weather => 262.0,
             Page::System => 282.0,
             Page::Music if self.audio.app.is_empty() => 234.0,
             Page::Music => 280.0,
@@ -747,6 +775,10 @@ impl Dashboard {
                         self.audio = MediaSnapshot::default();
                         self.seek = None;
                     }
+                    if self.config.weather.source() != config.weather.source() {
+                        self.weather = None;
+                        self.outlook = Outlook::Checking;
+                    }
                     self.config = *config;
                     self.connected = online;
                     self.status = status;
@@ -832,6 +864,17 @@ impl Dashboard {
                     self.shelf.add(paths, self.config.shelf.max_items as usize);
                 }
                 Change::System(sample) if self.watching => self.system.push(sample),
+                // An answer for an earlier place can still arrive.
+                Change::Weather(source, report) if self.config.weather.source() == Some(source) => {
+                    self.outlook = match report {
+                        Report::Forecast(forecast) => {
+                            self.weather = Some(forecast);
+                            Outlook::Ready
+                        }
+                        Report::Offline => Outlook::Offline,
+                        Report::NoLocation => Outlook::NoLocation,
+                    };
+                }
                 Change::Look(id, mut look) if self.shelf.get(id).is_some() => {
                     if look.missing && self.moved.contains(&id) {
                         self.shelf_control(ShelfAction::Remove(id));
@@ -1086,6 +1129,8 @@ impl Dashboard {
                 let row = self.others().nth(self.offset + index)?;
                 return Some(Action::Select(row.number));
             }
+        } else if page == Page::Weather {
+            return (self.weather_link() && (60.0..165.0).contains(&y)).then_some(Action::Settings);
         } else if page == Page::System {
             return self
                 .system
@@ -1455,6 +1500,9 @@ mod tests {
             Some(Action::Timer(TimerControl::Reset))
         ));
         assert_eq!(d.neighbor(Page::Agents, -1), Some(Page::System));
+        d.config.weather.enabled = true;
+        assert_eq!(d.neighbor(Page::Agents, -1), Some(Page::Weather));
+        d.config.weather.enabled = false;
         assert_eq!(d.neighbor(Page::System, 1), Some(Page::Agents));
         d.config.tabs.order = vec!["timer".into(), "music".into()];
         assert!(
@@ -1489,6 +1537,32 @@ mod tests {
         assert!(at(&d, 78.0, 100.0) == Some(ShelfAction::Item(ids[1])));
         d.shelf_control(at(&d, 480.0, 195.0).unwrap());
         assert!(d.shelf.items().is_empty() && d.shelf_offset == 0);
+    }
+
+    #[test]
+    fn weather_asks_for_a_place_and_leaves_the_closed_notch_when_old() {
+        let mut d = Dashboard::default();
+        d.config.weather.enabled = true;
+        let at = |d: &Dashboard| {
+            matches!(
+                d.target(d.panel(Page::Weather), Page::Weather, 270.0, 150.0),
+                Some(Action::Settings)
+            )
+        };
+        assert!(at(&d));
+        (d.config.weather.lat, d.config.weather.lon) = (Some(1.0), Some(2.0));
+        assert!(!at(&d));
+        d.outlook = Outlook::NoLocation;
+        assert!(at(&d));
+        d.weather = serde_json::from_str(
+            r#"{"at":1000,"latitude":1.0,"longitude":2.0,"offset":0,"temperature":20.0,
+                "code":0,"day":true,"high":21.0,"low":19.0,"hours":[]}"#,
+        )
+        .ok();
+        assert!(d.weather.is_some() && !at(&d));
+        assert!(d.weather_closed(2000).is_none());
+        d.config.weather.show_closed = true;
+        assert!(d.weather_closed(2000).is_some() && d.weather_closed(11_800).is_none());
     }
 
     #[test]

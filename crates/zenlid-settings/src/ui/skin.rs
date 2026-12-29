@@ -377,6 +377,10 @@ fn buffered(dc: HDC, bounds: &RECT, paint: impl FnOnce(HDC)) {
 }
 
 fn label(dc: HDC, font: HFONT, text: &str, bounds: RECT, ink: COLORREF, align: DRAW_TEXT_FORMAT) {
+    // Windows reads the buffer even when its length is zero.
+    if text.is_empty() {
+        return;
+    }
     let mut text: Vec<u16> = text.encode_utf16().collect();
     let mut bounds = bounds;
     // SAFETY: The font outlives this synchronous call and the previous one is restored.
@@ -423,6 +427,7 @@ fn nav_icon(id: i32) -> (Option<Icon>, u32) {
         form::TIMER => (Some(Icon::Timer), 0xc45a75),
         form::SHELF => (Some(Icon::Shelf), 0x2f7fa8),
         form::SYSTEM => (Some(Icon::System), 0x8a8a2f),
+        form::WEATHER => (Some(Icon::CloudSun), 0xb87a3a),
         _ => (Some(Icon::About), 0x625e62),
     }
 }
@@ -440,7 +445,7 @@ fn paint_button(dc: HDC, item: &DRAWITEMSTRUCT) {
     let hot = HOT.get() == item.hwndItem.0 as isize;
     let behind = match id {
         _ if nav => SIDE,
-        form::SAVE | form::RELOAD => BASE,
+        form::SAVE | form::RELOAD | form::RESULT..=form::LAST_RESULT => BASE,
         _ => CARD,
     };
     let (fill, ink) = if has(ODS_DISABLED) {

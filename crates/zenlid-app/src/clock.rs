@@ -66,8 +66,12 @@ pub fn label(local: &SYSTEMTIME) -> String {
     }
 }
 
-/// Converts Unix seconds to the current time zone.
-pub fn local_time(unix: i64) -> Option<SYSTEMTIME> {
+/// The time of day at a place, from Unix seconds that already include its offset.
+pub fn hour(shifted: i64) -> String {
+    utc(shifted).map_or_else(String::new, |at| label(&at))
+}
+
+fn utc(unix: i64) -> Option<SYSTEMTIME> {
     let ticks = u64::try_from(unix.checked_add(11_644_473_600)?)
         .ok()?
         .checked_mul(10_000_000)?;
@@ -76,12 +80,17 @@ pub fn local_time(unix: i64) -> Option<SYSTEMTIME> {
         dwHighDateTime: (ticks >> 32) as u32,
     };
     let mut utc = SYSTEMTIME::default();
+    // SAFETY: The input and output are distinct initialized values.
+    unsafe { FileTimeToSystemTime(&file, &mut utc) }.ok()?;
+    Some(utc)
+}
+
+/// Converts Unix seconds to the current time zone.
+pub fn local_time(unix: i64) -> Option<SYSTEMTIME> {
+    let utc = utc(unix)?;
     let mut local = SYSTEMTIME::default();
-    // SAFETY: Each output is a distinct initialized value. Windows supplies the current zone.
-    unsafe {
-        FileTimeToSystemTime(&file, &mut utc).ok()?;
-        SystemTimeToTzSpecificLocalTimeEx(None, &utc, &mut local).ok()?;
-    }
+    // SAFETY: The output is a distinct initialized value. Windows supplies the current zone.
+    unsafe { SystemTimeToTzSpecificLocalTimeEx(None, &utc, &mut local) }.ok()?;
     Some(local)
 }
 

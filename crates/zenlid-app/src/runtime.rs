@@ -5,6 +5,7 @@ use crate::{
     quota::{Quota, QuotaCommand, QuotaUpdate},
     system,
     transcripts::{Transcripts, UsageSnapshot},
+    weather::{self, Report},
 };
 use std::{
     fs,
@@ -23,7 +24,13 @@ use windows::{
     },
     core::{PCWSTR, w},
 };
-use zenlid_core::{chime, config::Config, system::Sample, timer::Timer};
+use zenlid_core::{
+    chime,
+    config::Config,
+    system::Sample,
+    timer::Timer,
+    weather::{Forecast, Source},
+};
 use zenlid_hook::{
     config, connection,
     pipe::{Listener, LiveEvent},
@@ -90,6 +97,7 @@ pub enum Change {
     Shelf(Vec<String>),
     Look(u64, Look),
     System(Sample),
+    Weather(Source, Report),
     Error(&'static str),
 }
 
@@ -174,6 +182,7 @@ fn run(rx: Receiver<Command>, out: Publisher) {
     let mut media: Option<Media> = None;
     // Dropping the handle ends the readings.
     let mut _monitor = None;
+    let mut forecasts = None;
     let mut active = false;
     let mut selection = (None::<String>, None);
     let path = config::path().ok();
@@ -256,6 +265,34 @@ fn run(rx: Receiver<Command>, out: Publisher) {
                     .and_then(|bytes| serde_json::from_slice::<SavedShelf>(&bytes).ok());
                 if let Some(shelf) = shelf {
                     out.post(Change::Shelf(shelf.paths));
+                }
+            }
+            let source = cfg.weather.source();
+            if previous
+                .as_ref()
+                .is_none_or(|old| old.weather.source() != source)
+            {
+                forecasts = source.map(|source| {
+                    let known = saved("weather.json")
+                        .and_then(|bytes| serde_json::from_slice::<Forecast>(&bytes).ok())
+                        .filter(|forecast| forecast.fits(source));
+                    let at = known.as_ref().map(|forecast| forecast.at);
+                    if let Some(forecast) = known {
+                        out.post(Change::Weather(source, Report::Forecast(forecast)));
+                    }
+                    let (p, dir) = (out.clone(), local.clone());
+                    weather::start(source, at, move |report| {
+                        if let (Report::Forecast(forecast), Some(dir)) = (&report, &dir) {
+                            store(dir, "weather.json", forecast);
+                        }
+                        p.post(Change::Weather(source, report));
+                    })
+                });
+                // The file knows a place. It has no use once the page is off.
+                if source.is_none()
+                    && let Some(dir) = &local
+                {
+                    let _ = fs::remove_file(dir.join("weather.json"));
                 }
             }
             if let Some(profile) = profile.filter(|_| online) {
@@ -356,6 +393,9 @@ fn run(rx: Receiver<Command>, out: Publisher) {
                 }
                 if let Some(q) = &quota {
                     q.send(QuotaCommand::Resume);
+                }
+                if let Some(wake) = &forecasts {
+                    let _ = wake.send(());
                 }
             }
             Command::Visible(v) => {
