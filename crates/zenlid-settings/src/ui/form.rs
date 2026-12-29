@@ -16,6 +16,7 @@ use zenlid_core::{
     config::{Config, Weather},
     weather::{Place, valid_place},
 };
+use zenlid_hook::links::{SetupState, SetupStates};
 
 /// The first page ID. IDs of pages have no gaps.
 pub const MORE: i32 = 8;
@@ -52,8 +53,8 @@ pub const PATH: i32 = 43;
 pub const VERSION: i32 = 44;
 pub const HOOKS: i32 = 45;
 pub const RECENT: i32 = 46;
-pub const CONNECT: i32 = 47;
-pub const DISCONNECT: i32 = 48;
+pub const SETUP_AGENTS: i32 = 47;
+pub const REMOVE_AGENT_HOOKS: i32 = 48;
 pub const CHECK: i32 = 49;
 pub const GUIDE: i32 = 50;
 const PERMISSION: i32 = 51;
@@ -99,13 +100,13 @@ pub const DOWN: i32 = 98;
 pub const LAST_DOWN: i32 = DOWN + 5;
 const LYRICS: i32 = 104;
 const CLOSED_LYRICS: i32 = 105;
-/// One row per agent: its state, then the button that connects it.
+/// One status row per supported agent.
 const LINK_STATE: i32 = 106;
-pub const LINK: i32 = 109;
-pub const LAST_LINK: i32 = LINK + 2;
+const SETUP_STATE: i32 = 110;
 const MINIMAL: i32 = 112;
 const CLOCK: i32 = 113;
 pub const OUTLINE: i32 = 114;
+const EXPANDED_LYRICS: i32 = 115;
 
 /// Tabs with a page, and the switch that turns each feature on.
 const PAGES: [(&str, &str, i32); 6] = [
@@ -184,7 +185,7 @@ const CONTROLS: &[Spec] = &[
     (0, TABS, Button, [10, 106, 172, 30], "Tabs"),
     (0, AGENTS, Button, [10, 138, 172, 30], "Agents"),
     (0, CLAUDE, Button, [10, 170, 172, 30], "Claude Code"),
-    (0, MORE, Button, [10, 202, 172, 30], "Other agents"),
+    (0, MORE, Button, [10, 202, 172, 30], "Agent setup"),
     (0, ALERTS, Button, [10, 234, 172, 30], "Alerts"),
     (0, MUSIC, Button, [10, 266, 172, 30], "Music"),
     (0, TIMER, Button, [10, 298, 172, 30], "Timer"),
@@ -252,9 +253,7 @@ const CONTROLS: &[Spec] = &[
     (CLAUDE, SECTION, Label, section(64), "Connection"),
     (CLAUDE, HOOKS, Label, [228, 94, 390, 20], "Hooks not checked"),
     (CLAUDE, RECENT, Label, [228, 116, 390, 36], ""),
-    (CLAUDE, CONNECT, Button, [228, 157, 104, 30], "Connect"),
-    (CLAUDE, DISCONNECT, Button, [339, 157, 104, 30], "Disconnect"),
-    (CLAUDE, GUIDE, Button, [450, 157, 104, 30], "Install guide"),
+    (CLAUDE, GUIDE, Button, [228, 157, 112, 32], "Install guide"),
     (CLAUDE, SECTION, Label, section(210), "Executable"),
     (CLAUDE, 0, Label, [228, 241, 148, 20], "Path to claude.exe"),
     (CLAUDE, HINT, Value, [376, 241, 242, 20], "Leave blank for automatic detection"),
@@ -264,22 +263,23 @@ const CONTROLS: &[Spec] = &[
     (CLAUDE, VERSION, Label, [228, 343, 250, 20], "Version not checked"),
     (CLAUDE, CHECK, Button, [500, 337, 118, 30], "Check version"),
     (CLAUDE, SECTION, Label, section(391), "Status line"),
-    (CLAUDE, FALLBACK, Toggle, row(409, 48), "Status line fallback\nOn Connect, only if no status line is installed"),
+    (CLAUDE, FALLBACK, Toggle, row(409, 48), "Status line fallback\nOn agent setup, only if no status line is installed"),
 
-    (MORE, SECTION, Label, section(64), "Connections"),
-    (MORE, 0, Label, [252, 92, 246, 20], "Codex"),
-    (MORE, LINK_STATE, Label, [252, 112, 246, 18], ""),
-    (MORE, HINT, Label, [252, 130, 366, 18], "Run /hooks in Codex once to allow it"),
-    (MORE, LINK, Button, [514, 94, 104, 30], "Connect"),
-    (MORE, 0, Label, [252, 166, 246, 20], "Antigravity"),
-    (MORE, LINK_STATE + 1, Label, [252, 186, 246, 18], ""),
-    (MORE, HINT, Label, [252, 204, 366, 18], "Shows work and questions, but not permission requests"),
-    (MORE, LINK + 1, Button, [514, 168, 104, 30], "Connect"),
-    (MORE, 0, Label, [252, 240, 246, 20], "Oh My Pi (omp)"),
-    (MORE, LINK_STATE + 2, Label, [252, 260, 246, 18], ""),
-    (MORE, HINT, Label, [252, 278, 366, 18], "Starts to report in the next session"),
-    (MORE, LINK + 2, Button, [514, 242, 104, 30], "Connect"),
-    (MORE, SECTION, Label, section(318), "No prompts or answers reach the notch. Limits come from each agent."),
+    (MORE, SECTION, Label, section(64), "Supported agents"),
+    (MORE, 0, Label, [252, 94, 188, 20], "Claude Code"),
+    (MORE, LINK_STATE, Value, [438, 94, 180, 20], ""),
+    (MORE, 0, Label, [252, 138, 188, 20], "Codex"),
+    (MORE, LINK_STATE + 1, Value, [438, 138, 180, 20], ""),
+    (MORE, 0, Label, [252, 182, 188, 20], "Antigravity"),
+    (MORE, LINK_STATE + 2, Value, [438, 182, 180, 20], ""),
+    (MORE, 0, Label, [252, 226, 188, 20], "Oh My Pi (omp)"),
+    (MORE, LINK_STATE + 3, Value, [438, 226, 180, 20], ""),
+    (MORE, SECTION, Label, section(276), "Automatic setup"),
+    (MORE, SETUP_STATE, Label, [228, 308, 390, 20], "Checking setup…"),
+    (MORE, HINT, Label, [228, 334, 390, 42], "New activity appears after restarting the relevant agent. In Codex, review Zenlid’s hooks with /hooks."),
+    (MORE, SETUP_AGENTS, Button, [228, 381, 172, 36], "Enable auto setup"),
+    (MORE, REMOVE_AGENT_HOOKS, Button, [412, 381, 182, 36], "Remove Zenlid hooks"),
+    (MORE, SECTION, Label, section(438), "Prompts, answers and permission decisions stay in the agent."),
 
     (ALERTS, SECTION, Label, section(64), "Agent activity"),
     (ALERTS, PERMISSION, Toggle, row(82, 48), "Permission requested\nAnswer in the agent itself"),
@@ -311,10 +311,11 @@ const CONTROLS: &[Spec] = &[
     (MUSIC, SECTION, Label, section(190), "Lyrics"),
     (MUSIC, LYRICS, Toggle, row(208, 48), "Show lyrics\nSends the title, artist, album and length to LRCLIB.net"),
     (MUSIC, CLOSED_LYRICS, Toggle, row(256, 48), "Lyrics in the closed notch\nShows the words being sung in place of the title"),
-    (MUSIC, SECTION, Label, section(316), "Sources"),
-    (MUSIC, 0, Label, [228, 347, 124, 20], "Ignored apps"),
-    (MUSIC, HINT, Value, [362, 347, 256, 20], "One app name or ID per line"),
-    (MUSIC, IGNORE, List, [228, 374, 390, 72], ""),
+    (MUSIC, EXPANDED_LYRICS, Toggle, row(304, 44), "Show 7 lyric lines\nOff shows 3 lines"),
+    (MUSIC, SECTION, Label, section(360), "Sources"),
+    (MUSIC, 0, Label, [228, 391, 124, 20], "Ignored apps"),
+    (MUSIC, HINT, Value, [362, 391, 256, 20], "One app name or ID per line"),
+    (MUSIC, IGNORE, List, [228, 416, 390, 62], ""),
 
     (TIMER, SECTION, Label, section(64), "Focus and countdown"),
     (TIMER, COUNTDOWN, Toggle, row(82, 48), "Show Timer\nTurning this off also stops a running timer"),
@@ -387,14 +388,15 @@ const GROUPS: &[Group] = &[
     (CLAUDE, 82, 198, &[]),
     (CLAUDE, 228, 379, &[]),
     (CLAUDE, 409, 457, &[]),
-    (MORE, 82, 304, &[156, 230]),
+    (MORE, 82, 258, &[126, 170, 214]),
+    (MORE, 296, 427, &[]),
     (ALERTS, 82, 248, &[130, 168, 208]),
     (ALERTS, 278, 398, &[318, 358]),
     (DISPLAY, 82, 314, &[126, 170, 218, 266]),
     (DISPLAY, 342, 460, &[]),
     (MUSIC, 82, 178, &[130]),
-    (MUSIC, 208, 304, &[256]),
-    (MUSIC, 334, 460, &[]),
+    (MUSIC, 208, 348, &[256, 304]),
+    (MUSIC, 378, 486, &[]),
     (TIMER, 82, 130, &[]),
     (TIMER, 160, 368, &[200, 240, 280, 320]),
     (SHELF, 82, 218, &[130, 170]),
@@ -579,22 +581,34 @@ impl Form {
         }
     }
 
-    /// Whether each of the other agents was found, and whether it is connected.
-    pub fn links(&self, states: [(bool, bool); 3]) {
-        for (row, (found, connected)) in (0..).zip(states) {
-            let state = match (found, connected) {
-                (_, true) => "Connected",
-                (true, false) => "Not connected",
-                (false, false) => "Not found on this PC",
+    pub fn links(&self, states: SetupStates) {
+        for (row, state) in (0..).zip(states) {
+            let caption = match state {
+                SetupState::Disabled => "Disabled",
+                SetupState::NotFound => "Not found",
+                SetupState::Detected => "Detected · setup needed",
+                SetupState::Installed if row == 1 => "Installed · review in Codex",
+                SetupState::Installed => "Installed",
+                SetupState::Failed => "Couldn't update",
             };
-            self.set(LINK_STATE + row, state);
-            let action = if connected { "Disconnect" } else { "Connect" };
-            self.set(LINK + row, action);
+            self.set(LINK_STATE + row, caption);
         }
     }
 
-    pub fn is_linked(&self, id: i32) -> bool {
-        self.text(id) == "Disconnect"
+    pub fn setup(&self, cfg: &Config) {
+        let (status, button) = if cfg.agents.auto_setup {
+            (
+                "Checks for supported agents when Zenlid starts.",
+                "Scan again",
+            )
+        } else {
+            (
+                "Off. Enable once to set up every detected agent.",
+                "Enable auto setup",
+            )
+        };
+        self.set(SETUP_STATE, status);
+        self.set(SETUP_AGENTS, button);
     }
 
     pub fn set(&self, id: i32, value: &str) {
@@ -811,6 +825,7 @@ impl Form {
             (ARTWORK, cfg.audio.show_artwork),
             (LYRICS, cfg.audio.online_lyrics),
             (CLOSED_LYRICS, cfg.audio.lyrics_closed),
+            (EXPANDED_LYRICS, cfg.audio.lyrics_expanded),
             (COUNTDOWN, cfg.timer.enabled && shown("timer")),
             (AUTO_NEXT, cfg.timer.auto_next),
             (SHOW_SHELF, cfg.shelf.enabled && shown("shelf")),
@@ -981,6 +996,7 @@ impl Form {
         cfg.audio.show_artwork = self.checked(ARTWORK);
         cfg.audio.online_lyrics = self.checked(LYRICS);
         cfg.audio.lyrics_closed = self.checked(CLOSED_LYRICS);
+        cfg.audio.lyrics_expanded = self.checked(EXPANDED_LYRICS);
         cfg.timer.enabled = on("timer", COUNTDOWN, original.timer.enabled);
         cfg.timer.focus_min = number(FOCUS, "Focus", 5, 120)?;
         cfg.timer.short_break_min = number(SHORT_BREAK, "Short break", 1, 30)?;

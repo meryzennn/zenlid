@@ -56,6 +56,11 @@ impl NotchMotion {
         shape_pixels(self.position, dpi)
     }
 
+    /// Returns the current width, height and corner radius before pixel rounding.
+    pub fn dimensions_dip(&self) -> [f64; 3] {
+        self.position
+    }
+
     pub fn advance(&mut self, elapsed: Duration) {
         if elapsed.is_zero() || !self.moving() {
             return;
@@ -123,6 +128,26 @@ mod tests {
             for (reference, other) in reference.position.into_iter().zip(other.position) {
                 assert!((reference - other).abs() < 0.1);
             }
+        }
+    }
+
+    #[test]
+    fn hover_swell_moves_before_crossing_a_pixel_boundary() {
+        let rest = NotchMotion::new(NotchMode::Compact);
+        let mut motion = rest;
+        motion.swell(NotchMode::Compact);
+        motion.advance(Duration::from_millis(10));
+
+        assert_eq!(motion.dimensions(96), rest.dimensions(96));
+        for (animated, still) in motion
+            .dimensions_dip()
+            .into_iter()
+            .zip(rest.dimensions_dip())
+        {
+            assert!(
+                animated > still,
+                "the contour did not advance: {animated} <= {still}"
+            );
         }
     }
 

@@ -257,7 +257,7 @@ impl Renderer {
         self.icon(Icon::Timer, [23.0, 15.5], 17.0, accent, 1.0);
         self.write([38.0, 21.0], 70.0, &label, (13.0, 600, WHITE), Start);
         if !d.timer.running() {
-            let x = 38.0 + self.fonts.measure(&label, 13.0, 600).ceil() + 8.0;
+            let x = 38.0 + self.fonts.measure(&label, 13.0, 600).ceil().min(70.0) + 8.0;
             self.write([x, 21.0], 70.0, "Paused", (12.0, 500, MUTED), Start);
         }
     }

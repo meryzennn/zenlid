@@ -37,7 +37,7 @@ use zenlid_core::{
 };
 use zenlid_hook::{
     config, connection, links,
-    pipe::{Listener, LiveEvent},
+    pipe::{Listener, LiveChannel, LiveEvent},
 };
 
 pub const DATA: u32 = WM_APP + 19;
@@ -198,7 +198,8 @@ fn run(rx: Receiver<Command>, out: Publisher) {
     let mut fallback = false;
     let mut visible = true;
     let mut art = 144;
-    let mut listener = None;
+    let mut claude_listener = None;
+    let mut agents_listener = None;
     let mut quota: Option<Quota> = None;
     let mut accounts: Option<Accounts> = None;
     let mut scanner: Option<Transcripts> = None;
@@ -239,6 +240,9 @@ fn run(rx: Receiver<Command>, out: Publisher) {
                 Ok(c) => (c, ""),
                 Err(_) => (Config::default(), "Settings unavailable"),
             };
+            if previous.is_none() && status.is_empty() {
+                links::on_startup(&cfg);
+            }
             let enabled =
                 cfg.agents.enabled && cfg.claude.enabled && status.is_empty() && !cfg.read_only();
             let profile = connection::profile_dir();
@@ -263,11 +267,21 @@ fn run(rx: Receiver<Command>, out: Publisher) {
                 .is_none_or(|old| old.audio.restarts(&cfg.audio));
             // Join old producers before publishing the configuration boundary. All earlier
             // messages are consumed before the UI clears profile-specific state.
-            if now_linked != linked {
-                drop(listener.take());
+            let others = Links {
+                claude: false,
+                ..now_linked
+            };
+            if others
+                != (Links {
+                    claude: false,
+                    ..linked
+                })
+            {
+                drop(agents_listener.take());
                 drop(accounts.take());
             }
             if restart {
+                drop(claude_listener.take());
                 drop(scanner.take());
                 selection = (None, None);
                 active = false;
@@ -326,10 +340,6 @@ fn run(rx: Receiver<Command>, out: Publisher) {
                     let _ = fs::remove_file(dir.join("weather.json"));
                 }
             }
-            let others = Links {
-                claude: false,
-                ..linked
-            };
             if others.any() && accounts.is_none() {
                 let p = out.clone();
                 accounts =
@@ -338,13 +348,19 @@ fn run(rx: Receiver<Command>, out: Publisher) {
                     a.send(Check::Active(active));
                 }
             }
-            if linked.any() && listener.is_none() {
-                let p = out.clone();
-                listener =
-                    Listener::start_live(move |event| p.post(Change::Hook(event, Instant::now())))
-                        .ok();
-                if listener.is_none() {
-                    out.post(Change::Error("Agent event listener unavailable"));
+            for (enabled, channel, listener) in [
+                (online, LiveChannel::Claude, &mut claude_listener),
+                (others.any(), LiveChannel::Agents, &mut agents_listener),
+            ] {
+                if enabled && listener.is_none() {
+                    let p = out.clone();
+                    *listener = Listener::start_live(channel, move |event| {
+                        p.post(Change::Hook(event, Instant::now()))
+                    })
+                    .ok();
+                    if listener.is_none() {
+                        out.post(Change::Error("Agent event listener unavailable"));
+                    }
                 }
             }
             if let Some(profile) = profile.filter(|_| online) {

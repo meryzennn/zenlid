@@ -1,11 +1,11 @@
-//! Local Claude activity. Only usage counters and message identity survive parsing.
+//! Local Claude usage counters and the latest observed model for each physical transcript.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use serde::Deserialize;
 
-use crate::limits::unix_seconds;
+use crate::{claude::valid_model, limits::unix_seconds};
 
 /// Length of the local activity estimate, not a quota calculation.
 pub const FIVE_HOURS: i64 = 5 * 3600;
@@ -95,7 +95,7 @@ struct Sample {
 }
 
 impl Sample {
-    fn parse(line: &[u8]) -> Option<(&str, Self)> {
+    fn parse(line: &[u8]) -> Option<(&str, &str, Self)> {
         let row: Row<'_> =
             serde_json::from_slice(line.strip_prefix(b"\xef\xbb\xbf").unwrap_or(line)).ok()?;
         let Message { id, model, usage } = row.message;
@@ -146,6 +146,7 @@ impl Sample {
         });
         Some((
             id,
+            model,
             Self {
                 at,
                 nanos,
@@ -163,13 +164,15 @@ impl Sample {
 #[derive(Default)]
 pub struct Transcript {
     messages: HashMap<Box<str>, Sample>,
+    model: Option<((i64, u32), Box<str>)>,
 }
 
 impl Transcript {
     /// Returns false only if a new ID would exceed the caller's index budget.
     #[must_use]
     pub fn record(&mut self, line: &[u8], capacity: usize) -> bool {
-        if let Some((id, sample)) = Sample::parse(line) {
+        if let Some((id, model, sample)) = Sample::parse(line) {
+            let time = (sample.at, sample.nanos);
             if let Some(previous) = self.messages.get_mut(id) {
                 *previous = sample;
             } else if self.messages.len() >= capacity {
@@ -177,8 +180,24 @@ impl Transcript {
             } else {
                 self.messages.insert(id.into(), sample);
             }
+            if valid_model(model) && self.model.as_ref().is_none_or(|(at, _)| time >= *at) {
+                if let Some((at, prior)) = &mut self.model
+                    && prior.as_ref() == model
+                {
+                    *at = time;
+                } else {
+                    self.model = Some((time, model.into()));
+                }
+            }
         }
         true
+    }
+
+    /// The latest model ID in this physical log, excluding future timestamps.
+    #[must_use]
+    pub fn model(&self, now: i64) -> Option<((i64, u32), &str)> {
+        let (time, model) = self.model.as_ref()?;
+        (time.0 <= now).then_some((*time, model.as_ref()))
     }
 
     /// Number of contributions retained by this log, including duplicates in other logs.
@@ -236,6 +255,7 @@ impl Totals {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UsageSnapshot {
     pub session_id: Option<String>,
+    pub model: Option<Box<str>>,
     pub session: Option<Totals>,
     pub today: Option<Totals>,
     pub five_hour: Option<Totals>,
@@ -342,6 +362,24 @@ mod tests {
         assert_eq!(both.five_hour, None);
         let remaining = aggregate([("p", &child)].into_iter(), Some("p"), now, Some(now), None);
         assert_eq!(remaining.session.unwrap().tokens(), 26);
+    }
+
+    #[test]
+    fn model_uses_the_latest_valid_assistant_timestamp() {
+        let now = unix_seconds(TIME).unwrap();
+        let mut log = Transcript::default();
+        for (id, model, at) in [
+            ("latest", "claude-opus-5", "2026-12-27T04:00:00.9Z"),
+            ("older", "claude-haiku", TIME),
+            ("invalid", "not a model", "2026-12-27T04:00:00.95Z"),
+        ] {
+            assert!(log.record(row(id, model, at, 4).as_bytes(), 3));
+        }
+        assert_eq!(
+            log.model(now).map(|(_, model)| model),
+            Some("claude-opus-5")
+        );
+        assert_eq!(log.model(now - 1), None);
     }
 
     #[test]

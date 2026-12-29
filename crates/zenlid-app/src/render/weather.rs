@@ -71,9 +71,8 @@ impl Renderer {
             color: with_alpha(tone, alpha * shown),
         });
         let scale = 96.0 / v.dpi as f32;
-        let x = |edge: i32| (edge - v.content_left) as f32 * scale;
-        let height = v.shape.bottom as f32 * scale;
-        let radius = v.radius as f32 * scale;
+        let x = |edge: f32| edge - v.content_left as f32 * scale;
+        let NotchShape { height, radius, .. } = v.shape;
         let mut line = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES::default();
         line.startPoint.X = 200.0;
         line.endPoint.X = 340.0;
@@ -327,20 +326,19 @@ impl Renderer {
         self.write([270.0, 153.0], 460.0, hint, (12.0, 500, ink), Middle);
     }
 
-    /// Room for the current temperature behind its icon, if the closed notch shows it.
-    pub(super) fn weather_width(&self, d: &Dashboard) -> Option<f32> {
-        let f = d.weather_closed(unix_now())?;
-        let text = degrees(f.temperature, d.config.weather.unit == "f");
-        Some(21.0 + self.fonts.measure(&text, 14.0, 600).ceil())
-    }
-
-    pub(super) fn weather_compact(&self, d: &Dashboard, left: f32) {
+    pub(super) fn weather_compact(&self, d: &Dashboard, left: f32, width: f32) {
         let Some(f) = d.weather_closed(unix_now()) else {
             return;
         };
         let text = degrees(f.temperature, d.config.weather.unit == "f");
         let (icon, tone) = picture(f.code, f.day);
         self.icon(icon, [left + 8.0, 15.5], 16.0, self.ink(tone), 1.0);
-        self.write([left + 21.0, 20.5], 60.0, &text, (14.0, 600, WHITE), Start);
+        self.write(
+            [left + 21.0, 20.5],
+            (width - 21.0).max(0.0),
+            &text,
+            (14.0, 600, WHITE),
+            Start,
+        );
     }
 }

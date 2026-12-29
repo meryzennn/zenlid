@@ -37,17 +37,17 @@ pub fn style() -> WINDOW_STYLE {
 }
 
 // COLORREF uses BGR byte order.
-const BASE: u32 = 0x1d1b1b;
-const SIDE: u32 = 0x171515;
-const CARD: u32 = 0x282626;
+const BASE: u32 = 0x1e1b1b;
+const SIDE: u32 = 0x131111;
+const CARD: u32 = 0x2a2727;
 const RAISED: u32 = 0x333131;
 const FIELD: u32 = 0x1c1a1a;
-const LINE: u32 = 0x3a3838;
+const LINE: u32 = 0x373333;
 const BUTTON: u32 = 0x454343;
 const TEXT: u32 = 0xffffff;
-const MUTED: u32 = 0xaaa8a8;
+const MUTED: u32 = 0xa3a3a3;
 const ACCENT: u32 = 0x459fff;
-const ON: u32 = 0x56aa24;
+const ON: u32 = 0x8ad35f;
 const OFF: u32 = 0x4c4a4a;
 const OUTLINE: u32 = 0x7d7777;
 
@@ -316,7 +316,8 @@ pub fn page_offset(form: &Form, page: i32, offset: i32) {
     // SAFETY: The form's parent is the live Settings window on this thread.
     unsafe {
         let parent = GetParent(form.handle(form::GENERAL)).unwrap_or_default();
-        let _ = InvalidateRect(Some(parent), None, false);
+        let all = RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN;
+        let _ = RedrawWindow(Some(parent), None, None, all);
     }
 }
 
@@ -398,9 +399,10 @@ pub fn background(dc: HDC, outline: bool) {
     }
     if page == form::MORE {
         for (icon, y) in [
-            (Icon::Codex, 94),
-            (Icon::Antigravity, 168),
-            (Icon::Omp, 242),
+            (Icon::Claude, 96),
+            (Icon::Codex, 140),
+            (Icon::Antigravity, 184),
+            (Icon::Omp, 228),
         ] {
             let [x, y, size, _] = scaled_page([228, y, 16, 16]);
             if SYSTEM.get() {
@@ -510,21 +512,21 @@ pub fn set_claude_icon(button: HWND, icon: Option<ClaudeIcon>) {
     }
 }
 
-fn nav_icon(id: i32) -> (Option<Icon>, u32) {
+fn nav_icon(id: i32) -> Icon {
     match id {
-        form::MORE => (Some(Icon::Codex), 0x8f6a2e),
-        form::TABS => (Some(Icon::Switch), 0x4a7d3f),
-        form::GENERAL => (Some(Icon::Settings), 0x777477),
-        form::DISPLAY => (Some(Icon::Display), 0xa75158),
-        form::AGENTS => (Some(Icon::Agents), 0xa26628),
-        form::CLAUDE => (None, 0x3b5586),
-        form::ALERTS => (Some(Icon::Speaker), 0x5b3f9e),
-        form::MUSIC => (Some(Icon::Music), 0x693db1),
-        form::TIMER => (Some(Icon::Timer), 0xc45a75),
-        form::SHELF => (Some(Icon::Shelf), 0x2f7fa8),
-        form::SYSTEM => (Some(Icon::System), 0x8a8a2f),
-        form::WEATHER => (Some(Icon::CloudSun), 0xb87a3a),
-        _ => (Some(Icon::About), 0x625e62),
+        form::MORE => Icon::Codex,
+        form::TABS => Icon::Switch,
+        form::GENERAL => Icon::Settings,
+        form::DISPLAY => Icon::Display,
+        form::AGENTS => Icon::Agents,
+        form::CLAUDE => Icon::Claude,
+        form::ALERTS => Icon::Speaker,
+        form::MUSIC => Icon::Music,
+        form::TIMER => Icon::Timer,
+        form::SHELF => Icon::Shelf,
+        form::SYSTEM => Icon::System,
+        form::WEATHER => Icon::CloudSun,
+        _ => Icon::About,
     }
 }
 
@@ -611,28 +613,15 @@ fn paint_button(dc: HDC, item: &DRAWITEMSTRUCT) {
     };
     let official = id == form::CLAUDE && !SYSTEM.get() && CLAUDE_ICON.with_borrow(Option::is_some);
     if nav && !official {
-        let (icon, tint) = nav_icon(id);
-        let edge = px(22) as f32;
-        let left = px(8) as f32;
+        let edge = px(18) as f32;
+        let left = px(10) as f32;
         let top = (bounds[3] - edge) / 2.0;
-        let tile = [left, top, edge, edge];
-        let front = color(TEXT, COLOR_WINDOWTEXT);
-        canvas.plate(tile, px(5) as f32, color(tint, COLOR_WINDOW));
-        if SYSTEM.get() {
-            canvas.outline(tile, px(5) as f32, front, px(1) as f32);
-        }
-        if let Some(icon) = icon {
-            let size = px(15) as f32;
-            let pad = (edge - size) / 2.0;
-            canvas.icon(icon, [left + pad, top + pad], size, front);
+        let front = if active {
+            color(TEXT, COLOR_HIGHLIGHTTEXT)
         } else {
-            canvas.ring(
-                [left + edge / 2.0, top + edge / 2.0],
-                px(6) as f32,
-                color(0xa2a0a0, COLOR_WINDOWTEXT),
-                front,
-            );
-        }
+            color(MUTED, COLOR_WINDOWTEXT)
+        };
+        canvas.icon(nav_icon(id), [left, top], edge, front);
     }
     if has(ODS_FOCUS) && !has(ODS_NOFOCUSRECT) {
         let line = if id == form::SAVE { TEXT } else { ACCENT };
@@ -642,12 +631,12 @@ fn paint_button(dc: HDC, item: &DRAWITEMSTRUCT) {
     if official {
         CLAUDE_ICON.with_borrow(|icon| {
             if let Some(icon) = icon {
-                let edge = px(24);
+                let edge = px(18);
                 // SAFETY: The buffer DC and icon stay live for this synchronous draw.
                 unsafe {
                     let _ = DrawIconEx(
                         dc,
-                        px(7),
+                        px(10),
                         (rect.bottom - edge) / 2,
                         icon.handle(),
                         edge,

@@ -73,7 +73,7 @@ Contoh uji sintetis, posisi 2,0 detik dilaporkan 0,2 detik lalu dengan kecepatan
 
 ### Presentasi
 
-Panel Music menampilkan tiga baris. Mode fokus menampilkan hingga tujuh baris. Teks aktif tegas dan posisi tengah stabil. Gunakan pergeseran 250 ms jika pengguna mengizinkan animasi. Awal penanda aktif mengikuti timestamp tanpa menunggu animasi selesai. Terapkan timer hanya untuk batas baris berikutnya ketika lirik terlihat. Pengguna yang menggulir bebas bisa kembali melalui `Back to current line`. Klik baris hanya meminta seek jika pemutar mendukung dan batas waktu valid.
+Pilih tiga atau tujuh baris di **Settings › Music**. Pilihan tetap berlaku saat lagu berubah. Teks aktif tegas dan memakai baris tengah yang stabil. Awal penanda aktif mengikuti timestamp tanpa menunggu animasi selesai. **Earlier** memajukan lirik; **Later** menundanya. Klik baris hanya meminta seek jika pemutar mendukung dan posisi valid. Teks tanpa timestamp dapat digulir, tetapi tidak disorot berdasarkan waktu.
 
 ### Perbandingan aplikasi notch · 29 Desember 2026
 

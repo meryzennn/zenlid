@@ -40,6 +40,7 @@ use windows::{
 };
 use zenlid_core::{
     ClaudeSessions, ClaudeSnapshot, DemoEvent, MAX_EVENT_BYTES, agents::Host, encode_hook,
+    hook_message_host,
 };
 
 use crate::{connection::profile_dir, user::user_sid};
@@ -62,10 +63,30 @@ pub enum LiveEvent {
     StatusLine(Vec<Reading>),
 }
 
+/// Claude's traffic is profile-bound. Other agents belong to the Windows user and session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiveChannel {
+    Claude,
+    Agents,
+}
+
+impl LiveChannel {
+    fn for_host(host: Host) -> Self {
+        if host == Host::Claude {
+            Self::Claude
+        } else {
+            Self::Agents
+        }
+    }
+}
+
 const STATUS_PREFIX: &[u8] = b"limits-v1:";
 
-fn live_event(bytes: &[u8]) -> Option<LiveEvent> {
+fn live_event(channel: LiveChannel, bytes: &[u8]) -> Option<LiveEvent> {
     if let Some(json) = bytes.strip_prefix(STATUS_PREFIX) {
+        if channel != LiveChannel::Claude {
+            return None;
+        }
         let readings: Vec<Reading> = serde_json::from_slice(json).ok()?;
         if !(1..=2).contains(&readings.len())
             || readings.iter().any(|r| {
@@ -80,13 +101,14 @@ fn live_event(bytes: &[u8]) -> Option<LiveEvent> {
         }
         return Some(LiveEvent::StatusLine(readings));
     }
-    zenlid_core::valid_claude_message(bytes).then(|| LiveEvent::Hook(bytes.to_vec()))
+    (LiveChannel::for_host(hook_message_host(bytes)?) == channel)
+        .then(|| LiveEvent::Hook(bytes.to_vec()))
 }
 
 enum Inbox {
     Demo(Option<DemoEvent>),
     Claude(ClaudeSessions),
-    Live(Box<dyn Fn(LiveEvent) + Send>),
+    Live(LiveChannel, Box<dyn Fn(LiveEvent) + Send>),
 }
 
 impl Inbox {
@@ -100,8 +122,8 @@ impl Inbox {
                 true
             }
             Self::Claude(sessions) => sessions.receive(bytes, Instant::now()),
-            Self::Live(publish) => {
-                if let Some(event) = live_event(bytes) {
+            Self::Live(channel, publish) => {
+                if let Some(event) = live_event(*channel, bytes) {
                     publish(event);
                 }
                 false
@@ -132,12 +154,15 @@ impl Listener {
         )
     }
 
-    pub fn start_live(publish: impl Fn(LiveEvent) + Send + 'static) -> Result<Self> {
+    pub fn start_live(
+        channel: LiveChannel,
+        publish: impl Fn(LiveEvent) + Send + 'static,
+    ) -> Result<Self> {
         let sid = user_sid()?;
         Self::start_named(
-            &active_pipe_name(&sid)?,
+            &active_pipe_name(&sid, channel)?,
             &sid,
-            Inbox::Live(Box::new(publish)),
+            Inbox::Live(channel, Box::new(publish)),
         )
     }
 
@@ -181,7 +206,7 @@ impl Listener {
     pub fn take_event(&self, page: u8) -> Option<Update> {
         match &mut *self.inbox.lock().unwrap() {
             Inbox::Demo(latest) => latest.take().map(Update::Demo),
-            Inbox::Live(_) => None,
+            Inbox::Live(..) => None,
             Inbox::Claude(sessions) => {
                 Some(Update::Claude(sessions.snapshot(Instant::now(), page)))
             }
@@ -211,40 +236,55 @@ pub fn send(event: DemoEvent, unix_ms: u64) -> Result<()> {
 }
 
 /// Only accept the isolated profile layout from the Phase 0 test procedure.
-fn claude_pipe_name(sid: &str) -> Result<HSTRING> {
-    use std::{env, path::PathBuf};
+fn test_profile_id<'a>(config: &'a std::path::Path, local: &std::path::Path) -> Option<&'a str> {
+    let profile = config.parent()?;
+    let id = profile.file_name()?.to_str()?;
+    (local.is_absolute()
+        && profile.parent()? == local.join("Zenlid").join("test")
+        && config.file_name()? == "claude"
+        && id.len() == 32
+        && id.bytes().all(|b| b.is_ascii_hexdigit()))
+    .then_some(id)
+}
 
-    let invalid = || Error::new(E_FAIL, "An isolated Claude test profile is required");
-    let config = PathBuf::from(env::var_os("CLAUDE_CONFIG_DIR").ok_or_else(invalid)?);
-    let root = PathBuf::from(env::var_os("LOCALAPPDATA").ok_or_else(invalid)?)
-        .join("Zenlid")
-        .join("test");
-    let profile = config.parent().ok_or_else(invalid)?;
+fn claude_pipe_name(sid: &str) -> Result<HSTRING> {
+    let profile = profile_dir();
+    let local = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from);
     let id = profile
-        .file_name()
-        .and_then(|s| s.to_str())
-        .ok_or_else(invalid)?;
-    if !root.is_absolute()
-        || profile.parent() != Some(root.as_path())
-        || config.file_name() != Some(std::ffi::OsStr::new("claude"))
-        || id.len() != 32
-        || !id.bytes().all(|b| b.is_ascii_hexdigit())
-    {
-        return Err(invalid());
-    }
+        .as_deref()
+        .zip(local.as_deref())
+        .and_then(|(config, local)| test_profile_id(config, local))
+        .ok_or_else(|| Error::new(E_FAIL, "An isolated Claude test profile is required"))?;
     pipe_name(sid, &format!("claude-{id}"))
 }
 
-fn active_pipe_name(sid: &str) -> Result<HSTRING> {
+fn active_pipe_name(sid: &str, channel: LiveChannel) -> Result<HSTRING> {
+    let profile = profile_dir();
+    let local = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from);
+    live_pipe_name(sid, channel, profile.as_deref(), local.as_deref())
+}
+
+fn live_pipe_name(
+    sid: &str,
+    channel: LiveChannel,
+    profile: Option<&std::path::Path>,
+    local: Option<&std::path::Path>,
+) -> Result<HSTRING> {
     use std::hash::{DefaultHasher, Hash, Hasher};
-    if let Ok(name) = claude_pipe_name(sid) {
-        return Ok(name);
+
+    let test_id = profile.zip(local).and_then(|(p, l)| test_profile_id(p, l));
+    match (channel, test_id) {
+        (LiveChannel::Claude, Some(id)) => pipe_name(sid, &format!("claude-{id}")),
+        (LiveChannel::Agents, Some(id)) => pipe_name(sid, &format!("agents-test-{id}")),
+        (LiveChannel::Agents, None) => pipe_name(sid, "agents"),
+        (LiveChannel::Claude, None) => {
+            let profile = profile.ok_or_else(|| Error::new(E_FAIL, "No active Claude profile"))?;
+            // The hash separates profiles, not users. The pipe's DACL enforces ownership.
+            let mut hasher = DefaultHasher::new();
+            profile.to_string_lossy().to_lowercase().hash(&mut hasher);
+            pipe_name(sid, &format!("live-{:016x}", hasher.finish()))
+        }
     }
-    let profile = profile_dir().ok_or_else(|| Error::new(E_FAIL, "No active Claude profile"))?;
-    // The hash separates profiles, not users. The pipe's DACL enforces ownership.
-    let mut hasher = DefaultHasher::new();
-    profile.to_string_lossy().to_lowercase().hash(&mut hasher);
-    pipe_name(sid, &format!("live-{:016x}", hasher.finish()))
 }
 
 pub fn send_statusline(input: &[u8]) -> Result<()> {
@@ -261,7 +301,7 @@ pub fn send_statusline(input: &[u8]) -> Result<()> {
     serde_json::to_writer(&mut packet, &readings)
         .map_err(|_| Error::new(E_FAIL, "Invalid usage data"))?;
     deliver_claude(
-        &active_pipe_name(&user_sid()?)?,
+        &active_pipe_name(&user_sid()?, LiveChannel::Claude)?,
         Instant::now() + HOOK_BUDGET,
         move || Some(packet),
     )
@@ -271,7 +311,7 @@ pub fn send_hook(host: Host, event_counter: u64) -> Result<()> {
     use std::io::{self, IsTerminal, Read};
 
     let deadline = Instant::now() + HOOK_BUDGET;
-    let name = active_pipe_name(&user_sid()?)?;
+    let name = active_pipe_name(&user_sid()?, LiveChannel::for_host(host))?;
     let stdin = io::stdin();
     if stdin.is_terminal() {
         return Ok(());
@@ -517,16 +557,70 @@ mod tests {
 
     #[test]
     fn live_channel_rejects_free_form_data_and_invalid_limits() {
-        assert!(live_event(b"{\"prompt\":\"private\"}\n").is_none());
+        let channel = LiveChannel::Claude;
+        assert!(live_event(channel, b"{\"prompt\":\"private\"}\n").is_none());
         let packet = |percent| {
             format!(
                 "limits-v1:[{{\"window\":\"five_hour\",\"used_percent\":{percent},\"resets_at\":null}}]"
             )
         };
-        assert!(live_event(packet(101).as_bytes()).is_none());
+        assert!(live_event(channel, packet(101).as_bytes()).is_none());
+        assert!(live_event(LiveChannel::Agents, packet(80).as_bytes()).is_none());
         assert!(
-            matches!(live_event(packet(80).as_bytes()), Some(LiveEvent::StatusLine(r)) if r[0].used_percent==80.0)
+            matches!(live_event(channel, packet(80).as_bytes()), Some(LiveEvent::StatusLine(r)) if r[0].used_percent==80.0)
         );
+    }
+
+    #[test]
+    fn omp_crosses_claude_profile_boundaries_without_leaking_test_events() {
+        use std::{path::Path, sync::mpsc, time::SystemTime};
+
+        let sid = user_sid().unwrap();
+        let local = Path::new(r"C:\fixture");
+        let profile = Path::new(r"C:\fixture\first");
+        let other_profile = Path::new(r"C:\fixture\second");
+        let resolve = |channel, config| live_pipe_name(&sid, channel, config, Some(local)).unwrap();
+        let shared = resolve(LiveChannel::Agents, Some(profile));
+        assert_eq!(shared, resolve(LiveChannel::Agents, Some(other_profile)));
+        assert_eq!(shared, resolve(LiveChannel::Agents, None));
+        assert_ne!(
+            resolve(LiveChannel::Claude, Some(profile)),
+            resolve(LiveChannel::Claude, Some(other_profile)),
+        );
+
+        let id = SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let test_profile = local
+            .join("Zenlid/test")
+            .join(format!("{id:032x}"))
+            .join("claude");
+        let name = resolve(LiveChannel::Agents, Some(&test_profile));
+        assert_ne!(name, shared);
+        assert_ne!(name, resolve(LiveChannel::Claude, Some(&test_profile)));
+        let (send, received) = mpsc::channel();
+        let _listener = Listener::start_named(
+            &name,
+            &sid,
+            Inbox::Live(
+                LiveChannel::Agents,
+                Box::new(move |event| send.send(event).unwrap()),
+            ),
+        )
+        .unwrap();
+
+        let fixture =
+            br#"{"hook_event_name":"Invocation","session_id":"fixture","model":"synthetic-model"}"#;
+        wait_for_client_slot(&name);
+        send_message(&name, &encode_hook(Host::Claude, fixture, 1).unwrap()).unwrap();
+        wait_for_client_slot(&name);
+        send_message(&name, &encode_hook(Host::Omp, fixture, 2).unwrap()).unwrap();
+        let LiveEvent::Hook(bytes) = received.recv_timeout(Duration::from_secs(2)).unwrap() else {
+            panic!("expected an OMP hook");
+        };
+        assert_eq!(hook_message_host(&bytes), Some(Host::Omp));
+        assert!(live_event(LiveChannel::Claude, &bytes).is_none());
     }
 
     fn test_listener(scenario: &str, inbox: Inbox) -> (Listener, HSTRING) {

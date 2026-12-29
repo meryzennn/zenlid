@@ -8,11 +8,10 @@ use zenlid_core::icons::{ALL, Step};
 pub(super) struct Icons {
     shapes: Vec<ID2D1PathGeometry>,
     round: ID2D1StrokeStyle,
+    notch: ID2D1StrokeStyle,
     dashed: ID2D1StrokeStyle,
     /// The curve between the edge of the screen and the notch, in a unit square.
     shoulder: ID2D1PathGeometry,
-    /// The visible arc of a shoulder, without the filled shape’s internal edges.
-    shoulder_edge: ID2D1PathGeometry,
     /// Multi-color radial gradient layers for the Antigravity mark in its 24×24 grid.
     antigravity: [ID2D1RadialGradientBrush; 4],
     /// The OMP SVG's diagonal three-stop brand gradient.
@@ -22,6 +21,10 @@ pub(super) struct Icons {
 impl Icons {
     pub(super) fn round(&self) -> &ID2D1StrokeStyle {
         &self.round
+    }
+
+    pub(super) fn notch(&self) -> &ID2D1StrokeStyle {
+        &self.notch
     }
 
     pub(super) fn dashed(&self) -> &ID2D1StrokeStyle {
@@ -100,21 +103,6 @@ impl Icons {
             });
             sink.EndFigure(D2D1_FIGURE_END_CLOSED);
             sink.Close()?;
-            let shoulder_edge = factory.CreatePathGeometry()?;
-            let sink = shoulder_edge.Open()?;
-            sink.BeginFigure(point(1.0, 1.0), D2D1_FIGURE_BEGIN_HOLLOW);
-            sink.AddArc(&D2D1_ARC_SEGMENT {
-                point: point(0.0, 0.0),
-                size: D2D_SIZE_F {
-                    width: 1.0,
-                    height: 1.0,
-                },
-                rotationAngle: 0.0,
-                sweepDirection: D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
-                arcSize: D2D1_ARC_SIZE_SMALL,
-            });
-            sink.EndFigure(D2D1_FIGURE_END_OPEN);
-            sink.Close()?;
             let round = factory.CreateStrokeStyle(
                 &D2D1_STROKE_STYLE_PROPERTIES {
                     startCap: D2D1_CAP_STYLE_ROUND,
@@ -132,6 +120,16 @@ impl Icons {
                     ..Default::default()
                 },
                 Some(&[3.6, 3.6]),
+            )?;
+            let notch = factory.CreateStrokeStyle(
+                &D2D1_STROKE_STYLE_PROPERTIES {
+                    startCap: D2D1_CAP_STYLE_FLAT,
+                    endCap: D2D1_CAP_STYLE_FLAT,
+                    lineJoin: D2D1_LINE_JOIN_ROUND,
+                    miterLimit: 1.0,
+                    ..Default::default()
+                },
+                None,
             )?;
             let radial = |rgb: u32,
                           cx: f32,
@@ -202,9 +200,9 @@ impl Icons {
             Ok(Self {
                 shapes,
                 round,
+                notch,
                 dashed,
                 shoulder,
-                shoulder_edge,
                 antigravity,
                 omp,
             })
@@ -213,27 +211,6 @@ impl Icons {
 }
 
 impl Renderer {
-    /// Strokes only the visible curve of one shoulder with the current brush.
-    pub(super) fn shoulder_outline(&self, x: f32, width: f32, height: f32) {
-        let mut previous = Default::default();
-        // SAFETY: The geometry, brush and context share one factory. The transform is restored.
-        unsafe {
-            self.target.GetTransform(&mut previous);
-            let mut transform = previous;
-            transform.M11 = width;
-            transform.M22 = height;
-            transform.M31 = x;
-            self.target.SetTransform(&transform);
-            self.target.DrawGeometry(
-                &self.icons.shoulder_edge,
-                &self.brush,
-                1.0 / width.abs().max(height.abs()).max(1.0),
-                Some(self.icons.round()),
-            );
-            self.target.SetTransform(&previous);
-        }
-    }
-
     /// Fills one shoulder with the current brush. A negative width mirrors it.
     pub(super) fn shoulder(&self, x: f32, width: f32, height: f32) {
         let mut previous = Default::default();

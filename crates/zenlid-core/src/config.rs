@@ -52,6 +52,8 @@ section!(Config {
 });
 section!(Agents {
     enabled: bool = true,
+    /// Permission to install and refresh Zenlid's passive hooks on startup.
+    auto_setup: bool = false,
     rotation: String = "auto".into(),
     dwell_ms: u32 = 4_000,
     transition_ms: u32 = 320,
@@ -127,6 +129,8 @@ section!(Audio {
     /// Shows lyrics from LRCLIB, which gets the names and length of each song.
     online_lyrics: bool = false,
     lyrics_closed: bool = false,
+    /// Shows seven lyric rows in the Music panel instead of three.
+    lyrics_expanded: bool = false,
     /// Opaque local fingerprints and timing corrections; never stores song names or lyrics.
     lyrics_offsets: Vec<(String, i16)> = Vec::new(),
 });
@@ -482,6 +486,17 @@ mod tests {
         assert_eq!(config.agents.dwell_ms, 4000);
         assert_eq!(config.agents.transition_ms, 320);
         assert!(!config.agents.enabled);
+    }
+
+    #[test]
+    fn lyric_row_preference_defaults_off_and_round_trips() {
+        let mut config = Config::from_json(br#"{"audio":{"online_lyrics":true}}"#)
+            .expect("older settings load without a row preference");
+        assert!(!config.audio.lyrics_expanded);
+        config.audio.lyrics_expanded = true;
+        let saved = serde_json::to_vec(&config).expect("settings serialize");
+        let restored = Config::from_json(&saved).expect("saved row preference restores");
+        assert!(restored.audio.lyrics_expanded);
     }
 
     #[test]

@@ -23,7 +23,7 @@ Contoh pentingnya pemisahan ini adalah Antigravity yang menjalankan model Claude
 | GitHub Copilot CLI | `userPromptSubmitted`, `agentStop`, `sessionEnd` | Jangan menyimpulkan izin dari `preToolUse` | Belum dipilih untuk riset ini |
 | Klien lain | Uji dukungan hook portabel atau API event resmi per versi | Hanya untuk sinyal eksplisit | Tampilkan status saja bila meter tidak tersedia |
 
-Sesi browser biasa, proses AI yang sekadar terbuka, tugas cloud, SSH dan agent yang berjalan di WSL membutuhkan bukti sendiri. Jangan memberi label Working dari nama proses, konsumsi CPU atau judul window. Bila tidak ada integrasi yang didukung, tampilkan `Not connected` di Settings tanpa membuat kartu.
+Sesi browser biasa, proses AI yang sekadar terbuka, tugas cloud, SSH dan agent yang berjalan di WSL membutuhkan bukti sendiri. Jangan memberi label Working dari nama proses, konsumsi CPU atau judul window. Tampilkan hanya integrasi yang didukung di **Agent setup**; agen lain tidak membuat kartu dari deteksi proses atau SVG.
 
 ## 2. Codex CLI dan Codex Desktop
 

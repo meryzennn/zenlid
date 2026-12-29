@@ -49,9 +49,10 @@ use crate::{
     clock::Clock,
     instance::{Primary, WINDOW_CLASS},
     render::{
-        DemoAction, DemoLimits, EXIT_PREVIEW_X, PANEL_TABS, Page, Renderer, TEST_LIMITS_X,
-        TEST_NOTICE_X, View, canvas_size, claude_page_at, demo_action_at, over_audio_button,
-        over_demo_panel_rows, over_demo_rows, over_notice_banner, panel_footer_top, shoulder,
+        DemoAction, DemoLimits, EXIT_PREVIEW_X, NotchShape, PANEL_TABS, Page, Renderer,
+        TEST_LIMITS_X, TEST_NOTICE_X, View, canvas_size, claude_page_at, demo_action_at,
+        over_audio_button, over_demo_panel_rows, over_demo_rows, over_notice_banner,
+        panel_footer_top,
     },
     visibility::{REFRESH_VISIBILITY, Watcher, display_off},
 };
@@ -266,7 +267,7 @@ struct Notch {
     motion_time: Cell<Instant>,
     monitor_bounds: Cell<RECT>,
     frame_interval: Cell<Duration>,
-    applied_shape: Cell<Option<(i32, i32, i32)>>,
+    applied_shape: Cell<Option<RegionShape>>,
 }
 
 impl Notch {
@@ -689,37 +690,22 @@ impl Notch {
         ((x - self.content_left()) as f32 * dip, y as f32 * dip)
     }
 
-    fn shape_rect(&self) -> RECT {
-        let (width, height, _) = self.motion.get().dimensions(self.dpi.get());
-        let left = (canvas_size(self.dpi.get()).0 - width) / 2;
-        RECT {
-            left,
-            top: 0,
-            right: left + width,
-            bottom: height,
-        }
-    }
-
-    /// Only the region follows the motion. Moving the HWND as well would not be
-    /// synchronized with the presented frame, which makes the content shake.
-    fn resize(&self, hwnd: HWND) -> Result<()> {
-        let shape = self.motion.get().dimensions(self.dpi.get());
-        if self.applied_shape.get() == Some(shape) {
-            return Ok(());
-        }
-        let radius = shape.2;
-        let RECT {
-            left,
-            right,
-            bottom,
-            ..
-        } = self.shape_rect();
+    fn shape(&self) -> NotchShape {
         let pill = self
             .dashboard
             .as_ref()
             .is_some_and(|cell| cell.borrow().pill());
-        let side = if pill { 0 } else { shoulder(self.dpi.get()) };
-        let region = outline([left, right, bottom], radius, side)?;
+        NotchShape::new(self.motion.get().dimensions_dip(), self.dpi.get(), pill)
+    }
+
+    /// Only the region follows the motion. Moving the HWND as well would not be
+    /// synchronized with the presented frame, which makes the content shake.
+    fn resize(&self, hwnd: HWND) -> Result<bool> {
+        let shape = RegionShape::new(self.shape(), self.dpi.get());
+        if self.applied_shape.get() == Some(shape) {
+            return Ok(false);
+        }
+        let region = shape.region()?;
         // SAFETY: The HWND is live on this thread. Win32 takes the region only on success.
         unsafe {
             if SetWindowRgn(hwnd, Some(region), true) == 0 {
@@ -729,7 +715,7 @@ impl Notch {
             self.applied_shape.set(Some(shape));
             let _ = InvalidateRect(Some(hwnd), None, false);
         }
-        Ok(())
+        Ok(true)
     }
 
     fn refresh_layout(&self, hwnd: HWND) -> Result<()> {
@@ -819,10 +805,9 @@ impl Notch {
         let now = Instant::now();
         let mut motion = self.motion.get();
         motion.advance(now.saturating_duration_since(self.motion_time.replace(now)));
-        let arrived = self.motion.replace(motion).moving() && !motion.moving();
-        self.resize(hwnd)?;
-        if arrived {
-            // The last step can be too small to change a pixel. Hand the rings back anyway.
+        let was_moving = self.motion.replace(motion).moving();
+        if !self.resize(hwnd)? && was_moving {
+            // Fractional steps still need painting when the binary clip stays the same.
             // SAFETY: Repaint the live window owned by this thread.
             unsafe {
                 let _ = InvalidateRect(Some(hwnd), None, false);
@@ -908,14 +893,14 @@ impl Notch {
             )
         });
         let now = Instant::now();
+        let shape = self.shape();
         let dashboard = self.dashboard.as_ref().map(|cell| cell.borrow());
         let outcome = paint(
             renderer.as_mut().expect("renderer initialized"),
             View {
-                shape: self.shape_rect(),
+                shape,
                 content_left: self.content_left(),
                 dpi: self.dpi.get(),
-                radius: self.motion.get().dimensions(self.dpi.get()).2,
                 mode: self.mode.get(),
                 page: self.page.get(),
                 sessions: self.sessions.get(),
@@ -1329,35 +1314,93 @@ impl Notch {
     }
 }
 
-/// The clickable shape. It leaves a pixel around every curve for the smooth edge that is drawn.
-/// The curves beside the top corners are `side` wide, or absent for a pill.
-fn outline([left, right, bottom]: [i32; 3], radius: i32, side: i32) -> Result<HRGN> {
-    let curve = 2 * (radius - 1).max(0);
-    // SAFETY: Every region is created here and deleted, except the one that the caller gets.
-    unsafe {
-        // GDI leaves out the last row and column of a rounded region.
-        let shape = CreateRoundRectRgn(left, 0, right + 1, bottom + 1, curve, curve);
-        let mut complete = !shape.is_invalid();
-        let mut combine = |part: HRGN, how| {
-            complete &= CombineRgn(Some(shape), Some(shape), Some(part), how) != RGN_ERROR;
-            let _ = DeleteObject(part.into());
-        };
-        if side > 0 {
-            let depth = side.min(bottom);
-            combine(CreateRectRgn(left, 0, right, radius), RGN_OR);
-            combine(CreateRectRgn(left - side, 0, right + side, depth), RGN_OR);
-            for x in [left - 2 * side, right] {
-                combine(
-                    CreateEllipticRgn(x + 1, 1, x + 2 * side, 2 * side),
-                    RGN_DIFF,
-                );
-            }
+/// Win32 uses this same silhouette for both clip and hit testing, including the
+/// small fringe that keeps its binary region clear of the anti-aliased contour.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct RegionShape {
+    left: i32,
+    right: i32,
+    bottom: i32,
+    radius: i32,
+    shoulder: i32,
+    pad: i32,
+}
+
+impl RegionShape {
+    fn new(shape: NotchShape, dpi: u32) -> Self {
+        let scale = dpi as f32 / 96.0;
+        Self {
+            left: (shape.left * scale).floor() as i32,
+            right: (shape.right * scale).ceil() as i32,
+            bottom: (shape.height * scale).ceil() as i32,
+            radius: (shape.radius * scale).floor() as i32,
+            shoulder: (shape.shoulder * scale).ceil() as i32,
+            pad: NotchShape::clip_padding(dpi),
         }
-        if complete {
-            Ok(shape)
-        } else {
-            let _ = DeleteObject(shape.into());
-            Err(Error::new(E_FAIL, "Could not create the notch region"))
+    }
+
+    fn region(self) -> Result<HRGN> {
+        let Self {
+            left,
+            right,
+            bottom,
+            radius,
+            shoulder,
+            pad,
+        } = self;
+        let curve = 2 * (radius + pad);
+        // SAFETY: Every region is created here and deleted, except the one that the caller gets.
+        unsafe {
+            // Rounded GDI regions omit the last row and column in addition
+            // to the usual exclusive right and bottom bounds.
+            let shape = CreateRoundRectRgn(
+                left - pad,
+                -pad,
+                right + pad + 1,
+                bottom + pad + 1,
+                curve,
+                curve,
+            );
+            let mut complete = !shape.is_invalid();
+            let mut combine = |part: HRGN, how| {
+                complete &= CombineRgn(Some(shape), Some(shape), Some(part), how) != RGN_ERROR;
+                let _ = DeleteObject(part.into());
+            };
+            if shoulder > 0 {
+                combine(CreateRectRgn(left - pad, 0, right + pad, radius), RGN_OR);
+                combine(
+                    CreateRectRgn(
+                        left - shoulder - pad,
+                        0,
+                        right + shoulder + pad,
+                        shoulder + pad,
+                    ),
+                    RGN_OR,
+                );
+                // Shift the concave cuts out and down rather than shrinking them
+                // in place, which would leave thin clickable strips at the ends.
+                for x in [left - pad - 2 * shoulder, right + pad] {
+                    combine(
+                        CreateEllipticRgn(x, pad, x + 2 * shoulder, pad + 2 * shoulder),
+                        RGN_DIFF,
+                    );
+                }
+            }
+            combine(
+                CreateRectRgn(
+                    left - shoulder - pad,
+                    0,
+                    right + shoulder + pad,
+                    bottom + pad,
+                ),
+                RGN_AND,
+            );
+            if complete {
+                Ok(shape)
+            } else {
+                let _ = DeleteObject(shape.into());
+                Err(Error::new(E_FAIL, "Could not create the notch region"))
+            }
         }
     }
 }
@@ -2097,7 +2140,9 @@ fn test_reduced_motion(hwnd: HWND, state: &Notch) -> Result<()> {
     state.draw(hwnd)?;
     state.set_animations(hwnd, false)?;
     if state.motion.get().moving()
-        || state.applied_shape.get() != Some(notch_dimensions(NotchMode::Expanded, state.dpi.get()))
+        || state.motion.get().dimensions(state.dpi.get())
+            != notch_dimensions(NotchMode::Expanded, state.dpi.get())
+        || state.applied_shape.get() != Some(RegionShape::new(state.shape(), state.dpi.get()))
     {
         return Err(Error::new(E_FAIL, "The panel did not snap to its target"));
     }
@@ -2560,7 +2605,7 @@ fn test_shapes(hwnd: HWND, state: &Notch) -> Result<()> {
         if empty {
             state.claude.set(None);
         }
-        let (width, height, _) = notch_dimensions(mode, state.dpi.get());
+        let clip = RegionShape::new(state.shape(), state.dpi.get());
         // SAFETY: The temporary HRGN is separate from the region owned by Win32.
         // The HWND is still live and GetWindowRgn copies into writable storage.
         unsafe {
@@ -2568,22 +2613,27 @@ fn test_shapes(hwnd: HWND, state: &Notch) -> Result<()> {
             if region.is_invalid() {
                 return Err(Error::from_thread());
             }
-            let left = state.content_left();
-            let side = shoulder(state.dpi.get());
-            let hit = |x, y| PtInRegion(region, left + x, y).as_bool();
+            let RegionShape {
+                left,
+                right,
+                bottom,
+                radius,
+                shoulder,
+                pad,
+            } = clip;
+            let center = (left + right) / 2;
+            let hit = |x, y| PtInRegion(region, x, y).as_bool();
             let shape_ok = GetWindowRgn(hwnd, region) != RGN_ERROR
-                && hit(0, 0)
-                && hit(width - 1, 0)
-                && hit(width / 2, height - 1)
-                && hit(-1, 0)
-                && hit(width, 0)
-                && !hit(-1, side)
-                && !hit(width, side)
-                && !hit(-side - 1, 0)
-                && !hit(width + side, 0)
-                && !hit(width / 2, height)
-                && !hit(0, height - 1)
-                && !hit(width - 1, height - 1);
+                && hit(left - shoulder, 0)
+                && hit(right + shoulder - 1, 0)
+                && hit(center, bottom)
+                && hit(left - 1, radius)
+                && hit(right, radius)
+                && !hit(left - shoulder - pad - 1, 0)
+                && !hit(right + shoulder + pad, 0)
+                && !hit(center, bottom + pad)
+                && !hit(left - pad, bottom - 1)
+                && !hit(right + pad - 1, bottom - 1);
             let _ = DeleteObject(region.into());
             if !shape_ok {
                 return Err(Error::new(E_FAIL, "Unexpected window size or region"));
@@ -2622,8 +2672,9 @@ fn test_shapes(hwnd: HWND, state: &Notch) -> Result<()> {
         IsWindowVisible(hwnd).as_bool()
             && GetPropW(hwnd, IDLE_HIDDEN).0.is_null()
             && GetForegroundWindow() != hwnd
-            && state.applied_shape.get()
-                == Some(notch_dimensions(NotchMode::Notice, state.dpi.get()))
+            && state.motion.get().dimensions(state.dpi.get())
+                == notch_dimensions(NotchMode::Notice, state.dpi.get())
+            && state.applied_shape.get() == Some(RegionShape::new(state.shape(), state.dpi.get()))
     };
     state.apply_visibility(hwnd, true)?;
     if !restored {
@@ -2638,6 +2689,64 @@ fn test_shapes(hwnd: HWND, state: &Notch) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn region_clears_fractional_contours_without_filling_transparent_corners() -> Result<()> {
+        let mut motion = NotchMotion::new(NotchMode::CompactIdle);
+        motion.swell(NotchMode::CompactIdle);
+        motion.advance(Duration::from_millis(33));
+
+        for dpi in [77, 120, 144] {
+            let scale = dpi as f32 / 96.0;
+            for pill in [false, true] {
+                let shape = NotchShape::new(motion.dimensions_dip(), dpi, pill);
+                let clip = RegionShape::new(shape, dpi);
+                let region = clip.region()?;
+                let halo = 0.5 + 1.0 / scale;
+                let hit = |x: f32, y: f32| {
+                    // SAFETY: The temporary region is live until these samples are finished.
+                    unsafe {
+                        PtInRegion(
+                            region,
+                            (x * scale).floor() as i32,
+                            (y * scale).floor() as i32,
+                        )
+                        .as_bool()
+                    }
+                };
+                let symmetric_hit = |x, y| hit(x, y) && hit(shape.left + shape.right - x, y);
+                let uncovered = (0..=8).find_map(|step| {
+                    let (sin, cos) = (step as f32 * std::f32::consts::FRAC_PI_2 / 8.0).sin_cos();
+                    let x = shape.left + shape.radius - (shape.radius + halo) * cos;
+                    let y = shape.radius - (shape.radius + halo) * sin;
+                    if !symmetric_hit(x, shape.height - y) {
+                        return Some(("bottom", step, x, shape.height - y));
+                    }
+                    let (x, y) = if pill {
+                        (x, y)
+                    } else {
+                        let s = shape.shoulder;
+                        (shape.left - s + (s - halo) * sin, s - (s - halo) * cos)
+                    };
+                    (y >= 0.0 && !symmetric_hit(x, y)).then_some(("top", step, x, y))
+                });
+                let outside_stays_clickable = !hit(shape.left - 1.0, shape.height + 1.0)
+                    && !hit(shape.right + 1.0, shape.height + 1.0)
+                    && !hit((shape.left + shape.right) / 2.0, shape.height + 6.0)
+                    && !hit(shape.left - shape.shoulder - 6.0, 0.0);
+                // SAFETY: This test owns the temporary region.
+                unsafe {
+                    let _ = DeleteObject(region.into());
+                }
+                assert_eq!(uncovered, None, "contour clipped at {dpi} dpi, pill={pill}");
+                assert!(
+                    outside_stays_clickable,
+                    "transparent surroundings blocked at {dpi} dpi, pill={pill}"
+                );
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn wheel_fractions_only_combine_on_the_same_surface_before_the_gap() {

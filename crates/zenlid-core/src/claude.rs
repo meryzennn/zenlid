@@ -20,6 +20,7 @@ enum Event {
     PostToolUse,
     PostToolUseFailure,
     PermissionRequest,
+    ModelChanged,
     Notification,
     Stop,
     StopFailure,
@@ -51,6 +52,7 @@ struct Hook<'a> {
     notification_type: Option<&'a str>,
     cwd: Option<String>,
     provider: Option<&'a str>,
+    model: Option<&'a str>,
     error: Option<serde_json::Value>,
 }
 
@@ -113,6 +115,8 @@ struct Message<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     provider: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    model: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     failure: Option<Failure>,
 }
 
@@ -154,6 +158,14 @@ fn valid_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+pub(crate) fn valid_model(name: &str) -> bool {
+    (1..=96).contains(&name.len())
+        && name.as_bytes()[0].is_ascii_alphanumeric()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/' | b':'))
 }
 
 /// Subagents always have an ID, and `SubagentStop` never describes the parent.
@@ -214,6 +226,9 @@ pub fn encode_hook(host: Host, input: &[u8], event_counter: u64) -> Option<Vec<u
         provider: hook
             .provider
             .filter(|name| host == Host::Omp && valid_provider(name)),
+        model: hook
+            .model
+            .filter(|name| hook.agent_id.is_none() && valid_model(name)),
         failure: matches!(event, Event::StopFailure).then(|| {
             match hook
                 .error
@@ -317,6 +332,7 @@ struct Session {
     id: Box<str>,
     project: Option<Box<str>>,
     provider: Option<Box<str>>,
+    model: Option<Box<str>>,
     failure: Option<Failure>,
     fallback: bool,
     number: u64,
@@ -455,8 +471,9 @@ pub struct ClaudeSessions {
     minimum: Option<Duration>,
 }
 
-pub fn valid_claude_message(bytes: &[u8]) -> bool {
-    decode(bytes).is_some()
+/// Identifies the host only after validating the entire passive event.
+pub fn hook_message_host(bytes: &[u8]) -> Option<Host> {
+    Some(decode(bytes)?.host)
 }
 
 fn decode(bytes: &[u8]) -> Option<Message<'_>> {
@@ -470,6 +487,8 @@ fn decode(bytes: &[u8]) -> Option<Message<'_>> {
         && valid_source(m.event, m.agent_id)
         && m.project.is_none_or(valid_project)
         && m.provider.is_none_or(valid_provider)
+        && m.model
+            .is_none_or(|model| m.agent_id.is_none() && valid_model(model))
         && (m.failure.is_none() || matches!(m.event, Event::StopFailure))
         && m.notification_type.is_some() == matches!(m.event, Event::Notification)
         && matches!(
@@ -522,6 +541,15 @@ impl ClaudeSessions {
             .iter()
             .find(|s| s.number == number)?
             .provider
+            .as_deref()
+    }
+
+    /// The model last reported by the parent session.
+    pub fn model(&self, number: u64) -> Option<&str> {
+        self.sessions
+            .iter()
+            .find(|s| s.number == number)?
+            .model
             .as_deref()
     }
 
@@ -636,6 +664,35 @@ impl ClaudeSessions {
             }
             return changed;
         }
+        if matches!(m.event, Event::ModelChanged) {
+            if m.host != Host::Omp {
+                return false;
+            }
+            let Some(index) = index else {
+                return false;
+            };
+            let session = &mut self.sessions[index];
+            if m.at < session.helper_at {
+                return false;
+            }
+            let previous = session.status();
+            session.expire(now);
+            let mut changed = previous != session.status();
+            if let Some(provider) = m.provider
+                && session.provider.as_deref() != Some(provider)
+            {
+                session.provider = Some(provider.into());
+                changed = true;
+            }
+            if let Some(model) = m.model
+                && session.model.as_deref() != Some(model)
+            {
+                session.model = Some(model.into());
+                changed = true;
+            }
+            session.helper_at = m.at;
+            return changed;
+        }
         if let Some(index) = index {
             let session = &self.sessions[index];
             if m.at < session.helper_at {
@@ -651,7 +708,7 @@ impl ClaudeSessions {
         let status = match m.event {
             Event::SessionEnd => return self.end(index, (m.host, m.session_id), m.at),
             // The first event seen from a session can come from its subagent.
-            Event::SubagentStop => return false,
+            Event::SubagentStop | Event::ModelChanged => return false,
             _ if m.agent_id.is_some() => ClaudeStatus::Working,
             Event::PermissionRequest | Event::Notification => ClaudeStatus::Waiting,
             Event::PreToolUse if m.tool.is_some() => ClaudeStatus::Waiting,
@@ -681,6 +738,7 @@ impl ClaudeSessions {
             let session = &mut self.sessions[index];
             let previous = session.status();
             session.expire(now);
+            let mut metadata_changed = false;
             if let Some(project) = m.project
                 && session.project.as_deref() != Some(project)
             {
@@ -690,6 +748,13 @@ impl ClaudeSessions {
                 && session.provider.as_deref() != Some(provider)
             {
                 session.provider = Some(provider.into());
+                metadata_changed = true;
+            }
+            if let Some(model) = m.model
+                && session.model.as_deref() != Some(model)
+            {
+                session.model = Some(model.into());
+                metadata_changed = true;
             }
             // The host reports a subagent's dialog without its ID. The request is
             // already on the card and must be resolved by that subagent alone.
@@ -722,7 +787,7 @@ impl ClaudeSessions {
                 if status == ClaudeStatus::Working {
                     session.last_event = now;
                 }
-                return previous != session.status();
+                return metadata_changed || previous != session.status();
             }
             if new_turn
                 || !matches!(
@@ -774,6 +839,7 @@ impl ClaudeSessions {
                 id,
                 project: m.project.map(Into::into),
                 provider: m.provider.map(Into::into),
+                model: m.model.map(Into::into),
                 failure: m.failure,
                 fallback: matches!(m.event, Event::Notification),
                 number: self.sequence,
@@ -1345,5 +1411,78 @@ mod tests {
             ..Links::default()
         });
         assert_eq!(sessions.snapshot(now, 0).total, 0);
+    }
+
+    #[test]
+    fn omp_model_changes_do_not_extend_activity() {
+        let mut sessions = ClaudeSessions::default();
+        let now = Instant::now();
+        let first = encode_hook(
+            Host::Omp,
+            br#"{"hook_event_name":"Invocation","session_id":"pi-session","provider":"openai","model":"gpt-5.4"}"#,
+            1,
+        )
+        .unwrap();
+        assert!(sessions.receive(&first, now));
+        let number = sessions.snapshot(now, 0).compact.unwrap().number;
+        assert_eq!(sessions.provider(number), Some("openai"));
+        assert_eq!(sessions.model(number), Some("gpt-5.4"));
+
+        let changed_at = now + WORK_TIMEOUT + Duration::from_secs(1);
+        let changed = encode_hook(
+            Host::Omp,
+            br#"{"hook_event_name":"ModelChanged","session_id":"pi-session","provider":"openai","model":"gpt-5.4-codex"}"#,
+            2,
+        )
+        .unwrap();
+        assert!(sessions.receive(&changed, changed_at));
+        assert_eq!(sessions.model(number), Some("gpt-5.4-codex"));
+        assert_eq!(
+            sessions.rows(changed_at).next().unwrap().status,
+            ClaudeStatus::Idle
+        );
+    }
+
+    #[test]
+    fn model_metadata_is_attributed_to_the_parent_host_session() {
+        let now = Instant::now();
+        for (host, input, expected) in [
+            (
+                Host::Codex,
+                r#"{"hook_event_name":"UserPromptSubmit","session_id":"s","model":"gpt-5.4","prompt":"private"}"#,
+                "gpt-5.4",
+            ),
+            (
+                Host::Antigravity,
+                r#"{"hookEventName":"PreInvocation","conversationId":"s","modelName":"gemini-3.6-flash-medium","lastUserInput":"private"}"#,
+                "gemini-3.6-flash-medium",
+            ),
+        ] {
+            let mut sessions = ClaudeSessions::default();
+            let bytes = encode_hook(host, input.as_bytes(), 1).unwrap();
+            assert!(!String::from_utf8_lossy(&bytes).contains("private"));
+            assert!(sessions.receive(&bytes, now));
+            let row = sessions.snapshot(now, 0).compact.unwrap();
+            assert_eq!(row.host, host);
+            assert_eq!(sessions.model(row.number), Some(expected));
+            if host == Host::Antigravity {
+                let child = br#"{"hookEventName":"PreInvocation","conversationId":"child","rootConversationId":"s","modelName":"gemini-child"}"#;
+                let bytes = encode_hook(host, child, 2).unwrap();
+                sessions.receive(&bytes, now);
+                assert_eq!(sessions.model(row.number), Some(expected));
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_omp_model_id_is_omitted() {
+        let bytes = encode_hook(
+            Host::Omp,
+            br#"{"hook_event_name":"Invocation","session_id":"pi-session","model":"gpt-5.4?bad"}"#,
+            1,
+        )
+        .unwrap();
+        let message: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(message.get("model").is_none());
     }
 }

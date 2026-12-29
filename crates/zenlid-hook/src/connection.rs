@@ -294,6 +294,24 @@ fn conflict() -> io::Error {
     io::Error::other("The agent changed its settings meanwhile. Try again.")
 }
 
+fn edit_lock(path: &Path) -> io::Result<fs::File> {
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .share_mode(0)
+        .custom_flags(FILE_FLAG_DELETE_ON_CLOSE.0)
+        .open(beside(path, "lock")?)
+}
+
+/// Removes a standalone hook only if it still matches the inspected file.
+pub(crate) fn remove_file(path: &Path, expected: &Snapshot) -> io::Result<()> {
+    let _lock = edit_lock(path)?;
+    if snapshot(path)?.as_ref() != Some(expected) {
+        return Err(conflict());
+    }
+    fs::remove_file(path)
+}
+
 fn update(path: &Path, helper: &Installation, change: Change) -> io::Result<()> {
     rewrite(
         path,
@@ -327,12 +345,7 @@ pub(crate) fn rewrite(
         .parent()
         .ok_or_else(|| io::Error::other("Missing settings folder."))?;
     fs::create_dir_all(dir)?;
-    let _lock = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .share_mode(0)
-        .custom_flags(FILE_FLAG_DELETE_ON_CLOSE.0)
-        .open(beside(path, "lock")?)?;
+    let _lock = edit_lock(path)?;
     let previous = backups(path)?;
     for backup in previous.iter().take(3) {
         if let Some(saved) = snapshot(backup)?

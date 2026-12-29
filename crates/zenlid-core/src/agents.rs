@@ -17,7 +17,8 @@ pub enum Host {
 }
 
 impl Host {
-    /// Agents that are connected on their own page in Settings.
+    /// Agents sharing Claude Code's session model, in Settings order.
+    pub const ALL: [Self; 4] = [Self::Claude, Self::Codex, Self::Antigravity, Self::Omp];
     pub const OTHERS: [Self; 3] = [Self::Codex, Self::Antigravity, Self::Omp];
 
     #[must_use]
@@ -107,6 +108,7 @@ pub(crate) struct Antigravity {
     hook_event_name: String,
     conversation_id: String,
     root_conversation_id: Option<String>,
+    model_name: Option<String>,
     cwd: Option<String>,
     #[serde(default)]
     workspace_paths: Vec<String>,
@@ -151,6 +153,8 @@ impl Antigravity {
         });
         if child {
             hook["agent_id"] = self.conversation_id.into();
+        } else if let Some(model) = self.model_name {
+            hook["model"] = model.into();
         }
         if asks {
             hook["tool_name"] = "AskUserQuestion".into();
@@ -170,7 +174,9 @@ impl Hooks {
     pub fn new(host: Host, helper: &str) -> io::Result<Self> {
         let helper = helper.replace('\\', "/");
         // These characters could end the quoted path in a shell or a script.
-        if helper.contains(['"', '%', '!', '`', '$', '\n', '\r', '\0']) {
+        if helper.contains([
+            '"', '%', '!', '`', '$', '&', '^', '|', '<', '>', '\n', '\r', '\0',
+        ]) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "Move Zenlid to a folder without special characters first.",
@@ -182,7 +188,7 @@ impl Hooks {
     /// Both cmd.exe and PowerShell run an unquoted path, but only cmd.exe runs a quoted one.
     fn command(&self) -> String {
         let helper = self.helper.replace('/', "\\");
-        if helper.contains(' ') {
+        if helper.contains([' ', '(', ')']) {
             format!("\"{helper}\" {}", self.host.id())
         } else {
             format!("{helper} {}", self.host.id())

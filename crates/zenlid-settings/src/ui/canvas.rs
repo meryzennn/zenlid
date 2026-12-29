@@ -1,14 +1,51 @@
 //! Antialiased shapes through GDI+, which ships with Windows.
 
-use std::ptr;
+use std::{cell::RefCell, ptr};
 use windows::{
     Win32::{
         Foundation::{COLORREF, E_FAIL},
         Graphics::{Gdi::HDC, GdiPlus::*},
+        System::Com::IStream,
+        UI::Shell::SHCreateMemStream,
     },
     core::{Error, Result},
 };
 use zenlid_core::icons::{Icon, Step};
+
+struct BrandImage {
+    image: *mut GpImage,
+    _stream: IStream,
+}
+
+impl BrandImage {
+    fn antigravity() -> Option<Self> {
+        // Rasterized from the bundled SVG; GDI+ cannot draw its SVG masks and filters.
+        let bytes = include_bytes!("../../../../assets/agents/antigravity-google.png");
+        let mut image = ptr::null_mut();
+        // SAFETY: The embedded bytes and output slot are valid. The stream must outlive the image.
+        unsafe {
+            let stream = SHCreateMemStream(Some(bytes))?;
+            if GdipLoadImageFromStream(&stream, &mut image) != Ok || image.is_null() {
+                return None;
+            }
+            Some(Self {
+                image,
+                _stream: stream,
+            })
+        }
+    }
+}
+
+impl Drop for BrandImage {
+    fn drop(&mut self) {
+        // SAFETY: The image is uniquely owned and its source stream is still alive.
+        unsafe { GdipDisposeImage(self.image) };
+    }
+}
+
+thread_local! {
+    static ANTIGRAVITY: RefCell<Option<BrandImage>> = const { RefCell::new(None) };
+}
 
 pub struct Session(usize);
 
@@ -22,6 +59,7 @@ impl Session {
         // SAFETY: The input and token are live for the call. No hooks are requested.
         let status = unsafe { GdiplusStartup(&mut token, &input, ptr::null_mut()) };
         if status == Ok {
+            ANTIGRAVITY.set(BrandImage::antigravity());
             Result::Ok(Self(token))
         } else {
             Err(Error::new(E_FAIL, "Could not start Windows graphics"))
@@ -31,6 +69,7 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
+        ANTIGRAVITY.set(None);
         // SAFETY: Every canvas is scoped to a paint message, and the message loop has ended.
         unsafe { GdiplusShutdown(self.0) };
     }
@@ -142,30 +181,22 @@ impl Canvas {
         );
     }
 
-    /// The Zenlid mark: a track with a highlighted quarter and a center dot.
-    pub fn ring(&self, [x, y]: [f32; 2], radius: f32, track: COLORREF, accent: COLORREF) {
-        let d = 2.0 * radius;
-        for (start, sweep, color) in [(0.0, 360.0, track), (270.0, 90.0, accent)] {
-            self.path(
-                |path| {
-                    // SAFETY: Appends one arc to the live path.
-                    unsafe {
-                        GdipAddPathArc(path, x - radius, y - radius, d, d, start, sweep);
-                    }
-                },
-                |path| self.stroke(path, color, radius * 0.23),
-            );
-        }
-        let dot = radius * 0.3;
-        self.plate([x - dot, y - dot, 2.0 * dot, 2.0 * dot], dot, accent);
-    }
-
     pub fn icon(&self, icon: Icon, [left, top]: [f32; 2], size: f32, color: COLORREF) {
         self.icon_with(icon, [left, top], size, color, false);
     }
 
     /// Draws an agent mark using its SVG colors (for dark surfaces outside high contrast).
     pub fn brand_icon(&self, icon: Icon, [left, top]: [f32; 2], size: f32, fallback: COLORREF) {
+        if matches!(icon, Icon::Antigravity)
+            && ANTIGRAVITY.with_borrow(|asset| {
+                asset.as_ref().is_some_and(|asset| {
+                    // SAFETY: Canvas, image and source stream all outlive the draw.
+                    unsafe { GdipDrawImageRect(self.0, asset.image, left, top, size, size) == Ok }
+                })
+            })
+        {
+            return;
+        }
         self.icon_with(icon, [left, top], size, fallback, true);
     }
 
@@ -235,10 +266,6 @@ impl Canvas {
                             self.fill(path, COLORREF(0x00ff_ffff));
                             return;
                         }
-                        Icon::Antigravity => {
-                            self.fill_antigravity(path, [left, top], size);
-                            return;
-                        }
                         Icon::Omp => {
                             self.fill_omp_gradient(path, [left, top, size]);
                             return;
@@ -254,39 +281,6 @@ impl Canvas {
                 }
             },
         );
-    }
-
-    fn fill_antigravity(&self, path: *mut GpPath, [left, top]: [f32; 2], size: f32) {
-        let mut brush = ptr::null_mut();
-        let start = PointF {
-            X: left,
-            Y: top + size * 0.25,
-        };
-        let end = PointF {
-            X: left + size,
-            Y: top + size * 0.85,
-        };
-        let colors = [0xff00_b95c_u32, 0xffff_e432, 0xfffc_413d, 0xff31_86ff];
-        let positions = [0.0_f32, 0.34, 0.62, 1.0];
-        // SAFETY: The brush lives for one synchronous fill of the caller's live path.
-        unsafe {
-            GdipCreateLineBrush(
-                &start,
-                &end,
-                colors[0],
-                colors[3],
-                WrapModeTileFlipX,
-                &mut brush,
-            );
-            GdipSetLinePresetBlend(
-                brush,
-                colors.as_ptr(),
-                positions.as_ptr(),
-                colors.len() as i32,
-            );
-            GdipFillPath(self.0, brush.cast(), path);
-            GdipDeleteBrush(brush.cast());
-        }
     }
 }
 

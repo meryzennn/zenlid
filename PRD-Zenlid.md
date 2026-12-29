@@ -404,11 +404,13 @@ Baca log sesi di `<folder claude>/projects/<proyek>/<sesi>.jsonl` dan `<sesi>/su
 
 Format angka: `950`, `12.3k`, `4M`, `405M`, `1.0B`. Mulai 999,5 juta, gunakan satuan B dengan satu desimal, misalnya `1.0B`.
 
-### 5.4 Sambung dan putus
+### 5.4 Setup integrasi agen
 
-Jalankan alur ini dari tombol **Connect** di pengaturan atau lewat `zenlid-hook.exe connect`.
+Di **Settings › Agent setup**, pengguna menyetujui **Enable auto setup** sekali. Zenlid menyiapkan hook pasif pada profil lokal Claude Code, Codex, Antigravity, dan Oh My Pi yang terdeteksi. Pemeriksaan diulang saat Zenlid mulai atau saat pengguna memilih **Scan again**. Konfigurasi lama tidak mengaktifkan izin ini lewat migrasi. **Installed** berarti definisi hook ada; bukan bukti agen sedang bekerja. Codex tetap meminta tinjauan `/hooks` dan agen yang sudah terbuka mungkin perlu dimulai ulang. Tidak ada keputusan izin dari notch.
 
-1. Cari folder claude. Kalau `settings.json` tidak ada, buat objek kosong.
+Untuk konfigurasi Claude Code, alur yang sama tersedia lewat `zenlid-hook.exe connect`.
+
+1. Cari profil Claude Code aktif. Kalau `settings.json` tidak ada, buat objek kosong.
 2. Baca dan urai. Kalau JSON-nya rusak, berhenti dan tampilkan lokasinya. Jangan menulis apa pun.
 3. Salin ke `settings.json.zenlid-backup-<waktu>`. Simpan 3 cadangan terakhir.
 4. Tambahkan satu grup hook untuk tiap kejadian di 5.2. Jangan menyentuh hook lain dan jaga urutan kunci.
@@ -431,9 +433,9 @@ Contoh satu grup di dalam daftar hook untuk sebuah event
 ```
 
 - Bentuk dengan `args` menjalankan `.exe` langsung tanpa shell.
-- Menekan Connect dua kali tidak boleh menggandakan entri.
-- **Disconnect** menghapus hanya entri milik Zenlid yang cocok dengan jalur lengkap dan argumen yang dipasang. Pulihkan status line lama jika nilai saat ini masih milik Zenlid. Pertahankan perubahan pengguna.
-- Uninstaller menjalankan Disconnect lebih dulu.
+- Setup berulang tidak boleh menggandakan entri atau menulis ulang konfigurasi yang sudah sesuai.
+- **Remove Zenlid hooks** membatalkan izin setup otomatis dan hanya menghapus hook Zenlid yang cocok dengan definisi pemasangan. Jangan mengganti hook atau status line milik pengguna. Kegagalan satu host tidak menghalangi host lain.
+- Uninstaller memakai alur penghapusan sebelum menyingkirkan helper; perilaku uninstaller tetap bagian pengujian distribusi.
 - Kejadian yang tidak dikenal oleh versi Claude Code lama tidak boleh merusak setelan. `Interrupt` butuh Claude Code v2.1.335 atau lebih baru, jadi periksa versinya dulu. **[UJI]** perilaku versi lama terhadap nama kejadian yang tidak dikenal.
 
 ### 5.5 Izinkan atau tolak dari notch (v0.5)
@@ -498,10 +500,10 @@ Selesai kalau ganti lagu tampil di bawah 1 detik, dan kontrol yang didukung berf
 - Dikerjakan lebih awal atas arahan pemilik (K35) dan mati secara bawaan. Sumbernya LRCLIB untuk semua pemutar, termasuk Spotify. [Riset musik dan lirik](docs/MUSIK-DAN-LIRIK.md) menjelaskan batas dan risikonya. LRC lokal belum ada.
 - Cocokkan judul, artis, album dan durasi. Toleransi 2 detik tidak membuktikan versi lagu cocok. Lagu tanpa artis atau durasi tidak dicari.
 - Coba judul asli lebih dahulu, lalu tanpa album, lalu tanpa catatan unggahan seperti `(Official Video)`. Pertahankan penanda versi rekaman seperti Live, Remix atau Remaster.
-- Tampil di halaman Music: baris sebelumnya redup, baris sekarang tebal, baris berikutnya redup. Tombol `7 lines` membuka tampilan fokus tujuh baris dengan baris saat ini di tengah; lagu baru kembali ke tampilan tiga baris. Opsi kedua menampilkan kata yang sedang dinyanyikan di notch tertutup; baris panjang dibagi per potongan.
+- **Settings › Music** menyimpan pilihan tiga atau tujuh baris untuk semua lagu. Di panel Music, baris aktif berada di tengah; baris sekitarnya lebih redup. Opsi terpisah menampilkan kata yang sedang dinyanyikan di notch tertutup; baris panjang dibagi per potongan.
 - Perpindahan baris bergeser 250 ms dan pas dengan suara, meleset maksimal 200 ms.
 - Klik satu baris untuk loncat ke bagian itu, kalau app mendukung geser posisi.
-- Koreksi sinkronisasi per lagu tersedia di langkah 100 ms dari -5 sampai +5 detik. Zenlid menyimpan koreksi dengan fingerprint non-kriptografis di pengaturan lokal, bukan nama lagu atau teks lirik. Fingerprint bukan enkripsi dan tidak menyembunyikan lagu yang bisa ditebak.
+- Kontrol **Earlier** dan **Later** menggeser waktu lirik per lagu sebesar 100 ms, dengan batas ±5 detik. Zenlid menyimpan koreksi dengan fingerprint non-kriptografis di pengaturan lokal, bukan nama lagu atau teks lirik. Fingerprint bukan enkripsi dan tidak menyembunyikan lagu yang bisa ditebak.
 - Hanya ada lirik biasa: tampilkan sebagai teks yang bisa digulir, tanpa sorotan. Tidak ada: `No lyrics found`. Lagu instrumental: `Instrumental`.
 - Teks lirik hanya disimpan di memori untuk 32 lagu terakhir. Uji M03 untuk 10 lagu masih belum ada.
 - Kirim hanya judul, artis, album dan durasi.
@@ -598,11 +600,12 @@ OCR layar, hitung cepat dan kurs, terjemahan, Google Calendar, pengingat minum, 
 | --- | --- | --- |
 | General | Jalan saat Windows nyala, sembunyi saat layar penuh, bunyi, bahasa | v0.1 |
 | Agents | Daftar host, status sambungan dan meter per host, pilihan meter ringkas global, pin dan kecepatan rotasi | v0.1 bertahap |
-| Agents › Claude Code | Connect, Disconnect, status sambungan, ambang, kabar, path CLI dan status line cadangan | v0.1 |
+| Agent setup | Persetujuan setup bersama, pemeriksaan ulang, status per host, hapus hook Zenlid | v0.1 |
+| Claude Code | Status hook, diagnostik, path CLI dan status line cadangan | v0.1 |
 | Display | Monitor, ukuran, jarak dari atas, outline kontras | v0.1 |
 | Appearance | Gaya notch atau pil, tema, warna aksen | v1.0 |
 | Tabs | Urutan dan tab yang disembunyikan | v0.5 |
-| Music and lyrics | App yang diabaikan (v0.1), lirik dan geser waktunya (v0.5) | v0.1 dan v0.5 |
+| Music and lyrics | App yang diabaikan (v0.1), jumlah baris lirik, dan lirik di notch tertutup (v0.5) | v0.1 dan v0.5 |
 | Weather | Lokasi, satuan, tampil di notch tertutup | v0.5 |
 | Prayer times | Lokasi, metode, pengingat | v1.0 |
 | Timer | Durasi fokus dan istirahat, jumlah sesi, mulai otomatis, bunyi | v0.5 |

@@ -27,12 +27,30 @@ pub fn load() -> io::Result<Config> {
 }
 
 pub fn save(config: &Config) -> io::Result<()> {
-    save_at(&path()?, None, config)
+    save_at(&path()?, None, config).map(drop)
 }
 
 /// Refuse to lose concurrent edits made since the Settings window opened.
 pub fn save_if_unchanged(previous: &Config, config: &Config) -> io::Result<()> {
-    save_at(&path()?, Some(previous), config)
+    save_at(&path()?, Some(previous), config).map(drop)
+}
+
+pub(crate) fn save_setup<T>(
+    previous: &Config,
+    config: &Config,
+    apply: impl FnOnce() -> T,
+) -> io::Result<T> {
+    let _lock = save_at(&path()?, Some(previous), config)?;
+    Ok(apply())
+}
+
+pub(crate) fn with_saved_config(apply: impl FnOnce(&Config)) -> io::Result<()> {
+    let path = path()?;
+    let _lock = writer(&path)?;
+    if let Some(bytes) = read(&path)? {
+        apply(&parse(&bytes)?);
+    }
+    Ok(())
 }
 
 fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
@@ -104,7 +122,7 @@ fn load_at(path: &Path) -> io::Result<Config> {
     Ok(config)
 }
 
-fn save_at(path: &Path, previous: Option<&Config>, config: &Config) -> io::Result<()> {
+fn save_at(path: &Path, previous: Option<&Config>, config: &Config) -> io::Result<fs::File> {
     config.validate()?;
     let mut bytes = serde_json::to_vec_pretty(config)?;
     bytes.push(b'\n');
@@ -115,7 +133,7 @@ fn save_at(path: &Path, previous: Option<&Config>, config: &Config) -> io::Resul
         path.parent()
             .ok_or_else(|| io::Error::other("Missing settings directory."))?,
     )?;
-    let _lock = writer(path)?;
+    let lock = writer(path)?;
     let original = read(path)?;
     let mut current = original
         .as_deref()
@@ -147,7 +165,7 @@ fn save_at(path: &Path, previous: Option<&Config>, config: &Config) -> io::Resul
     if result.is_err() {
         let _ = fs::remove_file(stage);
     }
-    result
+    result.map(|()| lock)
 }
 
 #[cfg(test)]
@@ -204,6 +222,23 @@ mod tests {
         fs::set_permissions(&path, permissions)?;
         assert!(denied.is_err(), "a read-only config must reject writes");
         assert_eq!(fs::read(&path)?, original);
+        fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn saved_consent_holds_the_lock_until_hook_setup_finishes() -> io::Result<()> {
+        let root = env::temp_dir().join(format!("zenlid consent {}", std::process::id()));
+        let path = root.join("config.json");
+        let previous = Config::default();
+        let mut approved = previous.clone();
+        approved.agents.auto_setup = true;
+        let lease = save_at(&path, Some(&previous), &approved)?;
+        assert!(load_at(&path)?.agents.auto_setup);
+        assert!(save_at(&path, Some(&approved), &previous).is_err());
+        assert!(load_at(&path)?.agents.auto_setup);
+        drop(lease);
+        save_at(&path, Some(&approved), &previous)?;
+        assert!(!load_at(&path)?.agents.auto_setup);
         fs::remove_dir_all(root)
     }
 

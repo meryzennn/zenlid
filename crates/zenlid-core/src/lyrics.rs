@@ -148,9 +148,10 @@ impl Track {
         })
     }
 
+    /// Checks the player metadata without requiring a currently available duration.
     #[must_use]
-    pub fn title(&self) -> &str {
-        &self.title
+    pub fn matches_metadata(&self, title: &str, artist: &str, album: &str) -> bool {
+        self.title == title && self.artist == artist && self.album == album
     }
 
     /// Requests to try in order, starting with the names exactly as the player gives them.

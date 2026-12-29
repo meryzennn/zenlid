@@ -9,8 +9,8 @@ use super::{
 };
 use crate::{
     dashboard::{
-        AGENT_LEFT, ASIDE_Y, Action, BANNER, Control, Dashboard, LIST_TOP, LYRIC_ROW,
-        LYRICS_OFFSET_STEP_MS, LYRICS_TOP, ROW, SLIDE, TIMELINE, TRANSPORT, Words,
+        AGENT_LEFT, ASIDE_Y, Action, BANNER, Control, Dashboard, LIST_TOP, LYRIC_ADJUSTMENTS,
+        LYRICS_TOP, ROW, SLIDE, TIMELINE, TRANSPORT, Words,
     },
     media::Artwork,
     runtime::unix_now,
@@ -33,6 +33,16 @@ const GOOD: u32 = 0x5fd38a;
 const CRITICAL: u32 = 0xff5a4f;
 const MARK: u32 = 0x24252a;
 const DOT: u32 = 0x4b4b50;
+const COMPACT_CENTER: f32 = 250.0;
+const COMPACT_TIME_WIDTH: f32 = 92.0;
+const COMPACT_TIME_DIVIDER: f32 = 52.0;
+const COMPACT_CONTENT_END: f32 = COMPACT_CENTER - COMPACT_TIME_DIVIDER - 11.0;
+const IDLE_WIDTH: f32 = 244.0;
+const IDLE_CENTER: f32 = IDLE_WIDTH / 2.0;
+const IDLE_DATE_WIDTH: f32 = 76.0;
+const IDLE_TIME_WIDTH: f32 = 76.0;
+const IDLE_STATUS_LEFT: f32 = 177.0;
+const IDLE_STATUS_WIDTH: f32 = 55.0;
 /// A card in the stack: its bounds at rest and its color.
 type Sheet = ([f32; 4], u32);
 
@@ -492,7 +502,7 @@ impl Renderer {
     fn divider(&self, x: f32) {
         self.card([x, 9.0, x + 1.0, 23.0], 0.5, DOT);
     }
-    /// The date, the time, and the weather or why nothing else shows.
+    /// The date, the time, and the weather or status when the notch is idle.
     fn live_idle(&self, v: &View<'_>, d: &Dashboard) {
         let label = if d.paused.is_some() {
             "Paused"
@@ -503,72 +513,64 @@ impl Renderer {
         } else {
             ""
         };
-        let clock = d.config.display.clock;
-        let date = self.fonts.measure(&v.clock.date, 13.0, 500).ceil();
-        let time = self.fonts.measure(&v.clock.time, 15.0, 700).ceil();
-        let extra = if label.is_empty() {
-            self.weather_width(d)
-        } else {
-            Some(self.fonts.measure(label, 13.0, 500).ceil())
-        };
-        // Words need the room of the date.
-        let date = if label.is_empty() { date } else { 0.0 };
-        let label = if extra.is_none() && !clock {
-            "Idle"
-        } else {
-            label
-        };
-        let extra = extra.or((!label.is_empty()).then_some(24.0));
-        if clock && extra.is_none_or(|width| width <= 70.0) {
-            if date > 0.0 {
-                self.write([8.0, 20.5], 64.0, &v.clock.date, (13.0, 500, SOFT), End);
-                self.divider(76.0);
-            }
+        if d.config.display.clock {
             self.write(
-                [82.0, 21.0],
-                80.0,
+                [8.0 + IDLE_DATE_WIDTH, 20.5],
+                IDLE_DATE_WIDTH,
+                &v.clock.date,
+                (13.0, 500, SOFT),
+                End,
+            );
+            self.divider(88.0);
+            self.write(
+                [IDLE_CENTER, 21.0],
+                IDLE_TIME_WIDTH,
                 &v.clock.time,
                 (15.0, 700, WHITE),
                 Middle,
             );
-            if let Some(width) = extra {
+            if !label.is_empty() {
                 self.divider(166.0);
-                if label.is_empty() {
-                    self.weather_compact(d, 177.0);
-                } else {
-                    self.write(
-                        [177.0, 20.5],
-                        width.min(67.0),
-                        label,
-                        (13.0, 500, MUTED),
-                        Start,
-                    );
-                }
+                self.write(
+                    [IDLE_STATUS_LEFT, 20.5],
+                    IDLE_STATUS_WIDTH,
+                    label,
+                    (13.0, 500, MUTED),
+                    Start,
+                );
+            } else if d.weather_closed(unix_now()).is_some() {
+                self.divider(166.0);
+                self.weather_compact(d, IDLE_STATUS_LEFT, IDLE_STATUS_WIDTH);
+            } else {
+                self.divider(166.0);
+                self.write(
+                    [IDLE_STATUS_LEFT, 20.5],
+                    IDLE_STATUS_WIDTH,
+                    "Idle",
+                    (13.0, 500, MUTED),
+                    Start,
+                );
             }
             return;
         }
-        const GAP: f32 = 21.0;
-        let parts = [
-            (clock && date > 0.0).then_some(date),
-            clock.then_some(time),
-            extra,
-        ];
-        let width =
-            parts.iter().flatten().sum::<f32>() + GAP * (parts.iter().flatten().count() - 1) as f32;
-        let mut x = 122.0 - width / 2.0;
-        for (index, width) in parts.into_iter().enumerate() {
-            let Some(width) = width else { continue };
-            match index {
-                0 => self.write([x, 20.5], 90.0, &v.clock.date, (13.0, 500, SOFT), Start),
-                1 => self.write([x, 21.0], 80.0, &v.clock.time, (14.0, 650, WHITE), Start),
-                _ if label.is_empty() => self.weather_compact(d, x),
-                _ => self.write([x, 20.5], 130.0, label, (13.0, 500, MUTED), Start),
-            }
-            x += width;
-            if parts[index + 1..].iter().any(Option::is_some) {
-                self.divider(x + GAP / 2.0 - 0.5);
-            }
-            x += GAP;
+        if !label.is_empty() {
+            self.write(
+                [IDLE_CENTER, 20.5],
+                130.0,
+                label,
+                (13.0, 500, MUTED),
+                Middle,
+            );
+        } else if d.weather_closed(unix_now()).is_some() {
+            self.weather_compact(d, IDLE_CENTER - 31.5, IDLE_STATUS_WIDTH);
+        } else {
+            self.write(
+                [IDLE_CENTER, 20.5],
+                130.0,
+                "Idle",
+                (13.0, 500, MUTED),
+                Middle,
+            );
         }
     }
     fn live_minimal(&self, v: &View<'_>, d: &Dashboard) {
@@ -587,7 +589,7 @@ impl Renderer {
         if let Some(color) = ring {
             if let Some(icon) = icon {
                 self.orbit([x + 7.0, 14.0], 7.0, color, row.is_some());
-                self.icon(icon, [x + 7.0, 14.0], 8.5, color, 1.0);
+                self.icon(icon, [x + 7.0, 14.0], 11.5, color, 1.0);
             } else {
                 self.ring([x + 7.0, 14.0], 7.0, color, false);
             }
@@ -601,20 +603,30 @@ impl Renderer {
 
     fn live_compact(&mut self, v: &View<'_>, d: &Dashboard) {
         let (id, frame) = d.frame(v.now);
+        let row = id.and_then(|i| d.row(i));
+        let model = row
+            .and_then(|r| d.model(r.number))
+            .filter(|_| d.paused.is_none() && d.page_enabled(Page::Agents) && d.status.is_empty());
+        let mut model_in_left = false;
         let left = d.left().filter(|_| d.paused.is_none());
         let project = id
             .filter(|_| left.is_none() && d.config.agents.show_project_names)
             .and_then(|n| d.sessions.project(n));
-        // The time closes the left side, behind whatever comes first.
         let clock = d.config.display.clock;
-        let mut end = AGENT_LEFT - 6.0;
-        if clock && (left.is_some() || project.is_some()) {
-            let time = &v.clock.time;
-            self.write([end, 21.0], 80.0, time, (13.0, 650, WHITE), End);
-            end -= self.fonts.measure(time, 13.0, 650).ceil() + 11.0;
-            self.divider(end);
-            end -= 10.0;
-        }
+        let end = if clock {
+            self.divider(COMPACT_CENTER - COMPACT_TIME_DIVIDER);
+            self.divider(COMPACT_CENTER + COMPACT_TIME_DIVIDER);
+            self.write(
+                [COMPACT_CENTER, 21.0],
+                COMPACT_TIME_WIDTH,
+                &v.clock.time,
+                (15.0, 700, WHITE),
+                Middle,
+            );
+            COMPACT_CONTENT_END
+        } else {
+            AGENT_LEFT - 6.0
+        };
         if left == Some(Page::Timer) {
             self.timer_compact(d);
         } else if left == Some(Page::Music) {
@@ -656,28 +668,33 @@ impl Renderer {
             }
         } else {
             let mut x = 16.0;
-            if let Some(project) = project {
-                self.write([x, 21.0], end - x, project, (13.0, 600, WHITE), Start);
-            } else {
-                if clock {
-                    let (date, time) = (&v.clock.date, &v.clock.time);
-                    self.write([x, 20.5], 90.0, date, (13.0, 500, SOFT), Start);
-                    x += self.fonts.measure(date, 13.0, 500).ceil() + 10.0;
-                    self.divider(x);
-                    x += 11.0;
-                    self.write([x, 21.0], 80.0, time, (14.0, 650, WHITE), Start);
-                    x += self.fonts.measure(time, 14.0, 650).ceil() + 10.0;
-                }
-                if d.weather_closed(unix_now()).is_some() {
-                    if clock {
-                        self.divider(x);
-                        x += 11.0;
-                    }
-                    self.weather_compact(d, x);
-                } else if let Some(id) = id.filter(|_| !clock) {
-                    let label = d.label(id);
-                    self.write([x, 21.0], end - x, &label, (13.0, 500, SOFT), Start);
-                }
+            let heading = project.or_else(|| clock.then_some(v.clock.date.as_str()));
+            if let Some(heading) = heading {
+                let (weight, color) = if project.is_some() {
+                    (600, WHITE)
+                } else {
+                    (500, SOFT)
+                };
+                let width = self
+                    .fonts
+                    .measure(heading, 13.0, weight)
+                    .ceil()
+                    .min(end - x);
+                self.write([x, 21.0], width, heading, (13.0, weight, color), Start);
+                x += width + 11.0;
+            }
+            if let Some(model) =
+                model.filter(|model| self.fonts.measure(model, 13.0, 600).ceil() <= end - x)
+            {
+                self.faded(frame.text_alpha, |s| {
+                    s.write([x, 21.0], end - x, model, (13.0, 600, WHITE), Start);
+                });
+                model_in_left = true;
+            } else if end - x >= 81.0 && d.weather_closed(unix_now()).is_some() {
+                self.weather_compact(d, x, 81.0);
+            } else if let Some(id) = id.filter(|_| heading.is_none()) {
+                let label = d.label(id);
+                self.write([x, 21.0], end - x, &label, (13.0, 500, SOFT), Start);
             }
         }
         if d.paused.is_some()
@@ -692,7 +709,7 @@ impl Renderer {
             } else if !d.page_enabled(Page::Agents) {
                 "Settings"
             } else if d.config.claude.enabled {
-                "Connect an agent"
+                "Set up agents"
             } else {
                 "Idle"
             };
@@ -712,7 +729,6 @@ impl Renderer {
         } else {
             2.0
         };
-        let row = id.and_then(|i| d.row(i));
         // Without a session, the first agent with limits shows how much is left.
         let resting = d.limit_rows().next();
         let host = row.map_or_else(
@@ -755,11 +771,11 @@ impl Renderer {
         self.nudge(0.0, drop);
         self.faded(frame.text_alpha, |s| {
             s.orbit([325.0, 14.0], 7.0, color, running);
-            s.icon(icon, [325.0, 14.0], 8.5, color, 1.0);
-            let name = host.short();
-            s.write([337.0, 18.0], 80.0, name, (12.0, 650, WHITE), Start);
+            s.icon(icon, [325.0, 14.0], 11.5, color, 1.0);
+            let name = model
+                .filter(|_| !model_in_left)
+                .unwrap_or_else(|| host.short());
             let mut end = if index.is_some() { 451.0 } else { 482.0 };
-            let left = 337.0 + s.fonts.measure(name, 12.0, 650) + 8.0;
             if let Some(window) = window {
                 s.write([end, 18.0], 40.0, window, (12.0, 500, MUTED), End);
                 end -= s.fonts.measure(window, 12.0, 500).ceil() + 8.0;
@@ -768,7 +784,13 @@ impl Renderer {
                 s.nudge(0.0, 2.0);
                 end -= 7.0;
             }
-            s.write([end, 18.0], end - left, &label, (12.0, 650, ink), End);
+            let available = end - 337.0 - 8.0;
+            let label_width = s.fonts.measure(&label, 12.0, 650);
+            let name_width = (available - label_width).max(0.0);
+            if name_width > 0.0 {
+                s.write([337.0, 18.0], name_width, name, (12.0, 650, WHITE), Start);
+            }
+            s.write([end, 18.0], available, &label, (12.0, 650, ink), End);
             if let Some(index) = &index {
                 s.write([478.0, 18.0], 26.0, index, (12.0, 500, SOFT), End);
             }
@@ -782,7 +804,7 @@ impl Renderer {
             } else if !d.page_enabled(page) {
                 "No pages enabled"
             } else {
-                "No agent is connected"
+                "No agent hooks installed"
             };
             let hot = d.fx.hover(Action::Settings, v.now);
             let ink = if hot > 0.5 { WHITE } else { ACCENT };
@@ -807,7 +829,7 @@ impl Renderer {
             self.weather(v, d);
         } else if d.idle() {
             self.ring([270.0, 83.0], 15.0, MUTED, false);
-            let hint = "Activity appears when a connected agent starts work.";
+            let hint = "Activity appears when an agent with hooks starts work.";
             self.write(
                 [270.0, 127.0],
                 480.0,
@@ -874,7 +896,7 @@ impl Renderer {
                     (17.0, 650, WHITE),
                     Start,
                 );
-                let label = d.label(row.number);
+                let label = d.session_caption(row.number);
                 s.write([86.0, 107.0], 260.0, &label, (12.0, 500, MUTED), Start);
                 if let Some(time) = elapsed(row) {
                     s.status([460.0, 84.0], status, 14.0, color, working);
@@ -908,7 +930,7 @@ impl Renderer {
             self.icon(icon, [37.0, y], 15.0, self.ink(tone), 1.0);
             let name = row.host.name();
             self.write([58.0, y + 5.0], 118.0, name, (13.0, 600, WHITE), Start);
-            let label = d.label(row.number);
+            let label = d.session_caption(row.number);
             self.write([180.0, y + 5.0], 180.0, &label, (12.0, 500, MUTED), Start);
             self.status([450.0, y + 5.0], status, 12.0, color, working);
             if let Some(time) = elapsed(*row) {
@@ -1011,8 +1033,17 @@ impl Renderer {
             (16.0, 650, WHITE),
             Start,
         );
-        let label = row.map_or_else(|| "No active sessions".into(), |r| d.label(r.number));
-        self.write([x + 29.0, 95.0], 230.0, &label, (12.0, 500, MUTED), Start);
+        let label = row.map_or_else(
+            || "No active sessions".into(),
+            |r| d.session_caption(r.number),
+        );
+        self.write(
+            [x + 29.0, 95.0],
+            400.0 - x,
+            &label,
+            (12.0, 500, MUTED),
+            Start,
+        );
         let (status, color) = row.map_or(("Idle", MUTED), state);
         let status = match row.and_then(elapsed) {
             Some(time) => format!("{status}  ·  {time}"),
@@ -1296,38 +1327,35 @@ impl Renderer {
     }
     fn words(&self, v: &View<'_>, d: &Dashboard) {
         if matches!(d.words, Words::Found(Lyrics::Synced(_))) {
-            let offset = format!("{:+.1}s", f32::from(d.lyrics_offset_ms) / 1000.0);
-            let action = Action::LyricsExpand;
-            let hot = d.fx.hover(action, v.now);
-            self.glow([352.0, 205.0, 422.0, 227.0], hot);
-            self.write(
-                [387.0, 218.0],
-                70.0,
-                if d.lyrics_expanded {
-                    "3 lines"
-                } else {
-                    "7 lines"
-                },
-                (10.0, 600, mix(MUTED, WHITE, hot)),
-                Middle,
-            );
-            for (action, x, label) in [
-                (Action::LyricsOffset(-LYRICS_OFFSET_STEP_MS), 440.0, "−"),
-                (Action::LyricsOffset(LYRICS_OFFSET_STEP_MS), 500.0, "+"),
-            ] {
+            for (action, bounds @ [left, top, right, _], label) in LYRIC_ADJUSTMENTS {
                 let hot = d.fx.hover(action, v.now);
-                self.glow([x - 16.0, 205.0, x + 16.0, 227.0], hot);
+                self.glow(bounds, hot);
                 self.write(
-                    [x, 218.0],
-                    20.0,
+                    [(left + right) / 2.0, top + 15.0],
+                    right - left,
                     label,
-                    (14.0, 600, mix(MUTED, WHITE, hot)),
+                    (12.0, 600, mix(SOFT, WHITE, hot)),
                     Middle,
                 );
             }
-            self.write([470.0, 218.0], 36.0, &offset, (11.0, 500, MUTED), Middle);
+            let offset = d.lyrics_offset_ms;
+            let label;
+            let text = if offset == 0 {
+                "Offset: 0 ms"
+            } else {
+                label = format!("Offset: {offset:+} ms");
+                &label
+            };
+            self.write([270.0, 129.0], 104.0, text, (12.0, 500, SOFT), Middle);
         }
-        let base = |row: f32| LYRICS_TOP + LYRIC_ROW * row + 18.0;
+        let rows = d.lyric_rows();
+        let height = d.lyric_row_height();
+        let (size, baseline): (f32, f32) = if d.config.audio.lyrics_expanded {
+            (12.0, 10.0)
+        } else {
+            (15.0, 18.0)
+        };
+        let base = |row: usize| LYRICS_TOP + height * row as f32 + baseline;
         let note = match (&d.track, &d.words) {
             (None, _) if !d.unknown => "Waiting for the player…",
             (None, _) => "No lyrics for this source",
@@ -1336,54 +1364,55 @@ impl Renderer {
             (_, Words::Found(Lyrics::Missing)) => "No lyrics found",
             (_, Words::Found(Lyrics::Instrumental)) => "Instrumental",
             (_, Words::Found(Lyrics::Plain(lines))) => {
-                let visible = lines.iter().skip(d.words_offset).take(3);
-                for (row, line) in (0u8..).zip(visible) {
-                    let y = base(f32::from(row));
-                    self.write([270.0, y], 460.0, line, (14.0, 500, SOFT), Middle);
+                let visible = lines.iter().skip(d.words_offset).take(rows);
+                for (row, line) in visible.enumerate() {
+                    self.write(
+                        [270.0, base(row)],
+                        460.0,
+                        line,
+                        (size.min(14.0), 500, SOFT),
+                        Middle,
+                    );
                 }
-                if lines.len() > 3 {
+                if lines.len() > rows {
                     // These lines have no times, so the wheel moves them.
-                    let track = LYRIC_ROW * 3.0 - 8.0;
-                    let thumb = (track * 3.0 / lines.len() as f32).max(12.0);
-                    let past = d.words_offset as f32 / (lines.len() - 3) as f32;
+                    let track = height * rows as f32 - 8.0;
+                    let thumb = (track * rows as f32 / lines.len() as f32).max(12.0);
+                    let past = d.words_offset as f32 / (lines.len() - rows) as f32;
                     let top = LYRICS_TOP + 4.0 + (track - thumb) * past;
                     self.card([513.0, top, 516.0, top + thumb], 1.5, LINE);
                 }
                 return;
             }
             (_, Words::Found(Lyrics::Synced(lines))) => {
-                let moved = d.fx.line(v.now);
-                let end = lines.len() as i32;
-                let span: i32 = if d.lyrics_expanded { 3 } else { 1 };
-                for row in -span..=span {
-                    let index = d.line.map_or(-span, |line| line as i32 - span) + row;
-                    if !(0..end).contains(&index) {
+                let active = d.line.filter(|_| d.lyrics_timed());
+                for row in 0..rows {
+                    let Some(index) = d.synced_index(row, lines.len()) else {
                         continue;
-                    }
-                    let y = base(row as f32 + span as f32 - moved);
-                    let text = lines[index as usize].text.as_str();
-                    let text = if text.is_empty() { "♪" } else { text };
-                    let (alpha, weight, rest) = match row {
-                        -1 => (1.0 - moved, 500, mix(WHITE, MUTED, moved)),
-                        0 => (1.0, 650, mix(MUTED, WHITE, moved)),
-                        1 => (moved, 500, MUTED),
-                        _ => (0.55, 500, MUTED),
                     };
-                    let line = Action::Line(d.audio.generation, index as usize);
-                    let ink = mix(rest, WHITE, d.fx.hover(line, v.now));
-                    self.faded(alpha, |s| {
-                        if row == 0 && !lines[index as usize].text.is_empty() {
-                            let (at, size) = ([270.0, y], (15.0, weight));
-                            s.sweep(d, v.now, 0..text.len(), at, 480.0, size, Middle);
+                    let at = [270.0, base(row)];
+                    let text = lines[index].text.as_str();
+                    let current = active == Some(index);
+                    if current && !text.is_empty() {
+                        self.faded(0.8 + 0.2 * d.fx.line(v.now), |s| {
+                            s.sweep(d, v.now, 0..text.len(), at, 480.0, (size, 650), Middle);
+                        });
+                    } else {
+                        let (weight, ink) = if current {
+                            (650, WHITE)
                         } else {
-                            s.write([270.0, y], 480.0, text, (15.0, weight, ink), Middle);
-                        }
-                    });
+                            let line = Action::Line(d.audio.generation, index);
+                            let rest = if active.is_some() { MUTED } else { SOFT };
+                            (500, mix(rest, WHITE, d.fx.hover(line, v.now)))
+                        };
+                        let text = if text.is_empty() { "♪" } else { text };
+                        self.write(at, 480.0, text, (size, weight, ink), Middle);
+                    }
                 }
                 return;
             }
         };
-        let y = if d.wordless() { 244.0 } else { base(1.0) };
+        let y = if d.wordless() { 244.0 } else { base(rows / 2) };
         self.write([270.0, y], 480.0, note, (13.0, 500, MUTED), Middle);
     }
     /// Writes the line being sung. The color follows the singer from left to right.
@@ -1508,4 +1537,33 @@ impl Renderer {
             self.target.FillRoundedRectangle(&bounds, brush);
         }
     }
+}
+#[cfg(test)]
+#[test]
+fn idle_date_fits_centered_clock_columns() {
+    assert_eq!(IDLE_CENTER, IDLE_WIDTH / 2.0);
+    let fonts = super::r#type::Type::new().expect("DirectWrite factory");
+    let date = fonts.measure("Wed, 30 Sep", 13.0, 500);
+    assert!(
+        date > 0.0 && date <= IDLE_DATE_WIDTH,
+        "date uses {date} DIP"
+    );
+    let idle = fonts.measure("Idle", 13.0, 500);
+    assert!(
+        idle > 0.0 && idle <= IDLE_STATUS_WIDTH,
+        "idle status uses {idle} DIP"
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn compact_clock_fits_between_left_content_and_agent_card() {
+    let (width, _, _) = zenlid_core::notch_dimensions(NotchMode::Compact, 96);
+    let fonts = super::r#type::Type::new().expect("DirectWrite factory");
+    let clock = fonts.measure("10:58 PM", 15.0, 700);
+    let center = width as f32 / 2.0;
+    assert_eq!(COMPACT_CENTER, center);
+    assert!(clock > 0.0 && clock <= COMPACT_TIME_WIDTH);
+    assert!(center - clock / 2.0 > COMPACT_CONTENT_END);
+    assert!(center + clock / 2.0 < AGENT_LEFT);
 }

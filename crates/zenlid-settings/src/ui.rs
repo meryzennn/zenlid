@@ -26,11 +26,13 @@ use windows::{
     core::{Error, HSTRING, PCWSTR, Result, w},
 };
 use zenlid_core::{
-    agents::Host,
     config::Config,
     weather::{Place, SEARCH_HOST, places, search_path},
 };
-use zenlid_hook::http;
+use zenlid_hook::{
+    http,
+    links::{Setup, SetupState},
+};
 
 const CLASS: PCWSTR = w!("Zenlid.Settings");
 const TITLE: PCWSTR = w!("Zenlid Settings");
@@ -152,6 +154,12 @@ impl Settings {
         }
     }
 
+    fn inspect_agents(&mut self) {
+        if let Some(config) = self.current.clone() {
+            self.start(Action::Agents { config }, "Checking the agents…");
+        }
+    }
+
     fn completed(&mut self) {
         let Some(rx) = &self.pending else { return };
         let Ok(result) = rx.try_recv() else { return };
@@ -180,9 +188,12 @@ impl Settings {
                         "Save applies changes to the notch without restarting.",
                     );
                 }
+                self.form.setup(&cfg);
                 self.current = Some(cfg);
                 if self.page == form::CLAUDE && self.writable() {
                     self.inspect(false);
+                } else if self.page == form::MORE && self.writable() {
+                    self.inspect_agents();
                 }
             }
             Ok(Outcome::Saved(cfg, startup)) => {
@@ -194,10 +205,12 @@ impl Settings {
                 if reconnect {
                     self.form.set(
                         form::MESSAGE,
-                        "Saved. Use Disconnect, then Connect to change the installed status line.",
+                        "Saved. Open Agent setup and scan again to update the status line.",
                     );
                 } else if self.page == form::CLAUDE {
                     self.inspect(false);
+                } else if self.page == form::MORE {
+                    self.inspect_agents();
                 } else {
                     self.form.set(form::MESSAGE, "Settings saved.");
                 }
@@ -211,32 +224,28 @@ impl Settings {
                 self.form.set(
                     form::MESSAGE,
                     if info.found {
-                        "Check version runs claude.exe --version. Save changes before connecting."
+                        "Check version runs claude.exe --version. Manage hooks in Agent setup."
                     } else {
                         "Claude Code not found. Set its path or open the install guide."
                     },
                 );
             }
-            Ok(Outcome::HooksChanged) => {
-                let cli = self
-                    .current
-                    .as_ref()
-                    .and_then(|cfg| cfg.claude.cli_path.clone());
-                self.start(
-                    Action::Inspect {
-                        cli,
-                        check_version: false,
-                    },
-                    "Refreshing hook status…",
-                );
-            }
-            Ok(Outcome::Links(states, changed)) => {
+            Ok(Outcome::Agents(states)) => {
                 self.form.links(states);
-                let message = match changed {
-                    Some((Host::Codex, true)) => "Connected. Run /hooks in Codex and trust Zenlid.",
-                    Some((_, true)) => "Connected. New sessions appear in the notch.",
-                    Some((_, false)) => "Disconnected.",
-                    None => "Each agent only reports after you connect it.",
+                self.form.set(form::MESSAGE, "Agent status checked.");
+            }
+            Ok(Outcome::SetupChanged(cfg, states, mode)) => {
+                self.form.setup(&cfg);
+                self.form.links(states);
+                self.current = Some(cfg);
+                let message = if states.contains(&SetupState::Failed) {
+                    "Some hooks couldn’t be updated. Check the agent rows."
+                } else if mode == Setup::Remove {
+                    "Automatic setup off. Removed matching Zenlid hooks."
+                } else if !states.contains(&SetupState::Installed) {
+                    "Automatic setup enabled. Start a supported agent, then scan again."
+                } else {
+                    "Hooks installed. Restart agents that were already open."
                 };
                 self.form.set(form::MESSAGE, message);
             }
@@ -325,7 +334,9 @@ impl Settings {
             id if id == IDCANCEL.0 => {
                 if self.discard() {
                     // SAFETY: This is our top-level window on its creating thread, with no operation pending.
-                    unsafe { let _ = DestroyWindow(self.hwnd); }
+                    unsafe {
+                        let _ = DestroyWindow(self.hwnd);
+                    }
                 }
             }
             form::MORE..=form::ABOUT => {
@@ -338,9 +349,12 @@ impl Settings {
                     if id == form::CLAUDE {
                         self.inspect(false);
                     } else if id == form::MORE {
-                        self.start(Action::Links, "Checking the agents…");
+                        self.inspect_agents();
                     } else if leaving {
-                        self.form.set(form::MESSAGE, "Save applies changes to the notch without restarting.");
+                        self.form.set(
+                            form::MESSAGE,
+                            "Save applies changes to the notch without restarting.",
+                        );
                     }
                 }
             }
@@ -349,23 +363,24 @@ impl Settings {
                     self.form.choose(Some(place.clone()));
                     self.form.prefer_city();
                     self.show_places(Vec::new());
-                    self.form.set(form::MESSAGE, "Save applies changes to the notch without restarting.");
+                    self.form.set(
+                        form::MESSAGE,
+                        "Save applies changes to the notch without restarting.",
+                    );
                 }
             }
-            form::LINK..=form::LAST_LINK if self.writable() => {
-                let host = Host::OTHERS[(id - form::LINK) as usize];
-                let name = host.name();
-                if self.form.is_linked(id) {
-                    if self.confirm(&format!("Remove Zenlid from {name}?")) {
-                        self.start(Action::Link(host, false), "Disconnecting…");
+            form::SETUP_AGENTS | form::REMOVE_AGENT_HOOKS if self.writable() => {
+                let Some(cfg) = self.current.as_ref() else {
+                    return;
+                };
+                if id == form::REMOVE_AGENT_HOOKS {
+                    if self.confirm("Turn off automatic setup and remove Zenlid’s hooks from supported agent profiles?\n\nOther hooks are kept.") {
+                        self.start(Action::Setup(cfg.clone(), Setup::Remove), "Removing Zenlid hooks…");
                     }
-                } else if !self.current.as_ref().is_some_and(|cfg| cfg.agents.enabled) {
-                    self.form.set(form::MESSAGE, "Show Agents in the notch, then save before connecting.");
-                } else {
-                    let what = if host == Host::Omp { "extension" } else { "hooks" };
-                    if self.confirm(&format!("Install Zenlid’s passive {what} for {name}?\n\nZenlid learns when a session starts, waits or ends, and the name of its folder. It cannot answer or change anything.")) {
-                        self.start(Action::Link(host, true), "Connecting…");
-                    }
+                } else if !cfg.agents.enabled {
+                    self.form.set(form::MESSAGE, "Enable Agents and save before setting up hooks.");
+                } else if cfg.agents.auto_setup || self.confirm("Let Zenlid install and refresh passive hooks in supported local agent profiles?\n\nOther hooks are kept. Zenlid shows session activity and may query usage through the agent’s CLI. Prompts and permission decisions stay in the agent.") {
+                    self.start(Action::Setup(cfg.clone(), Setup::Enable), "Setting up agents…");
                 }
             }
             form::UP..=form::LAST_DOWN => self.form.move_tab(id),
@@ -374,28 +389,26 @@ impl Settings {
             form::RELEASES => self.start(Action::Releases, "Opening GitHub…"),
             form::GUIDE => self.start(Action::InstallGuide, "Opening the Claude Code guide…"),
             form::CHECK if self.writable() => self.inspect(true),
-            form::SAVE | form::CONNECT if self.writable() => {
-                let Some(original) = self.current.as_deref() else { return };
+            form::SAVE if self.writable() => {
+                let Some(original) = self.current.as_deref() else {
+                    return;
+                };
                 let draft = match self.form.draft(original, self.startup) {
                     Ok(draft) => draft,
-                    Err(invalid) => { self.page = self.form.invalid(invalid); return }
+                    Err(invalid) => {
+                        self.page = self.form.invalid(invalid);
+                        return;
+                    }
                 };
                 let startup_change = self.form.startup_change(self.startup);
-                if id == form::SAVE {
-                    self.start(Action::Save { previous: Box::new(original.clone()), draft: Box::new(draft), startup_change }, "Saving settings…");
-                } else if &draft != original || startup_change.is_some() {
-                    self.form.set(form::MESSAGE, "Save changes before connecting Claude Code.");
-                } else if !draft.agents.enabled || !draft.claude.enabled {
-                    self.form.set(form::MESSAGE, "Enable Agents and Claude Code, then save before connecting.");
-                } else {
-                    let extra = if draft.claude.statusline_fallback { " and the status line fallback" } else { "" };
-                    if self.confirm(&format!("Install Zenlid’s passive hooks{extra} in the current Claude Code profile?\n\nZenlid reads local token statistics. Checking usage can cause the Claude CLI to contact Claude services. Permissions stay in Claude Code.")) {
-                        self.start(Action::Connect { cli: draft.claude.cli_path, fallback: draft.claude.statusline_fallback }, "Connecting Claude Code…");
-                    }
-                }
-            }
-            form::DISCONNECT if self.writable() && self.confirm("Remove Zenlid’s hooks and status line from the current Claude Code profile?") => {
-                self.start(Action::Disconnect, "Disconnecting Claude Code…");
+                self.start(
+                    Action::Save {
+                        previous: Box::new(original.clone()),
+                        draft: Box::new(draft),
+                        startup_change,
+                    },
+                    "Saving settings…",
+                );
             }
             _ => {
                 self.form.mirror(id);
@@ -585,11 +598,10 @@ pub fn run() -> Result<()> {
                     form::MORE
                         ..=form::ABOUT
                             | form::UP..=form::LAST_DOWN
-                            | form::LINK..=form::LAST_LINK
                             | form::SAVE
                             | form::RELOAD
-                            | form::CONNECT
-                            | form::DISCONNECT
+                            | form::SETUP_AGENTS
+                            | form::REMOVE_AGENT_HOOKS
                             | form::CHECK
                             | form::GUIDE
                             | form::LOGS

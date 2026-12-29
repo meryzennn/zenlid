@@ -25,7 +25,7 @@ pub mod weather;
 
 pub use claude::{
     ClaudeRow, ClaudeSessions, ClaudeSnapshot, ClaudeStatus, ClaudeTool, SessionNotice,
-    encode_hook, valid_claude_message,
+    encode_hook, hook_message_host,
 };
 pub use demo_event::{DemoEvent, MAX_EVENT_BYTES};
 pub use demo_sessions::{

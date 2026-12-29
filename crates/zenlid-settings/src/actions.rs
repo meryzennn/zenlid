@@ -24,8 +24,11 @@ use windows::{
     },
     core::{HSTRING, PCWSTR, w},
 };
-use zenlid_core::{agents::Host, config::Config};
-use zenlid_hook::{config, connection, links};
+use zenlid_core::config::Config;
+use zenlid_hook::{
+    config, connection,
+    links::{self, Setup, SetupStates},
+};
 
 pub enum Action {
     Load,
@@ -38,14 +41,10 @@ pub enum Action {
         cli: Option<String>,
         check_version: bool,
     },
-    Connect {
-        cli: Option<String>,
-        fallback: bool,
+    Setup(Box<Config>, Setup),
+    Agents {
+        config: Box<Config>,
     },
-    Disconnect,
-    /// Connect or disconnect another agent.
-    Link(Host, bool),
-    Links,
     OpenLogs,
     InstallGuide,
     Releases,
@@ -55,9 +54,8 @@ pub enum Outcome {
     Loaded(Box<Config>, io::Result<bool>, Option<ClaudeIcon>),
     Saved(Box<Config>, Option<bool>),
     Inspected(Diagnostics),
-    HooksChanged,
-    /// Found and connected, in the order of `Host::OTHERS`.
-    Links([(bool, bool); 3], Option<(Host, bool)>),
+    Agents(SetupStates),
+    SetupChanged(Box<Config>, SetupStates, Setup),
     Opened,
 }
 
@@ -129,27 +127,12 @@ impl Action {
                 cli.as_deref(),
                 check_version,
             ))),
-            Self::Connect { cli, fallback } => {
-                let exe = connection::find_cli(cli.as_deref()).ok_or_else(|| {
-                    io::Error::other(
-                        "Claude Code was not found. Install it or set the path to claude.exe.",
-                    )
-                })?;
-                connection::connect(&exe, fallback)?;
+            Self::Setup(mut cfg, mode) => {
+                let states = links::manage(&mut cfg, mode)?;
                 notify();
-                Ok(Outcome::HooksChanged)
+                Ok(Outcome::SetupChanged(cfg, states, mode))
             }
-            Self::Disconnect => {
-                connection::disconnect()?;
-                notify();
-                Ok(Outcome::HooksChanged)
-            }
-            Self::Link(host, connect) => {
-                links::set(host, connect)?;
-                notify();
-                Ok(Outcome::Links(link_states(), Some((host, connect))))
-            }
-            Self::Links => Ok(Outcome::Links(link_states(), None)),
+            Self::Agents { config } => Ok(Outcome::Agents(links::states(&config))),
             Self::OpenLogs => {
                 let logs = local()?.join("logs");
                 fs::create_dir_all(&logs)?;
@@ -159,10 +142,6 @@ impl Action {
             Self::Releases => open(w!("https://github.com/meryzennn/zenlid/releases")),
         }
     }
-}
-
-fn link_states() -> [(bool, bool); 3] {
-    Host::OTHERS.map(|host| (links::is_installed(host), links::is_connected(host)))
 }
 
 fn notify() {

@@ -29,7 +29,7 @@ Gunakan [matriks tambahan](PENGUJIAN.md). Riset dapat ditinjau sejak Fase 0. Set
 | A1 | Normalisasi limit, cache, reset dan ambang | P0-02 | D01–D03 |
 | A2 | Sesi, notifikasi, antrean dan durasi | P0-03 | H01–H04 |
 | A3 | Pembacaan JSONL, agregasi dan estimasi biaya | Sampel terverifikasi | D04–D05 |
-| A4 | Connect, Disconnect dan pemulihan | Hasil kompatibilitas host | C01–C03 |
+| A4 | Setup agen dengan persetujuan sekali, penghapusan hook dan pemulihan | Hasil kompatibilitas host | C01–C03 |
 | A5 | Panel Agents dengan detail Claude, Music dan navigasi | A1–A3, P0-05 | U01–U05, M01–M02 |
 | A6 | Settings, monitor dan layar penuh | A4–A5, pilihan toolkit | W01–W03 |
 | A7 | Uji pemakaian harian | A1–A6 | B01–B03 dan catatan 14 hari |

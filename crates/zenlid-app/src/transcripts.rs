@@ -338,15 +338,26 @@ struct Scanner {
 
 impl Scanner {
     fn snapshot(&self, selection: &Selection, now: i64, midnight: Option<i64>) -> UsageSnapshot {
-        tokens::aggregate(
+        let session = selection.session.as_deref();
+        let mut snapshot = tokens::aggregate(
             self.files
                 .values()
                 .map(|log| (log.session.as_ref(), &log.transcript)),
-            selection.session.as_deref(),
+            session,
             now,
             midnight,
             selection.resets_at,
-        )
+        );
+        if let Some(session) = session {
+            snapshot.model = self
+                .files
+                .iter()
+                .filter(|(path, log)| log.session.as_ref() == session && !is_subagent_log(path))
+                .filter_map(|(_, log)| log.transcript.model(now))
+                .max_by_key(|(time, _)| *time)
+                .map(|(_, model)| model.into());
+        }
+        snapshot
     }
 
     fn discover(&mut self, root: &Path, now: SystemTime, stop: &AtomicBool) -> io::Result<()> {
@@ -407,9 +418,7 @@ fn owner(path: &Path) -> Option<&str> {
         return None;
     }
     let parent = path.parent()?;
-    let session = if parent.file_name()? == "subagents"
-        && parent.parent()?.parent()?.parent()?.file_name()? == "projects"
-    {
+    let session = if is_subagent_log(path) {
         parent.parent()?.file_name()?
     } else {
         path.file_stem()?
@@ -417,6 +426,17 @@ fn owner(path: &Path) -> Option<&str> {
     session
         .to_str()
         .filter(|id| !id.is_empty() && id.len() <= 128 && !id.chars().any(char::is_control))
+}
+
+fn is_subagent_log(path: &Path) -> bool {
+    let mut dirs = path.ancestors().skip(1);
+    dirs.next()
+        .and_then(Path::file_name)
+        .is_some_and(|name| name == "subagents")
+        && dirs
+            .nth(2)
+            .and_then(Path::file_name)
+            .is_some_and(|name| name == "projects")
 }
 
 fn recent(metadata: &fs::Metadata, now: SystemTime) -> bool {
@@ -777,7 +797,8 @@ mod tests {
         let first = r#"{"type":"assistant","timestamp":"2020-01-01T00:00:00Z","message":{"id":"one","model":"demo","usage":{"input_tokens":20,"output_tokens":4}}}"#;
         let second = first.replace("one", "two").replace(":4}", ":9}");
         fs::write(&path, format!("{first}\n{}", &second[..40]))?;
-        fs::write(children.join("worker.jsonl"), format!("{first}\n"))?;
+        let child = first.replace("demo", "child-model").replace("00Z", "00.9Z");
+        fs::write(children.join("worker.jsonl"), format!("{child}\n"))?;
         fs::write(
             project.join("session").join("ignored.jsonl"),
             format!("{second}\n"),
@@ -797,6 +818,13 @@ mod tests {
         };
         scanner.discover(&root, SystemTime::now(), &stop)?;
         assert_eq!(count(&scanner), 24);
+        assert_eq!(
+            scanner
+                .snapshot(&selection, 1_600_000_000, None)
+                .model
+                .as_deref(),
+            Some("demo")
+        );
         writeln!(
             OpenOptions::new().append(true).open(&path)?,
             "{}",
@@ -820,6 +848,10 @@ mod tests {
         fs::remove_file(&path)?;
         scanner.discover(&root, SystemTime::now(), &stop)?;
         assert_eq!(count(&scanner), 24);
+        assert_eq!(
+            scanner.snapshot(&selection, 1_600_000_000, None).model,
+            None
+        );
         fs::remove_dir_all(profile)
     }
 }

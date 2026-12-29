@@ -1,5 +1,5 @@
 use windows::Win32::{
-    Foundation::{E_FAIL, HMODULE, HWND, POINT, RECT},
+    Foundation::{E_FAIL, HMODULE, HWND, POINT},
     Graphics::{
         Direct2D::{Common::*, *},
         Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP},
@@ -36,6 +36,7 @@ mod weather;
 const WHITE: u32 = 0xffffff;
 const MUTED: u32 = 0xa3a3a3;
 const NOTCH_OUTLINE: u32 = 0x77777d;
+const NOTCH_STROKE: f32 = 1.0;
 const CARD: u32 = 0x171719;
 const SURFACE: u32 = 0x2b2b2b;
 const ACCENT: u32 = 0xff9f45;
@@ -211,6 +212,45 @@ fn rgb_from_colorref(value: u32) -> u32 {
     value.swap_bytes() >> 8
 }
 
+/// The continuous contour in window-relative DIP.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct NotchShape {
+    pub left: f32,
+    pub right: f32,
+    pub height: f32,
+    pub radius: f32,
+    pub shoulder: f32,
+}
+
+impl NotchShape {
+    pub(crate) fn new(dimensions: [f64; 3], dpi: u32, pill: bool) -> Self {
+        let [width, height, radius] = dimensions.map(|dip| dip as f32);
+        let center = canvas_size(dpi).0 as f32 * 48.0 / dpi as f32;
+        let radius = radius.min(height / 2.0);
+        Self {
+            left: center - width / 2.0,
+            right: center + width / 2.0,
+            height,
+            radius,
+            shoulder: if pill {
+                0.0
+            } else {
+                (SHOULDER as f32).min(height - radius)
+            },
+        }
+    }
+
+    pub(crate) fn clip_padding(dpi: u32) -> i32 {
+        // Half the stroke, one AA pixel and one pixel of GDI rasterization slack.
+        (NOTCH_STROKE * dpi as f32 / 192.0).ceil() as i32 + 2
+    }
+}
+
+struct NotchOutline {
+    shape: NotchShape,
+    geometry: ID2D1PathGeometry,
+}
+
 pub struct Renderer {
     target: ID2D1DeviceContext,
     swap_chain: IDXGISwapChain1,
@@ -222,6 +262,7 @@ pub struct Renderer {
     artwork: Option<(std::sync::Arc<crate::media::Artwork>, ID2D1BitmapBrush1)>,
     pictures: Vec<(std::sync::Arc<crate::media::Artwork>, ID2D1BitmapBrush1)>,
     icons: icons::Icons,
+    notch_outline: Option<NotchOutline>,
     contrast: Option<Contrast>,
     brush: ID2D1SolidColorBrush,
     body: IDWriteTextFormat,
@@ -235,12 +276,10 @@ pub struct Renderer {
 }
 
 pub struct View<'a> {
-    /// Current shape in window pixels. It is always attached to the top edge.
-    pub shape: RECT,
+    pub(crate) shape: NotchShape,
     /// Left edge of the content in window pixels. It stays fixed during a motion.
     pub content_left: i32,
     pub dpi: u32,
-    pub radius: i32,
     pub mode: NotchMode,
     pub page: Page,
     pub sessions: DemoSessions,
@@ -258,6 +297,76 @@ pub struct View<'a> {
     /// Whether the outline is still changing.
     pub moving: bool,
     pub now: std::time::Instant,
+}
+
+fn notch_outline_geometry(
+    target: &ID2D1DeviceContext,
+    NotchShape {
+        left,
+        right,
+        height,
+        radius,
+        shoulder,
+    }: NotchShape,
+) -> Result<ID2D1PathGeometry> {
+    let point = |x, y| {
+        let mut point = D2D1_ELLIPSE::default().point;
+        point.X = x;
+        point.Y = y;
+        point
+    };
+    // SAFETY: The path sink uses this renderer's factory and closes before the geometry returns.
+    unsafe {
+        let path = target.GetFactory()?.CreatePathGeometry()?;
+        let sink = path.Open()?;
+        sink.BeginFigure(point(left - shoulder, 0.0), D2D1_FIGURE_BEGIN_HOLLOW);
+        sink.AddArc(&D2D1_ARC_SEGMENT {
+            point: point(left, shoulder),
+            size: D2D_SIZE_F {
+                width: shoulder,
+                height: shoulder,
+            },
+            rotationAngle: 0.0,
+            sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+            arcSize: D2D1_ARC_SIZE_SMALL,
+        });
+        sink.AddLine(point(left, height - radius));
+        sink.AddArc(&D2D1_ARC_SEGMENT {
+            point: point(left + radius, height),
+            size: D2D_SIZE_F {
+                width: radius,
+                height: radius,
+            },
+            rotationAngle: 0.0,
+            sweepDirection: D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
+            arcSize: D2D1_ARC_SIZE_SMALL,
+        });
+        sink.AddLine(point(right - radius, height));
+        sink.AddArc(&D2D1_ARC_SEGMENT {
+            point: point(right, height - radius),
+            size: D2D_SIZE_F {
+                width: radius,
+                height: radius,
+            },
+            rotationAngle: 0.0,
+            sweepDirection: D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
+            arcSize: D2D1_ARC_SIZE_SMALL,
+        });
+        sink.AddLine(point(right, shoulder));
+        sink.AddArc(&D2D1_ARC_SEGMENT {
+            point: point(right + shoulder, 0.0),
+            size: D2D_SIZE_F {
+                width: shoulder,
+                height: shoulder,
+            },
+            rotationAngle: 0.0,
+            sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+            arcSize: D2D1_ARC_SIZE_SMALL,
+        });
+        sink.EndFigure(D2D1_FIGURE_END_OPEN);
+        sink.Close()?;
+        Ok(path)
+    }
 }
 
 impl View<'_> {
@@ -335,6 +444,7 @@ impl Renderer {
             let text: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             Ok(Self {
                 icons: icons::Icons::new(&target)?,
+                notch_outline: None,
                 spinner: spin::Spinner::new(&target)?,
                 fonts: r#type::Type::new()?,
                 target,
@@ -417,65 +527,65 @@ impl Renderer {
         }
     }
 
-    fn outline_notch(&self, left: f32, right: f32, height: f32, radius: f32, shoulder: f32) {
+    fn outline_notch(&mut self, shape: NotchShape) {
         let ink = self
             .contrast
             .map_or(NOTCH_OUTLINE, |contrast| contrast.text);
-        let point = |x, y| {
-            let mut point = D2D1_ELLIPSE::default().point;
-            point.X = x;
-            point.Y = y;
-            point
+        if shape.shoulder == 0.0 {
+            // Keep the pill's top stroke inside the surface instead of clipping it at y = 0.
+            let inset = NOTCH_STROKE / 2.0;
+            let rounded = D2D1_ROUNDED_RECT {
+                rect: rect([
+                    shape.left + inset,
+                    inset,
+                    shape.right - inset,
+                    shape.height - inset,
+                ]),
+                radiusX: shape.radius - inset,
+                radiusY: shape.radius - inset,
+            };
+            // SAFETY: The rounded rectangle and brush are valid for the active draw batch.
+            unsafe {
+                self.brush.SetColor(&color(ink));
+                self.target
+                    .DrawRoundedRectangle(&rounded, &self.brush, NOTCH_STROKE, None);
+            }
+            return;
+        }
+        // Reuse the path while the shape is still; rebuild only when its animated geometry changes.
+        if self
+            .notch_outline
+            .as_ref()
+            .is_none_or(|outline| outline.shape != shape)
+        {
+            self.notch_outline = notch_outline_geometry(&self.target, shape)
+                .ok()
+                .map(|geometry| NotchOutline { shape, geometry });
+        }
+        let Some(outline) = &self.notch_outline else {
+            return;
         };
-        // SAFETY: The target and brush belong to this renderer and a draw batch is active.
+        // SAFETY: The cached geometry, brush and target share this renderer and draw batch.
         unsafe {
             self.brush.SetColor(&color(ink));
-            if shoulder > 0.0 {
-                self.shoulder_outline(left - shoulder, shoulder, shoulder);
-                self.shoulder_outline(right + shoulder, -shoulder, shoulder);
-            }
-            if radius > shoulder {
-                self.target.DrawLine(
-                    point(left, shoulder),
-                    point(left, radius),
-                    &self.brush,
-                    1.0,
-                    Some(self.icons.round()),
-                );
-                self.target.DrawLine(
-                    point(right, shoulder),
-                    point(right, radius),
-                    &self.brush,
-                    1.0,
-                    Some(self.icons.round()),
-                );
-            }
-            self.target.PushAxisAlignedClip(
-                &rect([left - 1.0, radius, right + 1.0, height + 1.0]),
-                D2D1_ANTIALIAS_MODE_ALIASED,
+            self.target.DrawGeometry(
+                &outline.geometry,
+                &self.brush,
+                NOTCH_STROKE,
+                Some(self.icons.notch()),
             );
-            let bounds = D2D1_ROUNDED_RECT {
-                rect: rect([left, 0.0, right, height]),
-                radiusX: radius,
-                radiusY: radius,
-            };
-            self.target
-                .DrawRoundedRectangle(&bounds, &self.brush, 1.0, Some(self.icons.round()));
-            self.target.PopAxisAlignedClip();
         }
     }
 
     pub fn draw(&mut self, view: View<'_>) -> Result<()> {
         let scale = 96.0 / view.dpi as f32;
-        let left = view.shape.left as f32 * scale;
-        let right = view.shape.right as f32 * scale;
-        let height = view.shape.bottom as f32 * scale;
-        let radius = view.radius as f32 * scale;
-        let shoulder = if view.dashboard.is_some_and(|d| d.pill()) {
-            0.0
-        } else {
-            SHOULDER as f32
-        };
+        let NotchShape {
+            left,
+            right,
+            height,
+            radius,
+            shoulder,
+        } = view.shape;
         let settled = !view.moving
             && view
                 .dashboard
@@ -500,10 +610,6 @@ impl Renderer {
             self.target.SetDpi(view.dpi as f32, view.dpi as f32);
             self.target.BeginDraw();
             self.target.Clear(None);
-            self.target.PushAxisAlignedClip(
-                &rect([left - shoulder, 0.0, right + shoulder, height]),
-                D2D1_ANTIALIAS_MODE_ALIASED,
-            );
         }
         self.fill_card(
             [left, 0.0, right, height],
@@ -520,12 +626,12 @@ impl Renderer {
             self.shoulder(left - shoulder, shoulder, shoulder);
             self.shoulder(right + shoulder, -shoulder, shoulder);
         }
-        if self.contrast.is_some()
-            || view
-                .dashboard
-                .is_none_or(|dashboard| dashboard.config.display.outline)
-        {
-            self.outline_notch(left, right, height, radius, shoulder);
+        // SAFETY: Clip only the content; the anti-aliased contour extends past these bounds.
+        unsafe {
+            self.target.PushAxisAlignedClip(
+                &rect([left - shoulder, 0.0, right + shoulder, height]),
+                D2D1_ANTIALIAS_MODE_ALIASED,
+            );
         }
         // The shape grows from its center, so the content must not follow its left edge.
         self.shift_content(view.content_left as f32 * scale);
@@ -534,23 +640,27 @@ impl Renderer {
         } else {
             match (view.mode, view.claude) {
                 (NotchMode::Compact, _) => {
+                    let center = (right - left) / 2.0;
+                    let width = right - left;
                     if let Some(snapshot) = view.claude {
-                        self.text([16.0, 7.0, 140.0, 28.0], &view.clock.time, WHITE, false);
+                        self.text([12.0, 7.0, 104.0, 28.0], &view.clock.date, MUTED, false);
+                        self.centered_text(
+                            [center - 40.0, 7.0, center + 40.0, 28.0],
+                            &view.clock.time,
+                            WHITE,
+                            true,
+                        );
+                        let bounds = [center + 50.0, 7.0, width - 12.0, 28.0];
                         if let Some(row) = snapshot.compact {
                             let (label, color) = claude_status(row);
                             self.text(
-                                [170.0, 7.0, 428.0, 28.0],
+                                bounds,
                                 &format!("Claude #{} · {label}", row.number),
                                 color,
                                 false,
                             );
                         } else {
-                            self.text(
-                                [225.0, 7.0, 428.0, 28.0],
-                                "Waiting for Claude events",
-                                MUTED,
-                                false,
-                            );
+                            self.text(bounds, "Waiting for Claude events", MUTED, false);
                         }
                     } else if view.demo_active {
                         self.card([10.0, 5.0, 32.0, 27.0], 5.0, MUSIC);
@@ -558,17 +668,39 @@ impl Renderer {
                         self.text([176.0, 7.0, 244.0, 28.0], &view.clock.time, MUTED, false);
                         self.compact_cards(&view);
                     } else {
-                        self.text([16.0, 7.0, 236.0, 28.0], &view.clock.time, WHITE, false);
+                        self.text([12.0, 7.0, 104.0, 28.0], &view.clock.date, MUTED, false);
+                        self.centered_text(
+                            [center - 40.0, 7.0, center + 40.0, 28.0],
+                            &view.clock.time,
+                            WHITE,
+                            true,
+                        );
                         self.text(
-                            [257.0, 7.0, 421.0, 28.0],
+                            [center + 50.0, 7.0, width - 12.0, 28.0],
                             "No active sessions",
                             MUTED,
                             false,
                         );
                     }
                 }
-                (NotchMode::CompactIdle | NotchMode::CompactMinimal, _) => {
-                    self.text([16.0, 7.0, 204.0, 28.0], &view.clock.time, WHITE, false);
+                (NotchMode::CompactIdle, _) => {
+                    self.text([8.0, 7.0, 84.0, 28.0], &view.clock.date, MUTED, false);
+                    let center = (right - left) / 2.0;
+                    self.centered_text(
+                        [center - 40.0, 7.0, center + 40.0, 28.0],
+                        &view.clock.time,
+                        WHITE,
+                        true,
+                    );
+                }
+                (NotchMode::CompactMinimal, _) => {
+                    let center = (right - left) / 2.0;
+                    self.centered_text(
+                        [center - 40.0, 7.0, center + 40.0, 28.0],
+                        &view.clock.time,
+                        WHITE,
+                        true,
+                    );
                 }
                 (NotchMode::Notice, snapshot) => self.draw_notice(&view, snapshot),
                 (_, _) => self.panel(&view),
@@ -583,11 +715,17 @@ impl Renderer {
             }
         }
         self.shift_content(0.0);
-        // SAFETY: Finish this thread's draw batch before presenting its buffer.
-        unsafe {
-            self.target.PopAxisAlignedClip();
-            self.target.EndDraw(None, None)?;
+        // SAFETY: Match the content clip in this draw batch before stroking the contour.
+        unsafe { self.target.PopAxisAlignedClip() };
+        if self.contrast.is_some()
+            || view
+                .dashboard
+                .is_none_or(|dashboard| dashboard.config.display.outline)
+        {
+            self.outline_notch(view.shape);
         }
+        // SAFETY: Finish this thread's draw batch before presenting its buffer.
+        unsafe { self.target.EndDraw(None, None)? };
         // Sprites and painted copies share one phase. Overlap them for a moment rather than
         // leave a gap when the view settles or starts to move.
         if settled {
@@ -1634,12 +1772,8 @@ pub(crate) fn panel_footer_top(mode: NotchMode) -> f32 {
 /// Fixed window and buffer size, with room for the spring to overshoot.
 pub fn canvas_size(dpi: u32) -> (i32, i32) {
     let (width, height, margin) = notch_dimensions(NotchMode::Panel(MAX_PANEL_HEIGHT), dpi);
-    (width + margin + 2 * shoulder(dpi), height + margin)
-}
-
-/// Width in pixels of the curve beside the notch.
-pub fn shoulder(dpi: u32) -> i32 {
-    (SHOULDER * f64::from(dpi) / 96.0).round() as i32
+    let shoulder = (SHOULDER * f64::from(dpi) / 96.0).round() as i32;
+    (width + margin + 2 * shoulder, height + margin)
 }
 
 fn bind_back_buffer(target: &ID2D1DeviceContext, swap_chain: &IDXGISwapChain1) -> Result<()> {
