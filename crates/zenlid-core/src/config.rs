@@ -36,6 +36,7 @@ section!(Config {
     claude: Claude = Claude::default(),
     tabs: Tabs = Tabs::default(),
     audio: Audio = Audio::default(),
+    timer: Timer = Timer::default(),
     #[serde(skip)]
     recovered: bool = false,
 });
@@ -97,6 +98,10 @@ section!(Audio {
     online_lyrics: bool = false,
 });
 
+section!(Timer {
+    enabled: bool = true,
+});
+
 fn invalid(reason: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, reason)
 }
@@ -122,6 +127,7 @@ impl Config {
             };
             config.agents.enabled = false;
             config.audio.enabled = false;
+            config.timer.enabled = false;
             config.claude.enabled = false;
             return Ok(config);
         }

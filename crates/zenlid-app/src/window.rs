@@ -140,6 +140,7 @@ enum Target {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WheelTarget {
     Volume,
+    Timer,
     Sessions,
     ClaudePages,
     Tabs,
@@ -509,7 +510,7 @@ impl Notch {
             return if self.listening.get() {
                 d.borrow().deadline(self.tracking_mouse.get())
             } else {
-                None
+                d.borrow().timer_deadline()
             };
         }
         let snapshot = self.claude.get()?;
@@ -564,7 +565,7 @@ impl Notch {
             && self.sessions.get().priority().is_none()
             && match self.page.get() {
                 Page::Agents => self.claude.get().is_none_or(|snapshot| snapshot.total == 0),
-                Page::Music => self
+                Page::Music | Page::Timer => self
                     .claude
                     .get()
                     .is_none_or(|snapshot| snapshot.waiting == 0),
@@ -1267,7 +1268,7 @@ impl Notch {
             WheelTarget::Tabs if steps % 2 != 0 => {
                 self.page.set(match self.page.get() {
                     Page::Agents => Page::Music,
-                    Page::Music => Page::Agents,
+                    Page::Music | Page::Timer => Page::Agents,
                 });
                 // SAFETY: The live panel is owned by the message thread.
                 unsafe {

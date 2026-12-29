@@ -28,7 +28,7 @@ impl Type {
         })
     }
 
-    fn format(&self, key: Key) -> Result<IDWriteTextFormat> {
+    pub(super) fn format(&self, key: Key) -> Result<IDWriteTextFormat> {
         if let Some((_, format)) = self.formats.borrow().iter().find(|(k, _)| *k == key) {
             return Ok(format.clone());
         }

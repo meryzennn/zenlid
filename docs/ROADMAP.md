@@ -41,7 +41,7 @@ Kirim versi uji hanya dengan halaman yang berfungsi. Target keluar mengikuti PRD
 | ID | Hasil kerja | Kondisi sebelum ditampilkan |
 | --- | --- | --- |
 | B1 | Lirik dari sumber yang mengizinkan dan offset | Pengaturan jaringan, atribusi, izin penggunaan sumber dan M03 |
-| B2 | Pomodoro dan countdown | Pemulihan setelah tidur dan F01 |
+| B2 | Pomodoro dan countdown. Countdown sudah dikerjakan lebih awal atas arahan pemilik (K28); Pomodoro belum | Pemulihan setelah tidur dan F01 |
 | B3 | Shelf | Uji lintas aplikasi dan F02 |
 | B4 | System | Pengukuran hanya ketika terlihat dan F03 |
 | B5 | Weather | Pilihan lokasi, atribusi dan F04 |

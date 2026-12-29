@@ -2,7 +2,7 @@ use crate::{
     media::{MediaCommand, MediaSnapshot},
     quota::{QuotaCommand, QuotaUpdate},
     render::Page,
-    runtime::{Change, Command, Diagnostics, Runtime, unix_now},
+    runtime::{Change, Command, Diagnostics, Runtime, unix_ms, unix_now},
     transcripts::UsageSnapshot,
 };
 use std::{
@@ -11,7 +11,9 @@ use std::{
 };
 use zenlid_core::{
     CARD_TRANSITION_MS, ClaudeRow, ClaudeSessions, ClaudeSnapshot, ClaudeStatus, LimitAlertKind,
-    LimitWindow, Meter, NotchMode, Notice, NoticeQueue, SessionNotice, card_frame, config::Config,
+    LimitWindow, Meter, NotchMode, Notice, NoticeQueue, SessionNotice, card_frame,
+    config::Config,
+    timer::{Countdown, PRESETS},
 };
 use zenlid_hook::pipe::LiveEvent;
 
@@ -29,6 +31,17 @@ pub enum Action {
     Refresh,
     Settings,
     Player(u64, Control),
+    Timer(TimerControl),
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TimerControl {
+    /// Choose a length in minutes.
+    Set(u32),
+    /// Change the length by minutes.
+    Step(i32),
+    /// Start, pause or resume.
+    Toggle,
+    Reset,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Control {
@@ -49,6 +62,17 @@ pub const TRANSPORT: [(Control, f32); 5] = [
     (Control::Toggle, 270.0),
     (Control::Next, 338.0),
     (Control::Repeat, 406.0),
+];
+/// Buttons of the Timer page. Only `Toggle` keeps its place in every state.
+const TIMER_BUTTONS: [(TimerControl, [f32; 4]); 8] = [
+    (TimerControl::Set(PRESETS[0]), [179.0, 92.0, 237.0, 120.0]),
+    (TimerControl::Set(PRESETS[1]), [244.0, 92.0, 302.0, 120.0]),
+    (TimerControl::Set(PRESETS[2]), [309.0, 92.0, 367.0, 120.0]),
+    (TimerControl::Set(PRESETS[3]), [374.0, 92.0, 432.0, 120.0]),
+    (TimerControl::Toggle, [179.0, 133.0, 284.0, 163.0]),
+    (TimerControl::Step(-1), [292.0, 133.0, 336.0, 163.0]),
+    (TimerControl::Step(1), [344.0, 133.0, 388.0, 163.0]),
+    (TimerControl::Reset, [292.0, 133.0, 367.0, 163.0]),
 ];
 const TRANSPORT_Y: std::ops::Range<f32> = 171.0..215.0;
 pub const TIMELINE: std::ops::Range<f32> = 74.0..458.0;
@@ -195,6 +219,8 @@ pub struct Dashboard {
     pub audio: MediaSnapshot,
     pub seek: Option<f64>,
     pub paused: Option<Instant>,
+    pub timer: Countdown,
+    timer_tick: Option<Instant>,
     pub slide: Option<(Page, Instant)>,
     pub rotation: Option<(u64, Instant)>,
     pub readable: Option<u64>,
@@ -218,6 +244,7 @@ fn enabled(config: &Config, notice: &Notice) -> bool {
         Notice::Session(SessionNotice::Failed { .. }) => n.failed,
         Notice::Limit(a) if a.kind == LimitAlertKind::Reset => n.reset,
         Notice::Limit(_) => n.limit,
+        Notice::Timer(_) => config.timer.enabled,
     }
 }
 
@@ -251,25 +278,66 @@ impl Dashboard {
         self.config.display.style == "pill"
     }
     pub fn page_enabled(&self, page: Page) -> bool {
-        let (id, on) = match page {
-            Page::Agents => ("agents", self.config.agents.enabled),
-            Page::Music => ("music", self.config.audio.enabled),
+        let on = match page {
+            Page::Agents => self.config.agents.enabled,
+            Page::Music => self.config.audio.enabled,
+            Page::Timer => self.config.timer.enabled,
         };
-        on && !self.config.tabs.hidden.iter().any(|s| s == id)
+        on && !self.config.tabs.hidden.iter().any(|s| s == page.id())
     }
     pub fn tabs(&self) -> impl Iterator<Item = Page> + '_ {
-        let mut pages = [Page::Agents, Page::Music];
-        if self
-            .config
-            .tabs
-            .order
-            .iter()
-            .find(|s| matches!(s.as_str(), "music" | "agents"))
-            .is_some_and(|s| s == "music")
-        {
-            pages.reverse();
-        }
+        let order = &self.config.tabs.order;
+        let mut pages = [Page::Agents, Page::Music, Page::Timer];
+        pages.sort_by_key(|p| {
+            order
+                .iter()
+                .position(|s| s == p.id())
+                .unwrap_or(order.len())
+        });
         pages.into_iter().filter(|p| self.page_enabled(*p))
+    }
+    /// The page that many tabs away, going around at both ends.
+    pub fn neighbor(&self, page: Page, steps: i32) -> Option<Page> {
+        let at = self.tabs().position(|p| p == page)? as i32;
+        let next = (at + steps).rem_euclid(self.tabs().count() as i32);
+        self.tabs().nth(next as usize).filter(|p| *p != page)
+    }
+    /// What the left side of the closed notch shows instead of the clock.
+    pub fn left(&self) -> Option<Page> {
+        if self.page_enabled(Page::Music) && !self.audio.app.is_empty() {
+            Some(Page::Music)
+        } else {
+            self.timing().then_some(Page::Timer)
+        }
+    }
+    /// Whether a countdown is running or paused.
+    pub fn timing(&self) -> bool {
+        self.page_enabled(Page::Timer) && self.timer.active()
+    }
+    pub fn timer_buttons(&self) -> impl Iterator<Item = (TimerControl, [f32; 4])> {
+        let active = self.timer.active();
+        TIMER_BUTTONS.into_iter().filter(move |(c, _)| match c {
+            TimerControl::Toggle => true,
+            TimerControl::Reset => active,
+            TimerControl::Set(_) | TimerControl::Step(_) => !active,
+        })
+    }
+    pub fn timer_control(&mut self, control: TimerControl) {
+        match control {
+            TimerControl::Set(minutes) => self.timer.set_minutes(minutes),
+            TimerControl::Step(steps) => self
+                .timer
+                .set_minutes(self.timer.minutes().saturating_add_signed(steps)),
+            TimerControl::Toggle => self.timer.toggle(unix_ms()),
+            TimerControl::Reset => self.timer.reset(),
+        }
+        if matches!(control, TimerControl::Toggle | TimerControl::Reset) {
+            self.send(Command::SaveTimer(self.timer));
+        }
+    }
+    /// The countdown keeps going behind fullscreen apps and on a dark display.
+    pub fn timer_deadline(&self) -> Option<Instant> {
+        self.timer_tick
     }
     pub fn page(&self, page: Page) -> Page {
         if self.page_enabled(page) {
@@ -279,9 +347,9 @@ impl Dashboard {
         }
     }
     pub fn compact_mode(&self) -> NotchMode {
-        let media = self.page_enabled(Page::Music) && !self.audio.app.is_empty();
         if self.paused.is_none()
-            && (media || (self.page_enabled(Page::Agents) && self.working_rows().next().is_some()))
+            && (self.left().is_some()
+                || (self.page_enabled(Page::Agents) && self.working_rows().next().is_some()))
         {
             NotchMode::Compact
         } else {
@@ -296,6 +364,7 @@ impl Dashboard {
             && (self.notice.is_some()
                 || self.snapshot.waiting != 0
                 || (self.page_enabled(Page::Music) && self.audio.playing)
+                || (self.page_enabled(Page::Timer) && self.timer.running())
                 || (self.page_enabled(Page::Agents) && self.working_rows().next().is_some()));
         let minutes = self.config.general.hide_when_idle_minutes;
         (!busy && minutes != 0).then(|| Duration::from_secs(u64::from(minutes) * 60))
@@ -311,6 +380,7 @@ impl Dashboard {
             }
             Page::Agents if self.showing_detail() => 304.0,
             Page::Agents => 218.0 + self.visible_rows() as f32 * ROW,
+            Page::Timer => 262.0,
             Page::Music if self.audio.app.is_empty() => 234.0,
             Page::Music => 280.0,
         };
@@ -492,12 +562,16 @@ impl Dashboard {
         if !enabled(&self.config, &notice) {
             return;
         }
-        if visible && self.paused.is_none() && self.config.general.sounds {
-            self.send(Command::Sound);
+        // A timer has to be heard even while something covers the notch.
+        let timer = matches!(notice, Notice::Timer(_));
+        if (visible || timer) && self.paused.is_none() && self.config.general.sounds {
+            self.send(if timer {
+                Command::Chime
+            } else {
+                Command::Sound
+            });
         }
-        if (visible && self.paused.is_none())
-            || matches!(notice, Notice::Session(SessionNotice::Permission { .. }))
-        {
+        if (visible && self.paused.is_none()) || notice.waits() {
             self.queue.push(notice);
         }
     }
@@ -520,7 +594,7 @@ impl Dashboard {
                     }
                     if self.connected != online {
                         self.sessions = ClaudeSessions::default();
-                        self.queue = NoticeQueue::default();
+                        self.queue.retain(|n| matches!(n, Notice::Timer(_)));
                         self.notice = None;
                         self.limits = QuotaUpdate::default();
                         self.usage = UsageSnapshot::default();
@@ -538,6 +612,9 @@ impl Dashboard {
                     self.sessions
                         .set_done_minimum(self.config.claude.done_min_seconds);
                     self.queue.retain(|n| enabled(&self.config, n));
+                    if !self.config.timer.enabled && self.timer.active() {
+                        self.timer_control(TimerControl::Reset);
+                    }
                     self.project(Instant::now());
                 }
                 Change::Hook(LiveEvent::Hook(bytes), at) if self.connected => {
@@ -600,6 +677,9 @@ impl Dashboard {
                     }
                     self.audio = m;
                 }
+                Change::Timer(timer) if self.config.timer.enabled && !self.timer.active() => {
+                    self.timer = timer;
+                }
                 Change::Error(e) => self.status = e,
                 _ => continue,
             }
@@ -621,8 +701,7 @@ impl Dashboard {
         self.project(now);
     }
     pub fn discard_transient(&mut self) {
-        self.queue
-            .retain(|n| matches!(n, Notice::Session(SessionNotice::Permission { .. })));
+        self.queue.retain(Notice::waits);
     }
     pub fn update(&mut self, now: Instant, mode: NotchMode, hover: bool, animate: bool) {
         self.fx.enabled = animate;
@@ -656,7 +735,15 @@ impl Dashboard {
             }
             self.next_tick = None;
         }
-        let mut current = self.queue.current(&self.sessions, now, hover).cloned();
+        let wall = unix_ms();
+        if self.timer.finish(wall) {
+            self.send(Command::SaveTimer(self.timer));
+            self.notify(Notice::Timer(self.timer.minutes()), false);
+        }
+        self.timer_tick = self.timer.next_change(wall).map(|left| now + left);
+        // A paused notch shows no banner, so its time must not run out unseen.
+        let held = hover || self.paused.is_some();
+        let mut current = self.queue.current(&self.sessions, now, held).cloned();
         // A child request can finish while another child of the same session is still waiting.
         // Bind the click and label to the oldest remaining request, not its original queue slot.
         if let Some(Notice::Session(SessionNotice::Permission { session, tool })) = &mut current
@@ -726,6 +813,7 @@ impl Dashboard {
     pub fn deadline(&self, hover: bool) -> Option<Instant> {
         [
             self.paused,
+            self.timer_tick,
             self.next_rotation,
             self.next_tick,
             self.snapshot.next_change,
@@ -776,16 +864,17 @@ impl Dashboard {
             if mode == NotchMode::CompactIdle {
                 return Some(Action::Page(self.page(page)));
             }
-            return Some(if x < 246.0 && self.page_enabled(Page::Music) {
-                Action::Page(Page::Music)
-            } else {
-                Action::Open(self.readable)
-            });
+            let left = self
+                .left()
+                .or(self.page_enabled(Page::Music).then_some(Page::Music))
+                .filter(|_| x < 246.0);
+            return Some(left.map_or(Action::Open(self.readable), Action::Page));
         }
         let footer = crate::render::panel_footer_top(mode);
         if (footer..footer + 36.0).contains(&y) {
             if !(54.0..486.0).contains(&x) {
-                return self.tabs().find(|p| *p != page).map(Action::Turn);
+                let step = if x < 54.0 { -1 } else { 1 };
+                return self.neighbor(page, step).map(Action::Turn);
             }
             let (left, width) = self.nav();
             let x = x - left;
@@ -835,6 +924,11 @@ impl Dashboard {
                 let row = self.others().nth(self.offset + index)?;
                 return Some(Action::Select(row.number));
             }
+        } else if page == Page::Timer {
+            return self
+                .timer_buttons()
+                .find(|(_, [l, t, r, b])| (*l..*r).contains(&x) && (*t..*b).contains(&y))
+                .map(|(control, _)| Action::Timer(control));
         } else {
             let control = if (134.0..162.0).contains(&y)
                 && (TIMELINE.start - 6.0..TIMELINE.end + 6.0).contains(&x)
@@ -1070,6 +1164,91 @@ mod tests {
         assert_eq!(d.idle_after(), None);
     }
 
+    /// A countdown that ended while nobody was looking.
+    fn overdue() -> Countdown {
+        Countdown::from_json(br#"{"minutes":5,"phase":{"running":{"ends_at":1}}}"#).unwrap()
+    }
+
+    #[test]
+    fn a_running_timer_takes_the_clock_but_leaves_music_in_place() {
+        let mut d = Dashboard::default();
+        let at = |d: &Dashboard| d.target(NotchMode::Compact, Page::Agents, 60.0, 16.0);
+        assert_eq!(d.left(), None);
+        d.timer_control(TimerControl::Toggle);
+        assert_eq!(d.left(), Some(Page::Timer));
+        assert_eq!(d.compact_mode(), NotchMode::Compact);
+        assert_eq!(d.idle_after(), None);
+        assert!(matches!(at(&d), Some(Action::Page(Page::Timer))));
+        d.audio.app = "Player".into();
+        assert!(matches!(at(&d), Some(Action::Page(Page::Music))));
+        d.audio.app.clear();
+        d.timer_control(TimerControl::Toggle);
+        assert_eq!(d.left(), Some(Page::Timer));
+        assert!(d.idle_after().is_some());
+        d.config.timer.enabled = false;
+        assert_eq!(d.left(), None);
+    }
+
+    #[test]
+    fn a_finished_timer_waits_until_the_notch_can_show_it() {
+        let now = Instant::now();
+        let mut d = Dashboard {
+            timer: overdue(),
+            paused: Some(now + Duration::from_secs(60)),
+            ..Dashboard::default()
+        };
+        d.update(now, NotchMode::CompactIdle, false, false);
+        assert!(!d.timer.active() && d.timer_deadline().is_none());
+        d.discard_transient();
+        d.update(
+            now + Duration::from_secs(30),
+            NotchMode::CompactIdle,
+            false,
+            false,
+        );
+        assert!(!d.banner());
+        d.update(
+            now + Duration::from_secs(61),
+            NotchMode::CompactIdle,
+            false,
+            true,
+        );
+        assert!(d.banner() && d.notice == Some(Notice::Timer(5)));
+        d.update(
+            now + Duration::from_secs(68),
+            NotchMode::Notice,
+            false,
+            true,
+        );
+        assert_eq!(d.notice, None);
+    }
+
+    #[test]
+    fn timer_buttons_follow_its_state_and_tabs_go_around() {
+        let mut d = Dashboard::default();
+        let at = |d: &Dashboard, x, y| d.target(d.panel(Page::Timer), Page::Timer, x, y);
+        assert!(matches!(
+            at(&d, 330.0, 105.0),
+            Some(Action::Timer(TimerControl::Set(10)))
+        ));
+        d.timer_control(TimerControl::Set(1));
+        d.timer_control(TimerControl::Step(-1));
+        assert_eq!(d.timer.minutes(), 1);
+        d.timer_control(TimerControl::Toggle);
+        assert!(at(&d, 330.0, 105.0).is_none());
+        assert!(matches!(
+            at(&d, 330.0, 148.0),
+            Some(Action::Timer(TimerControl::Reset))
+        ));
+        assert_eq!(d.neighbor(Page::Agents, -1), Some(Page::Timer));
+        assert_eq!(d.neighbor(Page::Timer, 1), Some(Page::Agents));
+        d.config.tabs.order = vec!["timer".into(), "music".into()];
+        assert!(d.tabs().eq([Page::Timer, Page::Music, Page::Agents]));
+        d.config.audio.enabled = false;
+        d.config.agents.enabled = false;
+        assert_eq!(d.neighbor(Page::Timer, 1), None);
+    }
+
     #[test]
     fn music_source_label_behaves_like_switch_only_with_multiple_sources() {
         let mut d = Dashboard::default();
@@ -1120,6 +1299,8 @@ mod tests {
         d.config.audio.enabled = false;
         assert!(d.page(Page::Music) == Page::Agents);
         d.config.agents.enabled = false;
+        assert!(d.page(Page::Music) == Page::Timer);
+        d.config.timer.enabled = false;
         assert!(matches!(
             d.target(NotchMode::Compact, Page::Agents, 20.0, 16.0),
             Some(Action::Settings)

@@ -30,7 +30,7 @@ Impor SVG per layar ke editor vektor seperti Inkscape, Penpot atau Figma. Untuk 
 | [04 Detail Claude](design/frames/04-detail.svg) | 540 × 304 | Token sesi, limit akun, reset dan estimasi hari ini | v0.1 bersyarat |
 | [05 Music](design/frames/05-music.svg) | 540 × 280 | Contoh cover, identitas pemutar, timeline, kontrol | v0.1 |
 | [06 Lirik](design/frames/06-lyrics.svg) | 540 × 280 | Tiga baris, sorot baris aktif, materi lokal | v0.5 |
-| [07 Timer](design/frames/07-timer.svg) | 540 × 262 | Fase, sisa waktu dan status jeda | v0.5 |
+| [07 Timer](design/frames/07-timer.svg) | 540 × 262 | Fase, sisa waktu dan status jeda | Hitung mundur sudah ada (K28). Fase Pomodoro v0.5 |
 | [08 Shelf](design/frames/08-shelf.svg) | 540 × 262 | Area lepas file dan penjelasan lokasi asli | v0.5 |
 | [09 Tasks](design/frames/09-tasks.svg) | 540 × 282 | Penghitung selesai hari ini dan centang tugas | v1.0 |
 | [10 System](design/frames/10-system.svg) | 540 × 282 | CPU, memori, GPU, disk seluruh PC | v0.5 |

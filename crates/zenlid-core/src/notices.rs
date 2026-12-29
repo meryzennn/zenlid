@@ -11,14 +11,25 @@ const QUEUE_LIMIT: usize = 64;
 pub enum Notice {
     Session(SessionNotice),
     Limit(LimitAlert),
+    /// A finished countdown and its length in minutes.
+    Timer(u32),
 }
 
 impl Notice {
-    /// Permission, failure, threshold, completion, then recovery.
+    /// Whether this waits for a hidden notch instead of being dropped.
+    #[must_use]
+    pub fn waits(&self) -> bool {
+        matches!(
+            self,
+            Self::Session(SessionNotice::Permission { .. }) | Self::Timer(_)
+        )
+    }
+
+    /// Permission, failure or finished timer, threshold, completion, then recovery.
     fn rank(&self) -> u8 {
         match self {
             Self::Session(SessionNotice::Permission { .. }) => 0,
-            Self::Session(SessionNotice::Failed { .. }) => 1,
+            Self::Session(SessionNotice::Failed { .. }) | Self::Timer(_) => 1,
             Self::Limit(alert) if alert.kind != LimitAlertKind::Reset => 2,
             Self::Session(SessionNotice::Done { .. }) => 3,
             Self::Limit(_) => 4,

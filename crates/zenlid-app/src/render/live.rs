@@ -1,5 +1,6 @@
 use super::{
     icons::Icon,
+    timer::TIMER,
     r#type::Anchor::{End, Middle, Start},
     *,
 };
@@ -87,24 +88,7 @@ fn remaining(reset: Option<i64>, now: i64) -> String {
     }
 }
 fn local_reset(reset: i64) -> Option<String> {
-    use windows::Win32::{
-        Foundation::{FILETIME, SYSTEMTIME},
-        System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTimeEx},
-    };
-    let ticks = u64::try_from(reset.checked_add(11_644_473_600)?)
-        .ok()?
-        .checked_mul(10_000_000)?;
-    let file = FILETIME {
-        dwLowDateTime: ticks as u32,
-        dwHighDateTime: (ticks >> 32) as u32,
-    };
-    let mut utc = SYSTEMTIME::default();
-    let mut local = SYSTEMTIME::default();
-    // SAFETY: Each output is a distinct initialized value. Windows supplies the current zone.
-    unsafe {
-        FileTimeToSystemTime(&file, &mut utc).ok()?;
-        SystemTimeToTzSpecificLocalTimeEx(None, &utc, &mut local).ok()?;
-    }
+    let local = crate::clock::local_time(reset)?;
     let day = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][local.wDayOfWeek as usize];
     Some(format!("{day} {:02}:{:02}", local.wHour, local.wMinute))
 }
@@ -174,6 +158,12 @@ fn announcement(d: &Dashboard, notice: &Notice) -> Announcement {
                 tone,
             )
         }
+        Notice::Timer(minutes) => (
+            "Time's up".into(),
+            format!("{minutes} min timer"),
+            "Open",
+            TIMER,
+        ),
     };
     Announcement {
         title,
@@ -278,6 +268,8 @@ impl Renderer {
             "Zenlid".into()
         } else if v.page == Page::Music {
             "Music".into()
+        } else if v.page == Page::Timer {
+            "Timer".into()
         } else {
             format!(
                 "Agents  ·  {}{}",
@@ -313,7 +305,8 @@ impl Renderer {
         if let Some((from, start)) = d.slide {
             let t = (v.now.saturating_duration_since(start).as_secs_f32() / SLIDE.as_secs_f32())
                 .min(1.0);
-            let dir = if d.tabs().next() == Some(from) {
+            let place = |page| d.tabs().position(|p| p == page);
+            let dir = if place(from) < place(v.page) {
                 1.0
             } else {
                 -1.0
@@ -352,11 +345,12 @@ impl Renderer {
     fn navigation(&self, v: &View<'_>, d: &Dashboard, y: f32) {
         let center = y + 18.0;
         // The arrows only show up when the pointer looks for them.
-        for page in d.tabs().filter(|p| *p != v.page) {
-            let hot = d.fx.hover(Action::Turn(page), v.now);
+        for (icon, step, x) in [(Icon::Left, -1, 28.0), (Icon::Right, 1, 512.0)] {
+            let hot = d
+                .neighbor(v.page, step)
+                .map_or(0.0, |page| d.fx.hover(Action::Turn(page), v.now));
             if hot > 0.0 {
-                self.icon(Icon::Left, [28.0, center], 17.0, self.ink(MUTED), hot);
-                self.icon(Icon::Right, [512.0, center], 17.0, self.ink(MUTED), hot);
+                self.icon(icon, [x, center], 17.0, self.ink(MUTED), hot);
             }
         }
         let (left, width) = d.nav();
@@ -366,6 +360,7 @@ impl Renderer {
             let (icon, accent) = match page {
                 Page::Agents => (Icon::Agents, ACCENT),
                 Page::Music => (Icon::Music, MUSIC),
+                Page::Timer => (Icon::Timer, TIMER),
             };
             let bounds = [x, y + 3.0, x + 36.0, y + 33.0];
             let color = if page == v.page {
@@ -403,7 +398,10 @@ impl Renderer {
 
     fn live_compact(&mut self, v: &View<'_>, d: &Dashboard) {
         let (id, frame) = d.frame(v.now);
-        if !d.audio.app.is_empty() && d.page_enabled(Page::Music) && d.paused.is_none() {
+        let left = d.left().filter(|_| d.paused.is_none());
+        if left == Some(Page::Timer) {
+            self.timer_compact(d);
+        } else if left == Some(Page::Music) {
             let m = &d.audio;
             self.cover(d, v.now, 12.0, 5.0, 22.0);
             self.equalizer([43.0, 16.0], GOOD, m.playing);
@@ -424,6 +422,9 @@ impl Renderer {
                     s.write([x, 21.0], 242.0 - x, &artist, (12.0, 500, MUTED), Start);
                 }
             });
+            if d.timing() {
+                self.timer_line(d);
+            }
         } else {
             let project = id
                 .filter(|_| d.config.agents.show_project_names)
@@ -519,6 +520,8 @@ impl Renderer {
             );
         } else if page == Page::Music {
             self.music(v, d);
+        } else if page == Page::Timer {
+            self.timer(v, d);
         } else if d.idle() {
             self.ring([270.0, 83.0], 15.0, MUTED, false);
             let hint = "Activity appears when a connected agent starts work.";

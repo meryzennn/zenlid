@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    dashboard::{SLIDE, TIMELINE},
+    dashboard::{SLIDE, TIMELINE, TimerControl},
     media::MediaCommand,
     quota::QuotaCommand,
 };
@@ -44,7 +44,8 @@ impl Notch {
             d.update(
                 Instant::now(),
                 self.mode.get(),
-                self.tracking_mouse.get(),
+                // A notice that nobody can see yet keeps its full time.
+                self.tracking_mouse.get() || !self.listening.get(),
                 self.animate.get() && !self.hidden.get(),
             );
             old != (
@@ -167,7 +168,7 @@ impl Notch {
                 return self.navigate(hwnd, Page::Agents);
             }
             Action::Banner(id) => {
-                {
+                let page = {
                     let mut d = cell.borrow_mut();
                     if id != d.banner_id {
                         return Ok(());
@@ -184,9 +185,15 @@ impl Notch {
                             d.front = Some(session);
                         }
                     }
-                }
-                return self.navigate(hwnd, Page::Agents);
+                    if matches!(d.notice, Some(zenlid_core::Notice::Timer(_))) {
+                        Page::Timer
+                    } else {
+                        Page::Agents
+                    }
+                };
+                return self.navigate(hwnd, page);
             }
+            Action::Timer(control) => cell.borrow_mut().timer_control(control),
             Action::Select(id) => cell.borrow_mut().select(id, false),
             Action::Pin(id) => cell.borrow_mut().select(id, true),
             Action::List(steps) => cell.borrow_mut().list_step(steps),
@@ -286,6 +293,8 @@ impl Notch {
             WheelTarget::Volume
         } else if mode.is_panel() && cell.borrow().over_list(self.page.get(), y) {
             WheelTarget::ClaudePages
+        } else if mode.is_panel() && self.page.get() == Page::Timer && x < 160.0 && y < 200.0 {
+            WheelTarget::Timer
         } else if mode == NotchMode::Compact && x >= 246.0 {
             WheelTarget::Sessions
         } else if mode.is_panel() {
@@ -309,14 +318,14 @@ impl Notch {
                 }
             }
             WheelTarget::ClaudePages => cell.borrow_mut().list_step(steps),
+            WheelTarget::Timer => cell.borrow_mut().timer_control(TimerControl::Step(-steps)),
             WheelTarget::Sessions => cell.borrow_mut().step(steps, now, false),
-            WheelTarget::Tabs if steps % 2 != 0 => {
-                let next = cell.borrow().tabs().find(|p| *p != self.page.get());
+            WheelTarget::Tabs => {
+                let next = cell.borrow().neighbor(self.page.get(), steps);
                 if let Some(page) = next {
                     return self.navigate(hwnd, page);
                 }
             }
-            _ => {}
         }
         self.update_live(hwnd, false)
     }

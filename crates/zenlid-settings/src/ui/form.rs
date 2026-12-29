@@ -20,7 +20,8 @@ pub const CLAUDE: i32 = 12;
 pub const ALERTS: i32 = 13;
 pub const DISPLAY: i32 = 14;
 pub const MUSIC: i32 = 15;
-pub const ABOUT: i32 = 16;
+pub const TIMER: i32 = 16;
+pub const ABOUT: i32 = 17;
 pub const HEADING: i32 = 21;
 pub const MESSAGE: i32 = 22;
 pub const SAVE: i32 = 23;
@@ -61,6 +62,7 @@ const IGNORE: i32 = 62;
 pub const LOGS: i32 = 63;
 pub const RELEASES: i32 = 64;
 const IDLE: i32 = 65;
+const COUNTDOWN: i32 = 66;
 
 /// Supporting text inside a card, and its label above the card.
 pub const HINT: i32 = -1;
@@ -119,6 +121,7 @@ const CONTROLS: &[Spec] = &[
     (0, CLAUDE, Button, [10, 138, 172, 30], "Claude Code"),
     (0, ALERTS, Button, [10, 170, 172, 30], "Alerts"),
     (0, MUSIC, Button, [10, 202, 172, 30], "Music"),
+    (0, TIMER, Button, [10, 234, 172, 30], "Timer"),
     (0, ABOUT, Button, [10, 508, 172, 30], "About"),
     (0, HEADING, Label, [214, 20, 418, 26], "General"),
 
@@ -201,6 +204,9 @@ const CONTROLS: &[Spec] = &[
     (MUSIC, HINT, Value, [362, 221, 256, 20], "One app name or ID per line"),
     (MUSIC, IGNORE, List, [228, 248, 390, 158], ""),
 
+    (TIMER, SECTION, Label, section(64), "Countdown"),
+    (TIMER, COUNTDOWN, Toggle, row(82, 48), "Show Timer\nTurning this off also stops a running timer"),
+
     (ABOUT, SECTION, Label, section(64), "Application"),
     (ABOUT, 0, Label, [228, 95, 210, 20], "Zenlid for Windows"),
     (ABOUT, 0, Value, [460, 95, 158, 20], env!("CARGO_PKG_VERSION")),
@@ -236,6 +242,7 @@ const GROUPS: &[Group] = &[
     (DISPLAY, 200, 354, &[]),
     (MUSIC, 82, 178, &[130]),
     (MUSIC, 208, 420, &[]),
+    (TIMER, 82, 130, &[]),
     (ABOUT, 82, 187, &[]),
     (ABOUT, 218, 371, &[]),
 ];
@@ -440,6 +447,7 @@ impl Form {
             (RESET, notify.reset),
             (AUDIO, cfg.audio.enabled),
             (ARTWORK, cfg.audio.show_artwork),
+            (COUNTDOWN, cfg.timer.enabled),
         ] {
             send(self.handle(id), BM_SETCHECK, usize::from(checked), 0);
         }
@@ -563,6 +571,7 @@ impl Form {
         cfg.display.offset_top = number(OFFSET, "Distance from top", 0, 120)?;
         cfg.audio.enabled = self.checked(AUDIO);
         cfg.audio.show_artwork = self.checked(ARTWORK);
+        cfg.timer.enabled = self.checked(COUNTDOWN);
         cfg.audio.ignored_apps = self
             .text(IGNORE)
             .lines()

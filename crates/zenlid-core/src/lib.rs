@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod chime;
 mod claude;
 pub mod claude_settings;
 pub mod config;
@@ -11,6 +12,7 @@ pub mod icons;
 mod limits;
 mod motion;
 mod notices;
+pub mod timer;
 pub mod tokens;
 
 pub use claude::{

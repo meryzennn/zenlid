@@ -1,9 +1,13 @@
 use windows::{
     Win32::{
+        Foundation::{FILETIME, SYSTEMTIME},
         Globalization::{
             ENUM_DATE_FORMATS_FLAGS, GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS,
         },
-        System::SystemInformation::GetLocalTime,
+        System::{
+            SystemInformation::GetLocalTime,
+            Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTimeEx},
+        },
     },
     core::{PCWSTR, w},
 };
@@ -17,10 +21,9 @@ pub struct Clock {
 impl Clock {
     pub fn read() -> (Self, u32) {
         let mut date = [0; 48];
-        let mut time = [0; 48];
-        // SAFETY: The time is returned by value. The two writable arrays remain
-        // alive for the formatting calls, and the fixed format is NUL-terminated.
-        let (local, date_chars, time_chars) = unsafe {
+        // SAFETY: The time is returned by value. The writable array remains alive
+        // for the formatting call, and the fixed format is NUL-terminated.
+        let (local, date_chars) = unsafe {
             let local = GetLocalTime();
             let date_chars = GetDateFormatEx(
                 w!("en-US"),
@@ -30,26 +33,56 @@ impl Clock {
                 Some(&mut date),
                 PCWSTR::null(),
             );
-            let time_chars = GetTimeFormatEx(
-                PCWSTR::null(),
-                TIME_NOSECONDS,
-                Some(&local),
-                PCWSTR::null(),
-                Some(&mut time),
-            );
-            (local, date_chars, time_chars)
+            (local, date_chars)
         };
         let date = String::from_utf16_lossy(&date[..(date_chars - 1).max(0) as usize]);
-        let time = if time_chars > 1 {
-            String::from_utf16_lossy(&time[..time_chars as usize - 1])
-        } else {
-            format!("{:02}:{:02}", local.wHour, local.wMinute)
-        };
         (
-            Self { date, time },
+            Self {
+                date,
+                time: label(&local),
+            },
             next_minute_ms(local.wSecond, local.wMilliseconds),
         )
     }
+}
+
+/// Hours and minutes in the user's 12 or 24 hour format.
+pub fn label(local: &SYSTEMTIME) -> String {
+    let mut time = [0; 48];
+    // SAFETY: The input and the writable array remain alive for the formatting call.
+    let chars = unsafe {
+        GetTimeFormatEx(
+            PCWSTR::null(),
+            TIME_NOSECONDS,
+            Some(local),
+            PCWSTR::null(),
+            Some(&mut time),
+        )
+    };
+    if chars > 1 {
+        String::from_utf16_lossy(&time[..chars as usize - 1])
+    } else {
+        format!("{:02}:{:02}", local.wHour, local.wMinute)
+    }
+}
+
+/// Converts Unix seconds to the current time zone.
+pub fn local_time(unix: i64) -> Option<SYSTEMTIME> {
+    let ticks = u64::try_from(unix.checked_add(11_644_473_600)?)
+        .ok()?
+        .checked_mul(10_000_000)?;
+    let file = FILETIME {
+        dwLowDateTime: ticks as u32,
+        dwHighDateTime: (ticks >> 32) as u32,
+    };
+    let mut utc = SYSTEMTIME::default();
+    let mut local = SYSTEMTIME::default();
+    // SAFETY: Each output is a distinct initialized value. Windows supplies the current zone.
+    unsafe {
+        FileTimeToSystemTime(&file, &mut utc).ok()?;
+        SystemTimeToTzSpecificLocalTimeEx(None, &utc, &mut local).ok()?;
+    }
+    Some(local)
 }
 
 fn next_minute_ms(seconds: u16, milliseconds: u16) -> u32 {

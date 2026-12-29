@@ -6,19 +6,22 @@ use crate::{
 };
 use std::{
     fs,
-    sync::mpsc::{self, Receiver, SyncSender},
+    sync::{
+        LazyLock,
+        mpsc::{self, Receiver, SyncSender},
+    },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, WPARAM},
-        Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC, SND_NODEFAULT},
+        Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC, SND_MEMORY, SND_NODEFAULT},
         UI::WindowsAndMessaging::{PostMessageW, WM_APP},
     },
-    core::w,
+    core::{PCWSTR, w},
 };
-use zenlid_core::config::Config;
+use zenlid_core::{chime, config::Config, timer::Countdown};
 use zenlid_hook::{
     config, connection,
     pipe::{Listener, LiveEvent},
@@ -32,12 +35,14 @@ pub enum Command {
     ClockChanged,
     Settings,
     Sound,
+    Chime,
     Visible(bool),
     Artwork(u32),
     Select(Option<String>, Option<i64>),
     Quota(QuotaCommand),
     Media(u64, MediaCommand),
     Diagnostics(Diagnostics),
+    SaveTimer(Countdown),
 }
 
 #[derive(Default, Clone, PartialEq, serde::Serialize)]
@@ -55,12 +60,20 @@ pub fn unix_now() -> i64 {
         .as_secs() as i64
 }
 
+pub fn unix_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
+}
+
 pub enum Change {
     Config(Box<Config>, bool, &'static str),
     Hook(LiveEvent, Instant),
     Limits(QuotaUpdate),
     Usage(UsageSnapshot),
     Audio(MediaSnapshot),
+    Timer(Countdown),
     Error(&'static str),
 }
 
@@ -123,6 +136,16 @@ fn settings() -> std::io::Result<()> {
     Ok(())
 }
 
+/// Replaces a small state file in one step, so a crash never leaves half of it.
+fn store(dir: &std::path::Path, name: &str, value: &impl serde::Serialize) {
+    if let Ok(bytes) = serde_json::to_vec(value) {
+        let tmp = dir.join(format!("{name}.tmp"));
+        if fs::create_dir_all(dir).is_ok() && fs::write(&tmp, bytes).is_ok() {
+            let _ = fs::rename(tmp, dir.join(name));
+        }
+    }
+}
+
 fn run(rx: Receiver<Command>, out: Publisher) {
     let mut previous: Option<Config> = None;
     let mut connected = false;
@@ -140,6 +163,13 @@ fn run(rx: Receiver<Command>, out: Publisher) {
         .map(std::path::PathBuf::from)
         .filter(|p| p.is_absolute())
         .map(|p| p.join("Zenlid"));
+    if let Some(timer) = local
+        .as_ref()
+        .and_then(|dir| fs::read(dir.join("timer.json")).ok())
+        .and_then(|bytes| Countdown::from_json(&bytes))
+    {
+        out.post(Change::Timer(timer));
+    }
     let profile_settings = connection::profile_dir().map(|p| p.join("settings.json"));
     let stamp = || {
         let modified = |p: &std::path::PathBuf| fs::metadata(p).ok()?.modified().ok();
@@ -276,6 +306,18 @@ fn run(rx: Receiver<Command>, out: Publisher) {
                     );
                 }
             }
+            Command::Chime => {
+                // Windows keeps reading this after the call returns, so it is never freed.
+                static SOUND: LazyLock<Vec<u8>> = LazyLock::new(chime::timer);
+                // SAFETY: SND_MEMORY takes a complete WAV file, and this one lives in a static.
+                unsafe {
+                    let _ = PlaySoundW(
+                        PCWSTR(SOUND.as_ptr().cast()),
+                        None,
+                        SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
+                    );
+                }
+            }
             Command::ClockChanged => {
                 if let Some(s) = &scanner {
                     s.refresh();
@@ -327,13 +369,13 @@ fn run(rx: Receiver<Command>, out: Publisher) {
                 }
             }
             Command::Diagnostics(d) => {
-                if let Some(dir) = &local
-                    && let Ok(bytes) = serde_json::to_vec(&d)
-                {
-                    let tmp = dir.join("status.json.tmp");
-                    if fs::create_dir_all(dir).is_ok() && fs::write(&tmp, bytes).is_ok() {
-                        let _ = fs::rename(tmp, dir.join("status.json"));
-                    }
+                if let Some(dir) = &local {
+                    store(dir, "status.json", &d);
+                }
+            }
+            Command::SaveTimer(timer) => {
+                if let Some(dir) = &local {
+                    store(dir, "timer.json", &timer);
                 }
             }
         }

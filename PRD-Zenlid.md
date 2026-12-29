@@ -630,7 +630,7 @@ Contoh `config.json` lintas versi. [USUL] Lirik daring awalnya mati sampai pengg
   },
   "tabs": { "order": ["agents", "music", "timer", "shelf", "tasks", "system"], "hidden": [] },
   "audio": { "enabled": true, "ignored_apps": [], "show_artwork": true, "lyrics": false, "online_lyrics": false },
-  "timer": { "focus_min": 25, "short_break_min": 5, "long_break_min": 15, "rounds": 4, "auto_next": false, "sound": true },
+  "timer": { "enabled": true, "focus_min": 25, "short_break_min": 5, "long_break_min": 15, "rounds": 4, "auto_next": false, "sound": true },
   "shelf": { "enabled": true, "max_items": 30, "remove_after_drag": false },
   "system": { "enabled": true, "cards": ["cpu", "ram", "gpu", "disk"], "drives": ["C:"] },
   "weather": { "enabled": false, "location_mode": "city", "city": null, "lat": null, "lon": null, "unit": "c", "show_closed": false },

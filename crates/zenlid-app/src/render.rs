@@ -27,6 +27,7 @@ use crate::clock::Clock;
 mod icons;
 mod live;
 mod spin;
+mod timer;
 mod r#type;
 
 const WHITE: u32 = 0xffffff;
@@ -114,9 +115,22 @@ pub enum DemoAction {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum Page {
     Agents,
     Music,
+    Timer,
+}
+
+impl Page {
+    /// Its name in the saved tab order.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Agents => "agents",
+            Self::Music => "music",
+            Self::Timer => "timer",
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -654,7 +668,7 @@ impl Renderer {
         let overflow = view.claude.is_some_and(|snapshot| snapshot.overflow);
         let heading = match page {
             Page::Agents => format!("Agents · {total}{}", if overflow { "+" } else { "" }).into(),
-            Page::Music => std::borrow::Cow::Borrowed("Music"),
+            Page::Music | Page::Timer => std::borrow::Cow::Borrowed("Music"),
         };
         self.text([18.0, 14.0, 192.0, 44.0], &heading, WHITE, true);
         self.text([217.0, 17.0, 299.0, 39.0], &clock.date, MUTED, false);
@@ -793,7 +807,8 @@ impl Renderer {
                 );
             }
             (Page::Agents, None) => self.empty_state(Page::Agents, 0.0),
-            (Page::Music, _) if !view.demo_active => {
+            // The demo has no timer.
+            (Page::Music | Page::Timer, _) if !view.demo_active => {
                 let offset = if view.mode == NotchMode::Expanded
                     && (priority.is_some()
                         || view.claude.is_some_and(|snapshot| snapshot.waiting > 0))
@@ -804,7 +819,7 @@ impl Renderer {
                 };
                 self.empty_state(Page::Music, offset);
             }
-            (Page::Music, _) => {
+            (Page::Music | Page::Timer, _) => {
                 self.card([18.0, 100.0, 522.0, 244.0], 12.0, CARD);
                 self.card([32.0, 117.0, 104.0, 189.0], 12.0, MUSIC);
                 self.card([48.0, 133.0, 88.0, 173.0], 20.0, 0x762544);
@@ -1106,7 +1121,7 @@ impl Renderer {
                     line(point(6.5, 7.0), point(4.0, 9.0));
                     line(point(9.0, 9.0), point(12.0, 9.0));
                 }
-                Page::Music => {
+                Page::Music | Page::Timer => {
                     let head = D2D1_ELLIPSE {
                         point: point(5.5, 11.0),
                         radiusX: 3.0,
@@ -1129,7 +1144,7 @@ impl Renderer {
                     "Activity appears when a connected agent starts work.",
                 )
             }
-            Page::Music => {
+            Page::Music | Page::Timer => {
                 self.card([252.0, 65.0 + offset, 288.0, 101.0 + offset], 18.0, CARD);
                 self.page_icon(Page::Music, 262.0, 76.0 + offset, self.ink(MUTED));
                 (
