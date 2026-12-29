@@ -6,6 +6,8 @@ use std::io;
 
 pub const VERSION: u64 = 2;
 pub const TABS: [&str; 6] = ["agents", "music", "timer", "shelf", "tasks", "system"];
+/// Choices for hiding an idle notch, in minutes. Zero keeps it visible.
+pub const IDLE_MINUTES: [u32; 4] = [0, 1, 5, 10];
 
 // Each object keeps its own unknown keys, including nested provider and notification settings.
 macro_rules! section {
@@ -55,6 +57,7 @@ section!(Providers {
 section!(General {
     start_with_windows: bool = true,
     hide_in_fullscreen: bool = true,
+    hide_when_idle_minutes: u32 = 5,
     sounds: bool = true,
     language: String = "en".into(),
 });
@@ -133,6 +136,14 @@ impl Config {
                 }
             }
         }
+        if let Some(general) = doc.get_mut("general").and_then(Value::as_object_mut)
+            && !general
+                .get("hide_when_idle_minutes")
+                .and_then(Value::as_u64)
+                .is_some_and(|v| IDLE_MINUTES.iter().any(|m| u64::from(*m) == v))
+        {
+            general.remove("hide_when_idle_minutes");
+        }
         let mut config: Self = serde_json::from_value(value)?;
         config.version = VERSION;
         config.display.monitor = "primary".into();
@@ -173,6 +184,11 @@ impl Config {
         if !(100..=150).contains(&self.display.scale) || self.display.offset_top > 120 {
             return Err(invalid(
                 "Use a scale of 100–150% and a top offset of 0–120 DIP.",
+            ));
+        }
+        if !IDLE_MINUTES.contains(&self.general.hide_when_idle_minutes) {
+            return Err(invalid(
+                "Hide the idle notch after 1, 5 or 10 minutes, or never.",
             ));
         }
         let thresholds = &self.claude.thresholds;
@@ -261,6 +277,18 @@ mod tests {
         let config = Config::from_json(br#"{"version":3,"agents":"different"}"#).unwrap();
         assert!(config.read_only() && config.validate().is_err());
         assert!(!config.claude.enabled && !config.audio.enabled);
+    }
+
+    #[test]
+    fn unknown_idle_delay_falls_back_without_losing_other_settings() {
+        for (saved, expected) in [("0", 0), ("10", 10), ("7", 5), ("-1", 5), ("\"soon\"", 5)] {
+            let json = format!(
+                r#"{{"version":2,"general":{{"sounds":false,"hide_when_idle_minutes":{saved}}}}}"#
+            );
+            let config = Config::from_json(json.as_bytes()).unwrap();
+            assert_eq!(config.general.hide_when_idle_minutes, expected, "{saved}");
+            assert!(!config.general.sounds);
+        }
     }
 
     #[test]

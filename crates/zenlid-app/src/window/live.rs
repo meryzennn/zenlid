@@ -37,7 +37,7 @@ impl Notch {
                 d.pill(),
                 d.config.general.hide_in_fullscreen,
             );
-            if drain && !d.drain(!self.hidden.get()) {
+            if drain && !d.drain(self.listening.get()) {
                 return Ok(());
             }
             self.page.set(d.page(self.page.get()));
@@ -73,7 +73,7 @@ impl Notch {
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
         }
-        Ok(())
+        self.refresh_idle(hwnd)
     }
     pub(super) fn live_animation(&self) -> bool {
         self.dashboard.as_ref().is_some_and(|cell| {

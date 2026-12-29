@@ -53,6 +53,8 @@ stateDiagram-v2
     Open --> Open: Kabar masuk sebagai baris
 ```
 
+Notch tertutup juga sembunyi setelah 5 menit tanpa aktivitas. Pilihan di Settings: Off, 1, 5 atau 10 menit. Musik yang diputar, sesi yang bekerja, permintaan yang menunggu dan kabar dihitung sebagai aktivitas; pemutar yang dijeda dan mode Pause tidak. Menyentuh notch, membuka panel atau menu mengulang hitungan. Aktivitas baru memunculkan notch dengan bunyi dan kabar seperti biasa. Cara membuka sementara sama dengan saat fullscreen.
+
 Fullscreen pada monitor utama langsung menyembunyikan notch bila opsi aktif. Tahan kursor 200 ms pada jalur setinggi 4 DIP di tengah tepi atas, selebar notch idle, untuk membuka panel tanpa mengubah fokus. Panel sembunyi kembali setelah 400 ms di luar panel dan jalur tersebut. Drag dan menu yang sedang aktif menahan penutupan. Layar mati atau suspend menonaktifkan reveal. Saat kembali, tampilkan izin yang masih relevan. Buang kabar biasa yang kedaluwarsa dan jangan mengulang bunyi lama.
 
 1. Hover mulai ketika pointer masuk bentuk tertutup. Keluar sebelum 200 ms membatalkan pembukaan. Klik langsung membatalkan timer hover dan membuka tujuan klik.

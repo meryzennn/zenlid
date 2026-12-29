@@ -145,8 +145,10 @@ Tabel memakai DIP pada grid desain. Tampilan live pada setelan ukuran 100% memak
 | Kabar | Tertutup | 6 detik tanpa kursor di atasnya. Kabar izin bertahan sampai dijawab |
 | Kabar | Terbuka | Klik badan kabar |
 | Apa saja | Tersembunyi | App layar penuh di monitor yang sama jika pengaturannya aktif |
+| Tertutup | Tersembunyi | Tidak ada musik yang diputar, sesi aktif, permintaan atau kabar, dan notch tidak disentuh selama waktu idle pilihan |
 | Tersembunyi | Terbuka sementara | Kursor di tengah tepi atas monitor utama selama 200 ms |
-| Terbuka sementara | Tersembunyi | Kursor di luar panel dan zona tengah atas selama 400 ms, selama aplikasi masih layar penuh |
+| Terbuka sementara | Tersembunyi | Kursor di luar panel dan zona tengah atas selama 400 ms, selama alasan sembunyi masih berlaku |
+| Tersembunyi karena idle | Kondisi sesuai aktivitas | Musik diputar, sesi bekerja, atau permintaan dan kabar masuk |
 | Tersembunyi | Kondisi sebelumnya | Layar penuh selesai |
 
 Reveal tidak mengambil fokus atau menangkap input saat tersembunyi. Overlay belum tentu terlihat di layar penuh eksklusif. Jangan menangkap Esc secara global. Jika jendela pasif tidak menerima input tersebut, pertahankan cara tutup lewat pointer. Perilaku detail ada di [spesifikasi UX](docs/UX.md).
@@ -613,7 +615,7 @@ Contoh `config.json` lintas versi. [USUL] Lirik daring awalnya mati sampai pengg
     "respect_reduced_motion": true, "show_project_names": false,
     "providers": { "codex": false, "antigravity": false, "gemini_cli": false, "copilot_cli": false }
   },
-  "general": { "start_with_windows": true, "hide_in_fullscreen": true, "sounds": true, "language": "en" },
+  "general": { "start_with_windows": true, "hide_in_fullscreen": true, "hide_when_idle_minutes": 5, "sounds": true, "language": "en" },
   "display": { "monitor": "primary", "scale": 100, "offset_top": 0, "style": "notch" },
   "claude": {
     "enabled": true,

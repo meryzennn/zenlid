@@ -42,7 +42,7 @@ mod live;
 mod peek;
 mod tray;
 
-use peek::{PEEK_TIMER, Peek};
+use peek::{IDLE_TIMER, PEEK_TIMER, Peek};
 
 use crate::{
     clock::Clock,
@@ -209,6 +209,13 @@ struct Notch {
     display_off: Cell<bool>,
     suspended: Cell<bool>,
     hidden: Cell<bool>,
+    /// Hidden for lack of activity. Unlike `covered`, new activity brings the notch back.
+    idle: Cell<bool>,
+    idle_wait: Cell<Option<Duration>>,
+    /// Suspended, on a dark display or behind a fullscreen app.
+    covered: Cell<bool>,
+    /// Whether workers should keep reporting activity, on screen or not.
+    listening: Cell<bool>,
     peek: Cell<Peek>,
     menu_open: Cell<bool>,
     mode: Cell<NotchMode>,
@@ -262,11 +269,13 @@ impl Notch {
         let off = self.display_off.get();
         let suspended = self.suspended.get();
         let was_peeking = self.peek.get().showing();
+        self.covered.set(suspended || off || fullscreen);
+        let conceal = fullscreen || self.idle.get();
         self.watch_top_edge(
             hwnd,
-            self.preview == Preview::Live && fullscreen && !off && !suspended,
+            self.preview == Preview::Live && conceal && !off && !suspended,
         )?;
-        let suppress = suspended || off || (fullscreen && !self.peek.get().showing());
+        let suppress = suspended || off || (conceal && !self.peek.get().showing());
         if self.preview.fixed() || self.preview == Preview::Smoke {
             // SAFETY: The property on our live HWND holds a suppression code,
             // not a dereferenceable pointer or a foreground window handle.
@@ -310,7 +319,12 @@ impl Notch {
     }
 
     fn apply_visibility(&self, hwnd: HWND, hidden: bool) -> Result<()> {
-        if self.hidden.replace(hidden) == hidden {
+        let unchanged = self.hidden.replace(hidden) == hidden;
+        let listening = !hidden || !self.covered.get();
+        if self.listening.replace(listening) != listening {
+            self.send(Command::Visible(listening));
+        }
+        if unchanged {
             return Ok(());
         }
         self.cancel_timer(hwnd);
@@ -324,7 +338,6 @@ impl Notch {
             d.cancel_motion();
             d.hover = None;
             d.seek = None;
-            d.send(Command::Visible(!hidden));
             if hidden {
                 d.discard_transient();
             }
@@ -493,10 +506,10 @@ impl Notch {
 
     fn claude_deadline(&self) -> Option<Instant> {
         if let Some(d) = &self.dashboard {
-            return if self.hidden.get() {
-                None
-            } else {
+            return if self.listening.get() {
                 d.borrow().deadline(self.tracking_mouse.get())
+            } else {
+                None
             };
         }
         let snapshot = self.claude.get()?;
@@ -618,7 +631,7 @@ impl Notch {
         unsafe {
             let _ = InvalidateRect(Some(hwnd), None, false);
         }
-        Ok(())
+        self.refresh_idle(hwnd)
     }
 
     /// Content is laid out for the target shape and never follows the moving edges.
@@ -968,11 +981,8 @@ impl Notch {
             return;
         }
         let id = self.next_timer.get();
-        self.next_timer.set(if id == VISIBILITY_TIMER - 1 {
-            1
-        } else {
-            id + 1
-        });
+        self.next_timer
+            .set(if id == IDLE_TIMER - 1 { 1 } else { id + 1 });
         let delay = action.delay_ms();
         // SAFETY: The timeout posts WM_TIMER to this window and has no callback.
         if unsafe { SetTimer(Some(hwnd), id, delay, None) } != 0 {
@@ -1352,7 +1362,9 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                     .as_ref()
                     .is_some_and(|primary| primary.open_message == message) =>
         {
-            state.change_mode(hwnd, state.panel_mode())
+            state
+                .wake(hwnd)
+                .and_then(|()| state.change_mode(hwnd, state.panel_mode()))
         }
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_ERASEBKGND => return LRESULT(1),
@@ -1459,6 +1471,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             Ok(())
         }
         WM_TIMER if w.0 == PEEK_TIMER => state.poll_top_edge(hwnd),
+        WM_TIMER if w.0 == IDLE_TIMER => state.finish_idle(hwnd),
         WM_TIMER if w.0 == VISIBILITY_TIMER => {
             // SAFETY: Stop the recheck before classifying the foreground window.
             unsafe {
@@ -1522,6 +1535,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             unsafe {
                 let _ = KillTimer(Some(hwnd), CLOCK_TIMER);
                 let _ = KillTimer(Some(hwnd), VISIBILITY_TIMER);
+                let _ = KillTimer(Some(hwnd), IDLE_TIMER);
                 PostQuitMessage(0);
             }
             Ok(())
@@ -1599,6 +1613,10 @@ pub fn run(preview: Preview) -> Result<()> {
         display_off: Cell::new(false),
         suspended: Cell::new(false),
         hidden: Cell::new(!smoke),
+        idle: Cell::new(false),
+        idle_wait: Cell::new(None),
+        covered: Cell::new(false),
+        listening: Cell::new(true),
         peek: Cell::new(Peek::Off),
         menu_open: Cell::new(false),
         mode: Cell::new(initial_mode),

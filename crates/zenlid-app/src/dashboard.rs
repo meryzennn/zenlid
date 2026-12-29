@@ -289,6 +289,18 @@ impl Dashboard {
         }
     }
 
+    /// Delay before a quiet notch hides, or `None` while it has something to show.
+    /// A paused player is quiet, unlike in `compact_mode`, or its open window would keep it visible.
+    pub fn idle_after(&self) -> Option<Duration> {
+        let busy = self.paused.is_none()
+            && (self.notice.is_some()
+                || self.snapshot.waiting != 0
+                || (self.page_enabled(Page::Music) && self.audio.playing)
+                || (self.page_enabled(Page::Agents) && self.working_rows().next().is_some()));
+        let minutes = self.config.general.hide_when_idle_minutes;
+        (!busy && minutes != 0).then(|| Duration::from_secs(u64::from(minutes) * 60))
+    }
+
     pub fn panel(&self, page: Page) -> NotchMode {
         if !self.page_enabled(page) {
             return NotchMode::ExpandedEmpty;
@@ -1032,6 +1044,30 @@ mod tests {
         assert_eq!(d.compact_mode(), NotchMode::Compact);
         d.paused = Some(now + Duration::from_secs(1));
         assert_eq!(d.compact_mode(), NotchMode::CompactIdle);
+    }
+
+    #[test]
+    fn notch_only_counts_as_idle_without_playback_work_or_requests() {
+        let mut d = Dashboard::default();
+        let now = Instant::now();
+        let delay = Some(Duration::from_secs(300));
+        assert_eq!(d.idle_after(), delay);
+        d.audio.app = "Player".into();
+        assert_eq!(d.idle_after(), delay);
+        d.audio.playing = true;
+        assert_eq!(d.idle_after(), None);
+        d.paused = Some(now);
+        assert_eq!(d.idle_after(), delay);
+        d.paused = None;
+        d.audio.playing = false;
+        hook(&mut d, now, "UserPromptSubmit", "one");
+        assert_eq!(d.idle_after(), None);
+        hook(&mut d, now, "PermissionRequest", "one");
+        assert_eq!(d.idle_after(), None);
+        hook(&mut d, now, "Stop", "one");
+        assert_eq!(d.idle_after(), delay);
+        d.config.general.hide_when_idle_minutes = 0;
+        assert_eq!(d.idle_after(), None);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 use super::*;
 
 pub(super) const PEEK_TIMER: usize = usize::MAX - 3;
+pub(super) const IDLE_TIMER: usize = usize::MAX - 5;
 const SAMPLE_MS: u32 = 50;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,6 +96,66 @@ impl Notch {
             }
             _ => Ok(()),
         }
+    }
+}
+
+impl Notch {
+    /// Start, restart or stop the idle countdown, and wake a hidden notch on new activity.
+    pub(super) fn refresh_idle(&self, hwnd: HWND) -> Result<()> {
+        if self.preview != Preview::Live {
+            return Ok(());
+        }
+        let delay = self.idle_delay();
+        if self.idle.get() {
+            return if delay.is_none() {
+                self.wake(hwnd)
+            } else {
+                Ok(())
+            };
+        }
+        let delay = delay.filter(|_| !self.in_use());
+        if self.idle_wait.replace(delay) == delay {
+            return Ok(());
+        }
+        // SAFETY: This timer belongs to the live notch window on its owner thread.
+        unsafe {
+            if let Some(delay) = delay {
+                if SetTimer(Some(hwnd), IDLE_TIMER, delay.as_millis() as u32, None) == 0 {
+                    return Err(Error::from_thread());
+                }
+            } else {
+                let _ = KillTimer(Some(hwnd), IDLE_TIMER);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish_idle(&self, hwnd: HWND) -> Result<()> {
+        // SAFETY: The countdown is one-shot and owned by this window.
+        unsafe {
+            let _ = KillTimer(Some(hwnd), IDLE_TIMER);
+        }
+        // A message queued before the countdown was canceled can still arrive.
+        if self.idle_wait.take().is_none() || self.idle_delay().is_none() || self.in_use() {
+            return self.refresh_idle(hwnd);
+        }
+        self.idle.set(true);
+        self.update_visibility(hwnd)
+    }
+
+    pub(super) fn wake(&self, hwnd: HWND) -> Result<()> {
+        if self.idle.replace(false) {
+            self.update_visibility(hwnd)?;
+        }
+        Ok(())
+    }
+
+    fn idle_delay(&self) -> Option<Duration> {
+        self.dashboard.as_ref()?.borrow().idle_after()
+    }
+
+    fn in_use(&self) -> bool {
+        self.tracking_mouse.get() || self.menu_open.get() || self.mode.get().is_panel()
     }
 }
 

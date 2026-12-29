@@ -60,6 +60,7 @@ const ARTWORK: i32 = 61;
 const IGNORE: i32 = 62;
 pub const LOGS: i32 = 63;
 pub const RELEASES: i32 = 64;
+const IDLE: i32 = 65;
 
 /// Supporting text inside a card, and its label above the card.
 pub const HINT: i32 = -1;
@@ -69,6 +70,13 @@ const METERS: [(&str, i32); 3] = [
     ("five_hour", METER),
     ("weekly", METER + 100),
     ("status", METER + 101),
+];
+
+const IDLE_DELAYS: [(u32, i32); 4] = [
+    (0, IDLE),
+    (1, IDLE + 100),
+    (5, IDLE + 101),
+    (10, IDLE + 102),
 ];
 
 pub const SIZE: (i32, i32) = (652, 552);
@@ -118,11 +126,17 @@ const CONTROLS: &[Spec] = &[
     (GENERAL, STARTUP, Toggle, row(82, 42), "Start with Windows"),
     (GENERAL, SECTION, Label, section(136), "Sounds"),
     (GENERAL, SOUNDS, Toggle, row(154, 48), "Notification sounds\nPlays with each alert that is turned on"),
-    (GENERAL, SECTION, Label, section(214), "Full screen"),
+    (GENERAL, SECTION, Label, section(214), "Auto-hide"),
     (GENERAL, FULLSCREEN, Toggle, row(232, 48), "Hide in full screen\nHover at the top center to reveal the notch"),
-    (GENERAL, SECTION, Label, section(292), "Interface"),
-    (GENERAL, 0, Label, [228, 322, 190, 20], "Language"),
-    (GENERAL, 0, Value, [428, 322, 190, 20], "English"),
+    (GENERAL, 0, Label, [228, 286, 156, 18], "Hide when idle"),
+    (GENERAL, HINT, Label, [228, 304, 156, 18], "No music or active agents"),
+    (GENERAL, IDLE, Segment, [391, 291, 56, 26], "Off"),
+    (GENERAL, IDLE + 100, Segment, [447, 291, 56, 26], "1 min"),
+    (GENERAL, IDLE + 101, Segment, [503, 291, 56, 26], "5 min"),
+    (GENERAL, IDLE + 102, Segment, [559, 291, 56, 26], "10 min"),
+    (GENERAL, SECTION, Label, section(340), "Interface"),
+    (GENERAL, 0, Label, [228, 370, 190, 20], "Language"),
+    (GENERAL, 0, Value, [428, 370, 190, 20], "English"),
 
     (AGENTS, SECTION, Label, section(64), "Visibility"),
     (AGENTS, SHOW_AGENTS, Toggle, row(82, 38), "Show Agents in the notch"),
@@ -208,8 +222,8 @@ type Group = (i32, i32, i32, &'static [i32]);
 const GROUPS: &[Group] = &[
     (GENERAL, 82, 124, &[]),
     (GENERAL, 154, 202, &[]),
-    (GENERAL, 232, 280, &[]),
-    (GENERAL, 310, 354, &[]),
+    (GENERAL, 232, 328, &[280]),
+    (GENERAL, 358, 402, &[]),
     (AGENTS, 82, 234, &[120, 158, 196]),
     (AGENTS, 264, 382, &[302, 342]),
     (AGENTS, 412, 455, &[]),
@@ -225,7 +239,10 @@ const GROUPS: &[Group] = &[
     (ABOUT, 82, 187, &[]),
     (ABOUT, 218, 371, &[]),
 ];
-const SEGMENTS: (i32, [i32; 4]) = (AGENTS, [388, 417, 230, 32]);
+const SEGMENTS: [(i32, [i32; 4]); 2] = [
+    (GENERAL, [388, 288, 230, 32]),
+    (AGENTS, [388, 417, 230, 32]),
+];
 
 pub fn groups(page: i32) -> impl Iterator<Item = ([i32; 4], &'static [i32])> {
     GROUPS
@@ -240,7 +257,12 @@ pub fn fields(page: i32) -> impl Iterator<Item = (i32, [i32; 4])> {
         .iter()
         .filter(move |c| c.0 == page && matches!(c.2, Edit | List))
         .map(|c| (c.1, c.3))
-        .chain((SEGMENTS.0 == page).then_some((0, SEGMENTS.1)))
+        .chain(
+            SEGMENTS
+                .iter()
+                .filter(move |s| s.0 == page)
+                .map(|s| (0, s.1)),
+        )
 }
 
 pub struct Form {
@@ -267,7 +289,7 @@ impl Form {
                 ),
                 Segment => {
                     // The first option starts the group that arrow keys move within.
-                    let first = if id == METER {
+                    let first = if matches!(id, METER | IDLE) {
                         WS_GROUP | WS_TABSTOP
                     } else {
                         WINDOW_STYLE::default()
@@ -441,6 +463,10 @@ impl Form {
         );
         self.set(IGNORE, &cfg.audio.ignored_apps.join("\r\n"));
         self.set(CLI, cfg.claude.cli_path.as_deref().unwrap_or_default());
+        for (minutes, id) in IDLE_DELAYS {
+            let checked = usize::from(minutes == cfg.general.hide_when_idle_minutes);
+            send(self.handle(id), BM_SETCHECK, checked, 0);
+        }
         for (name, id) in METERS {
             let checked = usize::from(name == cfg.claude.right_side);
             send(self.handle(id), BM_SETCHECK, checked, 0);
@@ -482,6 +508,11 @@ impl Form {
             cfg.general.start_with_windows = enable;
         }
         cfg.general.hide_in_fullscreen = self.checked(FULLSCREEN);
+        cfg.general.hide_when_idle_minutes = IDLE_DELAYS
+            .iter()
+            .find(|(_, id)| self.checked(*id))
+            .ok_or_else(|| (IDLE, "Choose when to hide the idle notch.".into()))?
+            .0;
         cfg.general.sounds = self.checked(SOUNDS);
         cfg.agents.enabled = self.checked(SHOW_AGENTS);
         cfg.agents.show_project_names = self.checked(PROJECTS);
