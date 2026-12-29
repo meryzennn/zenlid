@@ -84,6 +84,16 @@ impl Links {
         } = on;
     }
 
+    /// The agent to name while none works.
+    #[must_use]
+    pub fn first(self) -> Host {
+        let linked = |host: &Host| self.has(*host);
+        Host::OTHERS
+            .into_iter()
+            .find(|host| !self.claude && linked(host))
+            .unwrap_or_default()
+    }
+
     #[must_use]
     pub fn any(self) -> bool {
         self != Self::default()

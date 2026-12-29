@@ -1,4 +1,5 @@
 use crate::{
+    accounts::Gauges,
     clock,
     files::{Inspect, Look},
     media::{MediaCommand, MediaSnapshot},
@@ -21,9 +22,10 @@ use zenlid_core::{
     card_frame,
     config::Config,
     lyrics::{self, Lyrics, Track},
+    pomodoro::Phase,
     shelf::Shelf,
     system::{Part, System},
-    timer::{Mode, PRESETS, Timer},
+    timer::{FOCUS_PRESETS, Mode, PRESETS, Timer},
     weather::Forecast,
 };
 use zenlid_hook::pipe::LiveEvent;
@@ -50,7 +52,21 @@ pub enum Action {
     Shelf(ShelfAction),
     /// Show another GPU or drive.
     Gauge(Part),
+    Span(Span),
 }
+/// Which part of the forecast the Weather page shows.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Span {
+    #[default]
+    Today,
+    Tomorrow,
+    Week,
+}
+pub const SPANS: [(Span, [f32; 4]); 3] = [
+    (Span::Today, [22.0, 54.0, 90.0, 80.0]),
+    (Span::Tomorrow, [90.0, 54.0, 178.0, 80.0]),
+    (Span::Week, [178.0, 54.0, 246.0, 80.0]),
+];
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ShelfAction {
     /// The body of an item: double-click to open, or drag.
@@ -92,29 +108,21 @@ pub const TRANSPORT: [(Control, f32); 5] = [
     (Control::Next, 338.0),
     (Control::Repeat, 406.0),
 ];
-/// The two modes of the Timer page, and below the buttons of each.
-const MODES: [(TimerControl, [f32; 4]); 2] = [
-    (TimerControl::Mode(Mode::Focus), [361.0, 60.0, 424.0, 84.0]),
-    (
-        TimerControl::Mode(Mode::Countdown),
-        [430.0, 60.0, 520.0, 84.0],
-    ),
+/// The modes of the Timer page side by side. They wait while one of them runs.
+pub const MODES: [(Mode, [f32; 4]); 3] = [
+    (Mode::Focus, [146.0, 54.0, 226.0, 80.0]),
+    (Mode::Stopwatch, [226.0, 54.0, 314.0, 80.0]),
+    (Mode::Countdown, [314.0, 54.0, 394.0, 80.0]),
 ];
-const FOCUS_BUTTONS: [(TimerControl, [f32; 4]); 3] = [
-    (TimerControl::Toggle, [179.0, 133.0, 284.0, 163.0]),
-    (TimerControl::Skip, [292.0, 133.0, 367.0, 163.0]),
-    (TimerControl::Reset, [375.0, 133.0, 462.0, 163.0]),
-];
-const COUNTDOWN_BUTTONS: [(TimerControl, [f32; 4]); 8] = [
-    (TimerControl::Set(PRESETS[0]), [179.0, 92.0, 237.0, 120.0]),
-    (TimerControl::Set(PRESETS[1]), [244.0, 92.0, 302.0, 120.0]),
-    (TimerControl::Set(PRESETS[2]), [309.0, 92.0, 367.0, 120.0]),
-    (TimerControl::Set(PRESETS[3]), [374.0, 92.0, 432.0, 120.0]),
-    (TimerControl::Toggle, [179.0, 133.0, 284.0, 163.0]),
-    (TimerControl::Step(-1), [292.0, 133.0, 336.0, 163.0]),
-    (TimerControl::Step(1), [344.0, 133.0, 388.0, 163.0]),
-    (TimerControl::Reset, [292.0, 133.0, 367.0, 163.0]),
-];
+const TOGGLE: [f32; 4] = [400.0, 98.0, 448.0, 146.0];
+const RESET: [f32; 4] = [470.0, 105.0, 504.0, 139.0];
+const SKIP: [f32; 4] = [438.0, 168.0, 506.0, 196.0];
+const LESS: [f32; 4] = [92.0, 168.0, 126.0, 196.0];
+const MORE: [f32; 4] = [414.0, 168.0, 448.0, 196.0];
+fn preset(index: usize) -> [f32; 4] {
+    let left = 134.0 + 68.0 * index as f32;
+    [left, 168.0, left + 64.0, 196.0]
+}
 /// How the last attempt to get a forecast went.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum Outlook {
@@ -161,7 +169,12 @@ pub const LIST_TOP: f32 = 154.0;
 pub const ROW: f32 = 43.0;
 pub const BANNER: f32 = 40.0;
 pub const SLIDE: Duration = Duration::from_millis(200);
-const ENTER: Duration = Duration::from_millis(180);
+const ENTER: Duration = Duration::from_millis(260);
+/// The header, the page and the navigation arrive one after the other.
+const STAGGER: Duration = Duration::from_millis(55);
+const FADE: Duration = Duration::from_millis(180);
+/// Where the agent's side of the closed notch starts.
+pub const AGENT_LEFT: f32 = 306.0;
 const TURN: Duration = Duration::from_millis(CARD_TRANSITION_MS);
 const HOVER: Duration = Duration::from_millis(120);
 const LINE: Duration = Duration::from_millis(250);
@@ -185,6 +198,9 @@ pub struct Effects {
     banner: Option<Instant>,
     hot: Option<Action>,
     heating: Option<Instant>,
+    /// Whether the pointer is at the navigation, and since when.
+    near: bool,
+    near_at: Option<Instant>,
     cooling: Option<(Action, Instant)>,
 }
 
@@ -237,6 +253,7 @@ impl Effects {
             self.line,
             self.banner,
             self.heating,
+            self.near_at,
             self.cooling.map(|(_, at)| at),
         ]
         .iter()
@@ -244,13 +261,14 @@ impl Effects {
     }
     pub fn settle(&mut self, now: Instant) {
         for (start, length) in [
-            (&mut self.enter, ENTER),
+            (&mut self.enter, ENTER + 2 * STAGGER),
             (&mut self.view, SLIDE),
-            (&mut self.track, ENTER),
-            (&mut self.cover, ENTER),
+            (&mut self.track, FADE),
+            (&mut self.cover, FADE),
             (&mut self.line, LINE),
             (&mut self.banner, SLIDE),
             (&mut self.heating, HOVER),
+            (&mut self.near_at, FADE),
         ] {
             start.take_if(|at| now.saturating_duration_since(*at) >= length);
         }
@@ -259,8 +277,27 @@ impl Effects {
         self.cooling
             .take_if(|(_, at)| now.saturating_duration_since(*at) >= HOVER);
     }
-    pub fn entered(&self, now: Instant) -> f32 {
-        eased(self.enter, ENTER, now)
+    /// Progress of one part of a new shape, in the order in which the parts arrive.
+    pub fn entered(&self, part: u32, now: Instant) -> f32 {
+        eased(self.enter.map(|at| at + part * STAGGER), ENTER, now)
+    }
+    /// Turn the dots into tabs, or back. Returns whether that changed.
+    pub fn reach(&mut self, near: bool, now: Instant) -> bool {
+        if self.near == near {
+            return false;
+        }
+        // Continue from the current size when the pointer turns back halfway.
+        let bar = self.bar(now);
+        let done = if near { bar } else { 1.0 - bar };
+        let skip = FADE.mul_f32(1.0 - (1.0 - done).cbrt());
+        self.near = near;
+        self.near_at = self.begin(now).and_then(|at| at.checked_sub(skip));
+        true
+    }
+    /// How far the navigation has unfolded from dots to tabs.
+    pub fn bar(&self, now: Instant) -> f32 {
+        let t = eased(self.near_at, FADE, now);
+        if self.near { t } else { 1.0 - t }
     }
     pub fn view(&self, now: Instant) -> f32 {
         eased(self.view, SLIDE, now)
@@ -271,10 +308,10 @@ impl Effects {
             .map(|(id, at)| (id, now.saturating_duration_since(at).as_secs_f32() * 1000.0))
     }
     pub fn track(&self, now: Instant) -> f32 {
-        eased(self.track, ENTER, now)
+        eased(self.track, FADE, now)
     }
     pub fn cover(&self, now: Instant) -> f32 {
-        eased(self.cover, ENTER, now)
+        eased(self.cover, FADE, now)
     }
     pub fn line(&self, now: Instant) -> f32 {
         eased(self.line, LINE, now)
@@ -308,6 +345,8 @@ pub struct Dashboard {
     pub banner_id: u64,
     pub usage: UsageSnapshot,
     pub limits: QuotaUpdate,
+    /// Limits of the other agents.
+    pub accounts: Vec<Gauges>,
     pub audio: MediaSnapshot,
     pub seek: Option<f64>,
     pub track: Option<Track>,
@@ -338,6 +377,7 @@ pub struct Dashboard {
     watching: bool,
     pub weather: Option<Forecast>,
     pub outlook: Outlook,
+    pub span: Span,
     pub slide: Option<(Page, Instant)>,
     pub rotation: Option<(u64, Instant)>,
     pub readable: Option<u64>,
@@ -442,26 +482,46 @@ impl Dashboard {
     }
     /// Whether a countdown is running or paused.
     pub fn timing(&self) -> bool {
-        self.page_enabled(Page::Timer) && self.timer.clock().active()
+        self.page_enabled(Page::Timer) && self.timer.active()
     }
     pub fn timer_buttons(&self) -> impl Iterator<Item = (TimerControl, [f32; 4])> {
-        let active = self.timer.clock().active();
-        let focus = self.timer.mode() == Mode::Focus;
-        let fresh = focus && self.timer.pomodoro().fresh();
-        let buttons: &[_] = if focus {
-            &FOCUS_BUTTONS
-        } else {
-            &COUNTDOWN_BUTTONS
+        let mode = self.timer.mode();
+        let active = self.timer.active();
+        let focus = mode == Mode::Focus;
+        let rest = focus && self.timer.pomodoro().phase() != Phase::Focus;
+        let modes = MODES.map(|(mode, bounds)| (TimerControl::Mode(mode), bounds));
+        let lengths = match mode {
+            Mode::Focus if !rest => &FOCUS_PRESETS[..],
+            Mode::Countdown => &PRESETS[..],
+            _ => &[],
         };
-        let buttons = MODES.iter().chain(buttons).copied();
-        buttons.filter(move |(c, _)| match c {
-            TimerControl::Toggle | TimerControl::Skip => true,
-            TimerControl::Reset => active || (focus && !fresh),
-            _ => !active,
-        })
+        let lengths = lengths.iter().enumerate();
+        let lengths = lengths.map(|(i, minutes)| (TimerControl::Set(*minutes), preset(i)));
+        let steps = [
+            (TimerControl::Step(-1), LESS),
+            (TimerControl::Step(1), MORE),
+        ];
+        let steps = steps.into_iter().filter(move |_| mode == Mode::Countdown);
+        modes
+            .into_iter()
+            .chain(lengths)
+            .chain(steps)
+            .filter(move |_| !active)
+            .chain([(TimerControl::Toggle, TOGGLE)])
+            .chain(
+                (active || (focus && !self.timer.pomodoro().fresh()))
+                    .then_some((TimerControl::Reset, RESET)),
+            )
+            .chain(focus.then_some((TimerControl::Skip, SKIP)))
     }
     pub fn timer_control(&mut self, control: TimerControl) {
         match control {
+            TimerControl::Set(minutes) if self.timer.mode() == Mode::Focus => {
+                // The settings hold this length, so the choice lasts.
+                self.config.timer.focus_min = minutes;
+                self.timer.apply(self.config.timer.plan());
+                self.send(Command::FocusMinutes(minutes));
+            }
             TimerControl::Set(minutes) => self.timer.set_minutes(minutes),
             TimerControl::Step(steps) => {
                 let minutes = self.timer.clock().minutes();
@@ -567,11 +627,16 @@ impl Dashboard {
         }
     }
     pub fn compact_mode(&self) -> NotchMode {
+        let small = self.config.display.minimal && self.snapshot.waiting == 0;
         if self.paused.is_none()
             && (self.left().is_some()
-                || (self.page_enabled(Page::Agents) && self.working_rows().next().is_some()))
+                || (!small
+                    && self.page_enabled(Page::Agents)
+                    && self.working_rows().next().is_some()))
         {
             NotchMode::Compact
+        } else if small {
+            NotchMode::CompactMinimal
         } else {
             NotchMode::CompactIdle
         }
@@ -584,7 +649,7 @@ impl Dashboard {
             && (self.notice.is_some()
                 || self.snapshot.waiting != 0
                 || (self.page_enabled(Page::Music) && self.audio.playing)
-                || (self.page_enabled(Page::Timer) && self.timer.clock().running())
+                || (self.page_enabled(Page::Timer) && self.timer.running())
                 || (self.page_enabled(Page::Agents) && self.working_rows().next().is_some()));
         let minutes = self.config.general.hide_when_idle_minutes;
         (!busy && minutes != 0).then(|| Duration::from_secs(u64::from(minutes) * 60))
@@ -598,9 +663,11 @@ impl Dashboard {
             Page::Agents if !self.links.any() || self.idle() => {
                 return NotchMode::ExpandedEmpty;
             }
-            Page::Agents if self.plain_detail() => 206.0,
+            Page::Agents if self.overview() => 118.0 + self.limit_rows().count() as f32 * ROW,
+            Page::Agents if self.plain_detail() => 262.0,
             Page::Agents if self.showing_detail() => 304.0,
             Page::Agents => 218.0 + self.visible_rows() as f32 * ROW,
+            Page::Weather if self.weather.is_some() => 318.0,
             Page::Timer | Page::Shelf | Page::Weather => 262.0,
             Page::System => 282.0,
             Page::Music if self.audio.app.is_empty() => 234.0,
@@ -627,11 +694,42 @@ impl Dashboard {
     }
     /// Nothing to list and no limits to show.
     pub fn idle(&self) -> bool {
-        self.rows.is_empty() && self.limits.meters.is_empty()
+        self.rows.is_empty() && self.limits.meters.is_empty() && self.accounts.is_empty()
+    }
+    /// Without a session, the limits of all agents take the page.
+    pub fn overview(&self) -> bool {
+        self.rows.is_empty() && !self.accounts.is_empty() && !self.detail
+    }
+    /// The limits of each agent once. Oh My Pi often shares an account with another agent.
+    pub fn limit_rows(&self) -> impl Iterator<Item = (Host, &str, &[Meter])> {
+        let claude = &self.limits.meters;
+        let covered = |provider: &str| match provider {
+            "anthropic" => !claude.is_empty(),
+            "openai-codex" => self.accounts.iter().any(|a| a.host == Host::Codex),
+            "google-antigravity" => self.accounts.iter().any(|a| a.host == Host::Antigravity),
+            _ => false,
+        };
+        let others = self.accounts.iter().filter(move |a| !covered(&a.provider));
+        let others = others.map(|a| (a.host, a.label.as_str(), a.meters.as_slice()));
+        (!claude.is_empty())
+            .then_some((Host::Claude, "", claude.as_slice()))
+            .into_iter()
+            .chain(others)
+            .take(6)
+    }
+    /// Whether the usage has a list to go back to.
+    pub fn returns(&self) -> bool {
+        self.rows.len() > 1 || (self.rows.is_empty() && !self.accounts.is_empty())
     }
     /// A list of one session would only repeat the header of its usage.
     pub fn showing_detail(&self) -> bool {
         self.detail || self.rows.len() < 2
+    }
+    pub fn show_span(&mut self, span: Span, now: Instant) {
+        if self.span != span {
+            self.span = span;
+            self.fx.view = self.fx.begin(now);
+        }
     }
     pub fn show_detail(&mut self, detail: bool, now: Instant) {
         if self.detail != detail {
@@ -798,6 +896,17 @@ impl Dashboard {
     pub fn meter(&self, window: &LimitWindow) -> Option<&Meter> {
         self.limits.meters.iter().find(|m| m.window == *window)
     }
+    /// The limits that apply to a session.
+    pub fn meters(&self, row: ClaudeRow) -> &[Meter] {
+        if row.host == Host::Claude {
+            return &self.limits.meters;
+        }
+        // shortcut: Antigravity does not say which family runs, so its first one stands in.
+        let provider = self.sessions.provider(row.number);
+        let mut own = self.accounts.iter().filter(|a| a.host == row.host);
+        own.find(|a| a.host != Host::Omp || Some(a.provider.as_str()) == provider)
+            .map_or(&[], |a| &a.meters)
+    }
     pub fn row(&self, id: u64) -> Option<ClaudeRow> {
         self.rows.iter().find(|r| r.number == id).copied()
     }
@@ -815,7 +924,7 @@ impl Dashboard {
     pub fn others(&self) -> impl Iterator<Item = &ClaudeRow> {
         self.rows.iter().filter(|r| Some(r.number) != self.front)
     }
-    /// Another agent than Claude Code, which has no usage to show.
+    /// Another agent than Claude Code, which has limits but no usage to show.
     pub fn plain_detail(&self) -> bool {
         self.showing_detail() && self.selected().is_some_and(|r| r.host != Host::Claude)
     }
@@ -962,6 +1071,7 @@ impl Dashboard {
                     }
                     if self.links != links {
                         self.sessions.keep(links);
+                        self.accounts.retain(|a| links.has(a.host));
                         self.queue.retain(|n| match n {
                             Notice::Session(_) => false,
                             Notice::Limit(_) => links.claude,
@@ -990,7 +1100,7 @@ impl Dashboard {
                     self.sessions
                         .set_done_minimum(self.config.claude.done_min_seconds);
                     self.queue.retain(|n| enabled(&self.config, n));
-                    if !self.config.timer.enabled && self.timer.clock().active() {
+                    if !self.config.timer.enabled && self.timer.active() {
                         self.timer_control(TimerControl::Reset);
                     }
                     self.timer.apply(self.config.timer.plan());
@@ -1041,6 +1151,10 @@ impl Dashboard {
                     diagnostics = true;
                     self.limits = q;
                 }
+                Change::Accounts(mut found) => {
+                    found.retain(|a| self.links.has(a.host));
+                    self.accounts = found;
+                }
                 Change::Usage(u) if self.links.claude => self.usage = u,
                 Change::Audio(m) if self.config.audio.enabled => {
                     // Loudness alone changes many times a second and is not drawn.
@@ -1067,9 +1181,7 @@ impl Dashboard {
                 Change::Lyrics(track, found) if self.track.as_ref() == Some(&track) => {
                     self.words = found.map_or(Words::Offline, Words::Found);
                 }
-                Change::Timer(timer)
-                    if self.config.timer.enabled && !self.timer.clock().active() =>
-                {
+                Change::Timer(timer) if self.config.timer.enabled && !self.timer.active() => {
                     self.timer = timer;
                     self.timer.apply(self.config.timer.plan());
                 }
@@ -1162,7 +1274,7 @@ impl Dashboard {
             self.queue.retain(|n| !matches!(n, Notice::Timer(_)));
             self.notify(Notice::Timer(alarm), false);
         }
-        self.timer_tick = self.timer.clock().next_change(wall).map(|left| now + left);
+        self.timer_tick = self.timer.next_change(wall).map(|left| now + left);
         // A paused notch shows no banner, so its time must not run out unseen.
         let held = hover || self.paused.is_some();
         let mut current = self.queue.current(&self.sessions, now, held).cloned();
@@ -1285,13 +1397,13 @@ impl Dashboard {
             if self.tabs().next().is_none() {
                 return Some(Action::Settings);
             }
-            if mode == NotchMode::CompactIdle {
+            if mode != NotchMode::Compact {
                 return Some(Action::Page(self.page(page)));
             }
             let left = self
                 .left()
                 .or(self.page_enabled(Page::Music).then_some(Page::Music))
-                .filter(|_| x < 246.0);
+                .filter(|_| x < AGENT_LEFT);
             return Some(left.map_or(Action::Open(self.readable), Action::Page));
         }
         let footer = crate::render::panel_footer_top(mode);
@@ -1324,11 +1436,17 @@ impl Dashboard {
         }
         let y = y - self.top();
         if page == Page::Agents {
+            if self.overview() {
+                // Only Claude Code has more to show than its limits.
+                let first = self.limit_rows().next()?.0;
+                return (first == Host::Claude && (52.0..52.0 + ROW).contains(&y))
+                    .then_some(Action::Detail(true));
+            }
             if self.showing_detail() {
                 if x < 200.0 && (212.0..240.0).contains(&y) && !self.plain_detail() {
                     return Some(Action::Refresh);
                 }
-                return (self.rows.len() > 1 && x < 330.0 && (52.0..104.0).contains(&y))
+                return (self.returns() && x < 330.0 && (52.0..104.0).contains(&y))
                     .then_some(Action::Detail(false));
             }
             if (51.0..133.0).contains(&y) {
@@ -1349,6 +1467,12 @@ impl Dashboard {
                 return Some(Action::Select(row.number));
             }
         } else if page == Page::Weather {
+            if self.weather.is_some() {
+                return SPANS
+                    .iter()
+                    .find(|(_, [l, t, r, b])| (*l..*r).contains(&x) && (*t..*b).contains(&y))
+                    .map(|(span, _)| Action::Span(*span));
+            }
             return (self.weather_link() && (60.0..165.0).contains(&y)).then_some(Action::Settings);
         } else if page == Page::System {
             return self
@@ -1534,13 +1658,22 @@ mod tests {
         fx.point_at(action, start);
         fx.card = Some((1, start));
         assert!(fx.active() && fx.moving());
-        assert_eq!(fx.entered(start), 0.0);
-        fx.settle(start + TURN);
+        assert_eq!(fx.entered(0, start), 0.0);
+        fx.settle(start + TURN.max(ENTER + 2 * STAGGER));
         assert!(!fx.active());
         fx.point_at(None, start);
         assert_eq!(fx.hover(Action::Refresh, start), 1.0);
         assert_eq!(fx.hover(Action::Refresh, start + HOVER), 0.0);
         assert!(!fx.moving());
+
+        // The tabs fold up again from where they were when the pointer turned back.
+        assert!(fx.reach(true, start) && !fx.reach(true, start));
+        let halfway = start + FADE / 3;
+        let open = fx.bar(halfway);
+        assert!(open > 0.5 && open < 1.0);
+        fx.reach(false, halfway);
+        assert!((fx.bar(halfway) - open).abs() < 0.01);
+        assert_eq!(fx.bar(halfway + FADE), 0.0);
     }
 
     #[test]
@@ -1700,38 +1833,44 @@ mod tests {
     fn timer_buttons_follow_its_state_and_tabs_go_around() {
         let mut d = Dashboard::default();
         let at = |d: &Dashboard, x, y| d.target(d.panel(Page::Timer), Page::Timer, x, y);
-        let focus = |d: &Dashboard, x| match at(d, x, 148.0) {
+        let control = |d: &Dashboard, x, y| match at(d, x, y) {
             Some(Action::Timer(control)) => Some(control),
             _ => None,
         };
+        let reset = |d: &Dashboard| control(d, 487.0, 122.0) == Some(TimerControl::Reset);
         // Nothing to reset yet, then the phase, then the round.
-        assert!(focus(&d, 330.0) == Some(TimerControl::Skip) && focus(&d, 420.0).is_none());
+        assert!(control(&d, 470.0, 180.0) == Some(TimerControl::Skip) && !reset(&d));
         d.timer_control(TimerControl::Toggle);
-        assert!(at(&d, 470.0, 70.0).is_none());
+        // Modes and lengths wait until the timer stops.
+        assert!(at(&d, 350.0, 70.0).is_none() && at(&d, 230.0, 180.0).is_none());
         for _ in 0..2 {
             d.timer_control(TimerControl::Skip);
-            assert!(focus(&d, 420.0) == Some(TimerControl::Reset));
+            assert!(reset(&d));
         }
         d.timer_control(TimerControl::Reset);
-        assert!(focus(&d, 420.0).is_none());
-        assert!(at(&d, 330.0, 105.0).is_none());
-        let Some(Action::Timer(countdown)) = at(&d, 470.0, 70.0) else {
-            panic!("no mode switch");
-        };
-        d.timer_control(countdown);
-        assert!(matches!(
-            at(&d, 330.0, 105.0),
-            Some(Action::Timer(TimerControl::Set(10)))
-        ));
-        d.timer_control(TimerControl::Set(1));
-        d.timer_control(TimerControl::Step(-1));
-        assert_eq!(d.timer.clock().minutes(), 1);
+        assert!(!reset(&d));
+        // A focus length is a setting. The other lengths are not.
+        d.timer_control(control(&d, 300.0, 180.0).unwrap());
+        assert_eq!(
+            (d.config.timer.focus_min, d.timer.clock().minutes()),
+            (45, 45)
+        );
+
+        d.timer_control(control(&d, 270.0, 70.0).unwrap());
+        assert!(d.timer.mode() == Mode::Stopwatch && at(&d, 230.0, 180.0).is_none());
         d.timer_control(TimerControl::Toggle);
-        assert!(at(&d, 330.0, 105.0).is_none());
-        assert!(matches!(
-            at(&d, 330.0, 148.0),
-            Some(Action::Timer(TimerControl::Reset))
-        ));
+        assert!(d.timing() && reset(&d) && d.left() == Some(Page::Timer));
+        d.timer_control(TimerControl::Reset);
+        assert!(!d.timing());
+
+        d.timer_control(control(&d, 350.0, 70.0).unwrap());
+        assert!(control(&d, 300.0, 180.0) == Some(TimerControl::Set(10)));
+        d.timer_control(TimerControl::Set(1));
+        d.timer_control(control(&d, 110.0, 180.0).unwrap());
+        assert_eq!(d.timer.clock().minutes(), 1);
+        assert_eq!(d.config.timer.focus_min, 45);
+        d.timer_control(TimerControl::Toggle);
+        assert!(at(&d, 300.0, 180.0).is_none() && reset(&d));
         assert_eq!(d.neighbor(Page::Agents, -1), Some(Page::Weather));
         d.config.weather.enabled = false;
         assert_eq!(d.neighbor(Page::System, 1), Some(Page::Agents));
@@ -1787,10 +1926,13 @@ mod tests {
         assert!(at(&d));
         d.weather = serde_json::from_str(
             r#"{"at":1000,"latitude":1.0,"longitude":2.0,"offset":0,"temperature":20.0,
-                "code":0,"day":true,"high":21.0,"low":19.0,"hours":[]}"#,
+                "feels":20.0,"humidity":50.0,"wind":3.0,"pressure":1010.0,
+                "code":0,"day":true,"hours":[],"days":[]}"#,
         )
         .ok();
         assert!(d.weather.is_some() && !at(&d));
+        let week = d.target(d.panel(Page::Weather), Page::Weather, 210.0, 66.0);
+        assert!(week == Some(Action::Span(Span::Week)));
         assert!(d.weather_closed(2000).is_none());
         d.config.weather.show_closed = true;
         assert!(d.weather_closed(2000).is_some() && d.weather_closed(11_800).is_none());

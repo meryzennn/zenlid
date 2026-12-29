@@ -654,6 +654,16 @@ Pemilik melaporkan cuaca belum muncul. Konfigurasinya menunjukkan Use Windows lo
 
 **B1 · Sakelar lirik di notch.** Build rilis, profil terisolasi, 96 DPI, kursor asli di tombol. Satu klik membuka tiga baris, menyimpan `online_lyrics` dan memulai thread lirik; klik berikutnya membalik semuanya tanpa menutup panel. Lima klik cepat berakhir pada keadaan yang benar. Pada konfigurasi versi lebih baru, berkas tidak berubah. Settings yang sedang terbuka menolak menyimpan sampai Reload ditekan; perilaku lama ini tidak diuji ulang.
 
+**K38 · Bentuk, gerak dan halaman baru.** Build rilis, profil terisolasi, skala 80%, 96 DPI, 29 Desember 2026. Notch diam, minimal, dipakai dan gaya pill ditinjau di atas latar terang; bahu melengkung dan tepinya halus. Rekaman 60 fps saat hover menunjukkan notch membesar lebih dulu, lalu panel terbuka dan kepala, isi serta titik navigasi muncul berurutan. Titik berubah menjadi ikon saat kursor mendekat. CPU proses 0 ms dalam 4 detik saat diam, saat cincin berputar dan pada panel Agents, Music dan Focus; tertutup dengan timer 31 ms. Resolusi pencatatnya sekitar 16 ms, jadi ini cek singkat dan bukan pengganti B01–B03. Kecepatan bingkai pada 165 Hz belum diukur.
+
+**A5 · Pindah halaman Settings.** Video pemilik memperlihatkan kontrol hilang satu per satu selama sekitar tujuh bingkai pada 30 fps. Pada rekaman 60 fps setelah perbaikan, tujuh perpindahan halaman masing-masing hanya punya satu bingkai perubahan. Harness Settings lama lulus tanpa perubahan.
+
+**X2/X3 · Limit agen lain (K39).** Codex CLI 0.180.0, `agy` 1.6.4 dan omp 19.8.15 dijalankan sungguhan lewat build rilis; persen Codex, Gemini, dan akun Claude di omp tampil di halaman Agents. `agy usage --json` melaporkan nol token dan nol giliran. Hanya persen dan waktu reset yang dipertahankan. Codex dan omp juga diuji dengan CLI tiruan untuk 100%, warna merah dan pemilihan akun. omp asli dengan server model palsu menampilkan limit milik penyedia yang sedang dipakai, bukan penyedia lain. Menutup Zenlid saat pemeriksaan berjalan selesai dalam 0,04 detik tanpa proses tersisa. Belum diuji: jendela lima jam Antigravity, akun tanpa login dan Codex Desktop.
+
+**B2 · Focus, Stopwatch dan Timer.** Pilihan 45 menit tersimpan ke pengaturan. Stopwatch tetap menghitung setelah Zenlid ditutup dan dibuka lagi. PC tidur belum diuji.
+
+**B5 · Cuaca.** Jawaban nyata Open-Meteo untuk Jakarta tampil di Today, Tomorrow dan 7 days. Prakiraan tersimpan dari versi lama diabaikan dan diminta ulang.
+
 ### Checklist menunggu pemilik
 
 - [ ] P0-02: catat angka dan waktu reset CLI serta Claude Desktop berdampingan. Pemilik sudah melaporkan cocok pada profil asli.

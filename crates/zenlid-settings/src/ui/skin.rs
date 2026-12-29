@@ -224,12 +224,21 @@ fn brush(dc: HDC, fill: COLORREF) -> HBRUSH {
 }
 
 /// The page decides which cards the background draws.
-pub fn show_page(child: HWND, page: i32) {
-    PAGE.set(page);
-    // SAFETY: The child belongs to a live settings window on this thread.
+pub fn show_page(child: HWND, page: i32, show: impl FnOnce()) {
+    // SAFETY: The child belongs to a live settings window on this thread. Its painting is off
+    // while controls appear and disappear, and one repaint then covers all of them.
     unsafe {
-        if let Ok(parent) = GetParent(child) {
-            let _ = InvalidateRect(Some(parent), None, true);
+        let parent = GetParent(child).unwrap_or_default();
+        let visible = IsWindowVisible(parent).as_bool();
+        if visible {
+            SendMessageW(parent, WM_SETREDRAW, Some(WPARAM(0)), None);
+        }
+        PAGE.set(page);
+        show();
+        if visible {
+            SendMessageW(parent, WM_SETREDRAW, Some(WPARAM(1)), None);
+            let all = RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN;
+            let _ = RedrawWindow(Some(parent), None, None, all);
         }
     }
 }
@@ -307,11 +316,11 @@ pub fn background(dc: HDC) {
         }
     }
     if page == form::DISPLAY {
-        let preview = scaled([left + (span - 134) / 2, 273, 134, 66]);
+        let preview = scaled([left + (span - 134) / 2, 374, 134, 66]);
         plate(&canvas, preview, 7, FIELD);
         canvas.outline(preview, px(7) as f32, line, px(1) as f32);
         canvas.plate(
-            scaled([left + (span - 28) / 2, 275, 28, 4]),
+            scaled([left + (span - 28) / 2, 376, 28, 4]),
             px(2) as f32,
             color(0x080808, COLOR_WINDOWTEXT),
         );

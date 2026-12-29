@@ -1,5 +1,5 @@
 // Installed by Zenlid. Tells the notch when this agent works, waits for you or is done.
-// It never sends prompts, answers or commands. Remove it with Disconnect in Zenlid Settings.
+// It never sends prompts, answers or commands, only whose model runs. Remove it with Disconnect in Zenlid Settings.
 import { spawn } from "node:child_process";
 
 const TOOLS = { bash: "Bash", read: "Read", edit: "Edit", write: "Write" };
@@ -24,6 +24,7 @@ export default function zenlid(pi) {
 						session_id: ctx.sessionManager.getSessionId(),
 						cwd: ctx.cwd,
 						tool_name: tool,
+						provider: ctx.model?.provider,
 					}),
 				);
 			} catch {

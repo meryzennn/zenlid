@@ -29,7 +29,7 @@ impl Clock {
                 w!("en-US"),
                 ENUM_DATE_FORMATS_FLAGS(0),
                 Some(&local),
-                w!("ddd d MMM"),
+                w!("ddd, d MMM"),
                 Some(&mut date),
                 PCWSTR::null(),
             );
@@ -71,6 +71,12 @@ pub fn hour(shifted: i64) -> String {
     utc(shifted).map_or_else(String::new, |at| label(&at))
 }
 
+/// The day of the week from Unix seconds that already include an offset. Sunday is 0.
+pub fn weekday(shifted: i64) -> usize {
+    // The first of January 1970 was a Thursday.
+    (shifted.div_euclid(86_400) + 4).rem_euclid(7) as usize
+}
+
 fn utc(unix: i64) -> Option<SYSTEMTIME> {
     let ticks = u64::try_from(unix.checked_add(11_644_473_600)?)
         .ok()?
@@ -108,6 +114,13 @@ fn next_minute_ms(seconds: u16, milliseconds: u16) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn weekdays_follow_the_calendar() {
+        // 29 December 2026 is a Tuesday, also in its last second.
+        assert_eq!([weekday(1_798_502_400), weekday(1_798_588_799)], [2, 2]);
+        assert_eq!(weekday(-1), 3);
+    }
 
     #[test]
     fn clock_updates_at_the_next_minute() {

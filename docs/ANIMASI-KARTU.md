@@ -20,7 +20,7 @@ Contoh durasi dan kuota bersifat sintetis. Pada ukuran sempit, pertahankan nama 
 
 ## 2. Layout dalam DIP
 
-- **Tertutup.** Tinggi tetap 32. Pada lebar 440, sisakan 12 di kiri dan kanan, 228 untuk media, 12 jarak antarzona dan 176 untuk kartu. Sampul 22 × 22 dipusatkan vertikal. Batasi tinggi kartu utama ke 22 agar tepi belakang tetap muat. Pada 220 DIP, contoh pembagian 10 + 76 + 8 + 116 + 10. Hilangkan judul jika perlu. Ukur font aktual sebelum memilih format.
+- **Tertutup.** Ukuran sekarang ada di [DESIGN.md](../DESIGN.md) (K38). Usulan awal: tinggi tetap 32. Pada lebar 440, sisakan 12 di kiri dan kanan, 228 untuk media, 12 jarak antarzona dan 176 untuk kartu. Sampul 22 × 22 dipusatkan vertikal. Batasi tinggi kartu utama ke 22 agar tepi belakang tetap muat. Pada 220 DIP, contoh pembagian 10 + 76 + 8 + 116 + 10. Hilangkan judul jika perlu. Ukur font aktual sebelum memilih format.
 - **Terbuka.** Lebar panel 540. Sisakan ruang isi 504. Kartu utama maksimal 504 × 82 dengan ruang susunan tambahan 14 di bawahnya. Tampilkan nama provider, host terverifikasi, alias proyek, status, durasi dan meter terpilih. Daftar sesi di bawah tetap stabil. Empat kolom statistik Claude hanya tampil bila konteks Claude dipilih dan datanya tersedia.
 - **Tampilan rapat.** Untuk empat sesi atau lebih, gambar maksimal tiga bidang dan angka `+N` untuk jumlah di luar ketiganya di panel. Indikator `i/n` di notch memakai indeks daftar stabil, tidak dihitung dari urutan lapisan layar. Sepuluh sesi tidak membutuhkan sepuluh surface.
 - **Identitas.** Gunakan ikon geometris orisinal dan nama singkat. Warna memberi aksen tambahan. Gunakan oranye untuk perhatian dan merah untuk kegagalan. Semua status punya label teks. Sediakan opsi penyamaran nama proyek saat berbagi layar.

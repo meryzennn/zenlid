@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod accounts;
 pub mod agents;
 pub mod chime;
 mod claude;
@@ -42,6 +43,8 @@ pub enum NotchMode {
     Compact,
     /// A clock and short status when neither media nor a session is active.
     CompactIdle,
+    /// Only a clock, for people who want the notch out of sight.
+    CompactMinimal,
     Notice,
     Expanded,
     /// The shorter panel used for empty pages.
@@ -54,7 +57,10 @@ impl NotchMode {
     /// Returns whether the notch is closed but still visible.
     #[must_use]
     pub const fn is_compact(self) -> bool {
-        matches!(self, Self::Compact | Self::CompactIdle)
+        matches!(
+            self,
+            Self::Compact | Self::CompactIdle | Self::CompactMinimal
+        )
     }
 
     /// Returns whether this mode shows an interactive panel.
@@ -63,6 +69,9 @@ impl NotchMode {
         matches!(self, Self::Expanded | Self::ExpandedEmpty | Self::Panel(_))
     }
 }
+
+/// Radius in DIP of the curves that join the notch to the edge of the screen.
+pub const SHOULDER: f64 = 10.0;
 
 /// Tallest panel in DIP.
 pub const MAX_PANEL_HEIGHT: u16 = 420;
@@ -75,8 +84,9 @@ pub fn notch_dimensions(mode: NotchMode, dpi: u32) -> (i32, i32, i32) {
 impl NotchMode {
     fn shape(self) -> [f64; 3] {
         match self {
-            Self::Compact => [440.0, 32.0, 14.0],
-            Self::CompactIdle => [220.0, 32.0, 14.0],
+            Self::Compact => [500.0, 32.0, 14.0],
+            Self::CompactIdle => [244.0, 32.0, 14.0],
+            Self::CompactMinimal => [136.0, 28.0, 12.0],
             Self::Notice => [480.0, 72.0, 22.0],
             Self::Expanded => [540.0, 304.0, 22.0],
             Self::ExpandedEmpty => [540.0, 234.0, 22.0],
@@ -96,9 +106,9 @@ mod tests {
 
     #[test]
     fn notch_dimensions_scale_all_shapes() {
-        assert_eq!(notch_dimensions(NotchMode::CompactIdle, 77), (176, 26, 11));
-        assert_eq!(notch_dimensions(NotchMode::Compact, 96), (440, 32, 14));
-        assert_eq!(notch_dimensions(NotchMode::Compact, 120), (550, 40, 18));
+        assert_eq!(notch_dimensions(NotchMode::CompactIdle, 77), (196, 26, 11));
+        assert_eq!(notch_dimensions(NotchMode::Compact, 96), (500, 32, 14));
+        assert_eq!(notch_dimensions(NotchMode::Compact, 120), (625, 40, 18));
         assert_eq!(notch_dimensions(NotchMode::Notice, 144), (720, 108, 33));
         assert_eq!(notch_dimensions(NotchMode::Expanded, 144), (810, 456, 33));
         assert_eq!(

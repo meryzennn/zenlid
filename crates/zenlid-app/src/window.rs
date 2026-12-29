@@ -51,7 +51,7 @@ use crate::{
     render::{
         DemoAction, DemoLimits, EXIT_PREVIEW_X, PANEL_TABS, Page, Renderer, TEST_LIMITS_X,
         TEST_NOTICE_X, View, canvas_size, claude_page_at, demo_action_at, over_audio_button,
-        over_demo_panel_rows, over_demo_rows, over_notice_banner, panel_footer_top,
+        over_demo_panel_rows, over_demo_rows, over_notice_banner, panel_footer_top, shoulder,
     },
     visibility::{REFRESH_VISIBILITY, Watcher, display_off},
 };
@@ -682,32 +682,15 @@ impl Notch {
             bottom,
             ..
         } = self.shape_rect();
-        // SAFETY: The HWND is live on this thread and each region is either
-        // deleted locally or transferred to Win32 on success.
+        let pill = self
+            .dashboard
+            .as_ref()
+            .is_some_and(|cell| cell.borrow().pill());
+        let side = if pill { 0 } else { shoulder(self.dpi.get()) };
+        let region = outline([left, right, bottom], radius, side)?;
+        // SAFETY: The HWND is live on this thread. Win32 takes the region only on success.
         unsafe {
-            // GDI leaves out the last row and column of a rounded region.
-            let region = CreateRoundRectRgn(left, 0, right + 1, bottom + 1, 2 * radius, 2 * radius);
-            if region.is_invalid() {
-                return Err(Error::from_thread());
-            }
-            let pill = self
-                .dashboard
-                .as_ref()
-                .is_some_and(|cell| cell.borrow().pill());
-            let combined = if pill {
-                true
-            } else {
-                let top = CreateRectRgn(left, 0, right, radius);
-                if top.is_invalid() {
-                    false
-                } else {
-                    let combined =
-                        CombineRgn(Some(region), Some(region), Some(top), RGN_OR) != RGN_ERROR;
-                    let _ = DeleteObject(top.into());
-                    combined
-                }
-            };
-            if !combined || SetWindowRgn(hwnd, Some(region), true) == 0 {
+            if SetWindowRgn(hwnd, Some(region), true) == 0 {
                 let _ = DeleteObject(region.into());
                 return Err(Error::new(E_FAIL, "Could not set the notch region"));
             }
@@ -985,6 +968,23 @@ impl Notch {
                 let _ = KillTimer(Some(hwnd), timer.id);
             }
         }
+    }
+
+    /// Answer the pointer at once. The panel itself opens after a short stay.
+    fn swell(&self, over: bool) {
+        let mode = self.mode.get();
+        if !self.animate.get() || self.hidden.get() || !mode.is_compact() {
+            return;
+        }
+        let now = Instant::now();
+        let mut motion = self.motion.get();
+        motion.advance(now.saturating_duration_since(self.motion_time.replace(now)));
+        if over {
+            motion.swell(mode);
+        } else {
+            motion.retarget(mode);
+        }
+        self.motion.set(motion);
     }
 
     fn start_hover(&self, hwnd: HWND, action: HoverAction, now: Instant) {
@@ -1296,6 +1296,39 @@ impl Notch {
     }
 }
 
+/// The clickable shape. It leaves a pixel around every curve for the smooth edge that is drawn.
+/// The curves beside the top corners are `side` wide, or absent for a pill.
+fn outline([left, right, bottom]: [i32; 3], radius: i32, side: i32) -> Result<HRGN> {
+    let curve = 2 * (radius - 1).max(0);
+    // SAFETY: Every region is created here and deleted, except the one that the caller gets.
+    unsafe {
+        // GDI leaves out the last row and column of a rounded region.
+        let shape = CreateRoundRectRgn(left, 0, right + 1, bottom + 1, curve, curve);
+        let mut complete = !shape.is_invalid();
+        let mut combine = |part: HRGN, how| {
+            complete &= CombineRgn(Some(shape), Some(shape), Some(part), how) != RGN_ERROR;
+            let _ = DeleteObject(part.into());
+        };
+        if side > 0 {
+            let depth = side.min(bottom);
+            combine(CreateRectRgn(left, 0, right, radius), RGN_OR);
+            combine(CreateRectRgn(left - side, 0, right + side, depth), RGN_OR);
+            for x in [left - 2 * side, right] {
+                combine(
+                    CreateEllipticRgn(x + 1, 1, x + 2 * side, 2 * side),
+                    RGN_DIFF,
+                );
+            }
+        }
+        if complete {
+            Ok(shape)
+        } else {
+            let _ = DeleteObject(shape.into());
+            Err(Error::new(E_FAIL, "Could not create the notch region"))
+        }
+    }
+}
+
 fn device_lost(error: &Error) -> bool {
     matches!(
         error.code(),
@@ -1447,6 +1480,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                         state.stop_cards(hwnd);
                     }
                     if state.pressed.get().is_none() {
+                        state.swell(true);
                         state.start_hover(hwnd, HoverAction::Open, Instant::now());
                     }
                 }
@@ -1465,10 +1499,12 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
         }
         WM_MOUSELEAVE => {
             state.tracking_mouse.set(false);
+            state.swell(false);
             if let Some(cell) = &state.dashboard {
                 let mut d = cell.borrow_mut();
                 d.hover = None;
                 d.fx.point_at(None, Instant::now());
+                d.fx.reach(false, Instant::now());
             }
             state.pressed.set(None);
             state.wheel.set(None);
@@ -2475,6 +2511,7 @@ fn test_shapes(hwnd: HWND, state: &Notch) -> Result<()> {
     for mode in [
         NotchMode::Compact,
         NotchMode::CompactIdle,
+        NotchMode::CompactMinimal,
         NotchMode::Notice,
         NotchMode::Expanded,
         NotchMode::ExpandedEmpty,
@@ -2498,13 +2535,18 @@ fn test_shapes(hwnd: HWND, state: &Notch) -> Result<()> {
                 return Err(Error::from_thread());
             }
             let left = state.content_left();
+            let side = shoulder(state.dpi.get());
             let hit = |x, y| PtInRegion(region, left + x, y).as_bool();
             let shape_ok = GetWindowRgn(hwnd, region) != RGN_ERROR
                 && hit(0, 0)
                 && hit(width - 1, 0)
                 && hit(width / 2, height - 1)
-                && !hit(-1, 0)
-                && !hit(width, 0)
+                && hit(-1, 0)
+                && hit(width, 0)
+                && !hit(-1, side)
+                && !hit(width, side)
+                && !hit(-side - 1, 0)
+                && !hit(width + side, 0)
                 && !hit(width / 2, height)
                 && !hit(0, height - 1)
                 && !hit(width - 1, height - 1);

@@ -73,6 +73,9 @@ section!(Display {
     scale: u32 = 100,
     offset_top: u32 = 0,
     style: String = "notch".into(),
+    /// Shrinks the closed notch to a clock while nothing plays.
+    minimal: bool = false,
+    clock: bool = true,
 });
 section!(Claude {
     enabled: bool = true,

@@ -41,7 +41,7 @@ Kirim versi uji hanya dengan halaman yang berfungsi. Target keluar mengikuti PRD
 | ID | Hasil kerja | Kondisi sebelum ditampilkan |
 | --- | --- | --- |
 | B1 | Lirik. Sudah dikerjakan lebih awal atas arahan pemilik (K35) | Geser waktu per lagu, tampilan 7 baris dan M03 dengan 10 lagu belum selesai |
-| B2 | Pomodoro dan countdown. Sudah dikerjakan lebih awal atas arahan pemilik (K28, K31) | Pemulihan setelah tidur dan F01; PC belum ditidurkan sungguhan |
+| B2 | Pomodoro, countdown dan stopwatch. Sudah dikerjakan lebih awal atas arahan pemilik (K28, K31) | Pemulihan setelah tidur dan F01; PC belum ditidurkan sungguhan |
 | B3 | Shelf. Rak file sudah dikerjakan lebih awal atas arahan pemilik (K29) | Uji lintas aplikasi dan F02; browser, Discord dan VS Code belum diuji |
 | B4 | System. Sudah dikerjakan lebih awal atas arahan pemilik (K30) | Pengukuran hanya ketika terlihat dan F03; PC dengan dua GPU atau tanpa penghitung GPU belum diuji |
 | B5 | Weather. Sudah dikerjakan lebih awal atas arahan pemilik (K33) | Pilihan lokasi, atribusi dan F04; lokasi otomatis dari Windows belum diuji |

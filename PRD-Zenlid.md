@@ -125,11 +125,12 @@ Tabel memakai DIP pada grid desain. Tampilan live pada setelan ukuran 100% memak
 | Kondisi | Lebar | Tinggi | Radius sudut bawah |
 | --- | --- | --- | --- |
 | Tersembunyi | 0 | 0 | 0 |
-| Tertutup | 220 saat tidak ada pemutar atau sesi aktif; 440 saat aktif | 32 | 14 |
+| Tertutup | 244 saat tidak ada pemutar atau sesi aktif; 500 saat aktif ([K38](docs/KEPUTUSAN.md)) | 32 | 14 |
+| Tertutup, **Minimal notch** | 136 saat tidak ada musik atau timer | 28 | 12 |
 | Kabar | 480 | 72, atau lebih kalau perintahnya panjang | 22 |
 | Terbuka | 540 | Ikut isi, maksimal 420 | 22 |
 
-- Gaya `notch`: menempel di tepi atas layar, sudut atas siku. Ini bawaan.
+- Gaya `notch`: menempel di tepi atas layar. Kedua sudut atas melengkung keluar 10 DIP ke tepi layar. Ini bawaan.
 - Gaya `pill`: turun 6 DIP dari tepi atas, semua sudut membulat.
 - Posisi tengah atas monitor terpilih. Jarak dari atas bisa diatur 0 sampai 120.
 - Area di luar bentuk harus tembus klik ke jendela di bawahnya.
@@ -139,6 +140,7 @@ Tabel memakai DIP pada grid desain. Tampilan live pada setelan ukuran 100% memak
 
 | Dari | Ke | Pemicu |
 | --- | --- | --- |
+| Tertutup | Membesar sedikit | Kursor menyentuh notch. Kembali semula jika kursor pergi |
 | Tertutup | Terbuka | Kursor di atas notch selama 200 ms, atau klik |
 | Terbuka | Tertutup | Kursor keluar selama 400 ms, klik di luar [UJI], atau Esc jika ada konteks input lokal [UJI] |
 | Tertutup | Kabar | Ada kabar baru |
@@ -166,7 +168,8 @@ Kabar baru tidak menutup panel yang sedang terbuka. Isinya masuk sebagai baris d
 | Sesi menunggu | Konten kiri tetap | `Needs you` dan nama sumber. Rotasi berhenti |
 | Kuota tidak dikenal | Seperti sebelumnya | Status dan durasi tanpa angka rekaan |
 
-- Angka `5h 62%` menyatakan 62% terpakai. Bedakan jumlah tersisa seperti `12 left` dari persentase. Jangan menggabungkan kuota beberapa layanan.
+- Jam menutup sisi kiri di belakang musik, timer atau proyek. Tanpa itu, tanggal dan jam tampil bersama. **Date & time** di Settings mematikannya.
+- Persen didahulukan, lalu garis pemisah dan jendelanya: `62% | 5h` menyatakan 62% terpakai. Bedakan jumlah tersisa seperti `12 left` dari persentase. Jangan menggabungkan kuota beberapa layanan.
 - Potong judul panjang dengan elipsis. Bila ruang sempit, pertahankan nama agen dan keadaan penting. Klik kiri pada zona media membuka Music. Klik pada zona kartu membuka Agents. Tombol sekunder membuka Settings, Pause for 1 hour atau Quit.
 - [USUL] Rotasi otomatis hanya untuk dua sesi aktif atau lebih. Jeda baca 4 detik setelah gerakan selesai, perpindahan 320 ms. Hover, pin, panel terbuka dan permintaan perhatian menghentikan rotasi. Bila animasi Windows mati, gunakan pilihan manual. [Spesifikasi gerak](docs/ANIMASI-KARTU.md) mengatur arah, susunan lapisan dan interupsi.
 
@@ -246,10 +249,11 @@ Gunakan `Review in Codex` atau `Review in Claude` sesuai sumber yang terverifika
 
 ### 4.7 Animasi
 
-- Bentuk memakai pegas teredam: response 0,38 detik, damping 0,82. Hitung dengan solusi eksak supaya sama di semua refresh rate.
+- Bentuk memakai pegas teredam: response 0,42 detik dan damping 0,74 saat membesar, 0,32 dan 0,92 saat mengecil ([K38](docs/KEPUTUSAN.md)). Hitung dengan solusi eksak supaya sama di semua refresh rate.
 - Target boleh berubah di tengah jalan. Kecepatan saat itu diteruskan, tidak mulai dari nol.
 - Transisi bentuk dan kartu mengikuti refresh monitor sampai 240 Hz ([K24](docs/KEPUTUSAN.md)). Tiap transisi selesai dalam kurang dari setengah detik.
-- Isi lama memudar di 25% pertama, isi baru muncul mulai 40%.
+- Kepala, isi dan navigasi panel muncul berurutan dengan jeda 55 ms.
+- Navigasi bawah berupa titik dan terbuka menjadi ikon saat kursor mendekat.
 - Cincin berputar satu putaran per 1,6 detik dan digerakkan compositor Windows ([K24](docs/KEPUTUSAN.md)). Panel tidak digambar ulang untuk cincin atau equalizer.
 - Kalau tidak ada yang bergerak, tidak ada frame yang digambar.
 - Kalau animasi Windows dimatikan, bentuk langsung pindah dan isi hanya memudar 150 ms.
@@ -514,7 +518,8 @@ Selesai kalau ganti lagu tampil di bawah 1 detik, dan kontrol yang didukung berf
 | Mulai sesi berikutnya otomatis | Mati | |
 
 - Halaman Timer: fase dan urutan (`Focus · 1 of 4`), waktu besar, tombol Start, Pause, Skip, dan Reset, garis putaran dengan panjang sesuai durasi, total waktu (`2h 10m · 4 sessions`), dan jumlah sesi selesai hari ini.
-- Ganti ke mode hitung mundur biasa dengan pilihan 1, 5, 10, dan 30 menit, atau isi sendiri.
+- Ganti ke mode hitung mundur biasa dengan pilihan 1, 5, 10, dan 30 menit, atau isi sendiri. **Stopwatch** menghitung naik dan tetap benar setelah app dibuka lagi ([K38](docs/KEPUTUSAN.md)).
+- Panjang fokus bisa dipilih di notch: 15, 25, 45 atau 60 menit. Pilihan disimpan ke pengaturan.
 - Urutan: fokus, istirahat pendek, diulang, lalu istirahat panjang. Reset pertama mengulang fase, Reset kedua dalam 3 detik mengulang putaran.
 - Simpan waktu selesai, bukan sisa detik, supaya tetap benar setelah PC tidur atau app dibuka lagi.
 - Fase yang habis saat PC tidur dianggap selesai, tapi fase berikutnya tidak mulai sendiri.
@@ -558,7 +563,7 @@ Selesai kalau ganti lagu tampil di bawah 1 detik, dan kontrol yang didukung berf
 - Open-Meteo, tanpa kunci. Tampilkan sumbernya di halaman About dan cek syarat pemakaian kalau nanti ada versi berbayar.
 - Lokasi: pilih kota (bawaan), otomatis dari Windows setelah minta izin, atau koordinat.
 - Pencarian kota lewat geocoding Open-Meteo, jeda ketik 300 ms.
-- Suhu sekarang, kondisi, tertinggi dan terendah, dan 6 jam ke depan. Perbarui tiap 30 menit.
+- **Today**: suhu sekarang, terasa seperti, kondisi, tertinggi dan terendah, kelembapan, angin, tekanan, dan 6 jam ke depan. **Tomorrow**: ringkasan hari dan peluang hujan. **7 days**: satu kartu per hari. Perbarui tiap 30 menit.
 - Tanpa internet, tampilkan data terakhir beserta umurnya.
 - Catatan penerapan (K33): cuaca punya halaman sendiri setelah System, dengan aksen `#5AB8FF`, dan mati sampai pengguna memilih lokasi. Koordinat dibulatkan ke dua desimal sebelum dikirim. Permintaan memakai WinHTTP bawaan Windows, jadi tidak ada klien HTTP tambahan. Prakiraan terakhir ada di `%LOCALAPPDATA%\Zenlid\weather.json` dan dihapus saat cuaca dimatikan. Notch tertutup berhenti menampilkan suhu yang lebih tua dari 3 jam.
 

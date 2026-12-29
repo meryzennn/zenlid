@@ -2,8 +2,11 @@ use std::{f64::consts::TAU, time::Duration};
 
 use crate::{NotchMode, shape_pixels};
 
-const RESPONSE_SECONDS: f64 = 0.38;
-const DAMPING: f64 = 0.82;
+/// Response in seconds and damping. Growing overshoots a little, closing settles at once.
+const GROW: [f64; 2] = [0.42, 0.74];
+const SHRINK: [f64; 2] = [0.32, 0.92];
+/// How much the closed notch grows under the pointer, before it opens.
+const SWELL: [f64; 3] = [14.0, 5.0, 2.0];
 const REST_DISTANCE: f64 = 0.1;
 const REST_SPEED: f64 = 0.5;
 
@@ -13,6 +16,7 @@ pub struct NotchMotion {
     position: [f64; 3],
     velocity: [f64; 3],
     target: [f64; 3],
+    spring: [f64; 2],
 }
 
 impl NotchMotion {
@@ -22,11 +26,26 @@ impl NotchMotion {
             position,
             velocity: [0.0; 3],
             target: position,
+            spring: GROW,
         }
     }
 
     pub fn retarget(&mut self, mode: NotchMode) {
-        self.target = mode.shape();
+        self.aim(mode.shape());
+    }
+
+    pub fn swell(&mut self, mode: NotchMode) {
+        let mut shape = mode.shape();
+        for (size, more) in shape.iter_mut().zip(SWELL) {
+            *size += more;
+        }
+        self.aim(shape);
+    }
+
+    fn aim(&mut self, target: [f64; 3]) {
+        let grows = target[0] * target[1] >= self.position[0] * self.position[1];
+        self.spring = if grows { GROW } else { SHRINK };
+        self.target = target;
     }
 
     pub fn moving(&self) -> bool {
@@ -41,10 +60,11 @@ impl NotchMotion {
         if elapsed.is_zero() || !self.moving() {
             return;
         }
+        let [response, damping] = self.spring;
         let dt = elapsed.as_secs_f64();
-        let omega = TAU / RESPONSE_SECONDS;
-        let decay = DAMPING * omega;
-        let frequency = omega * (1.0 - DAMPING * DAMPING).sqrt();
+        let omega = TAU / response;
+        let decay = damping * omega;
+        let frequency = omega * (1.0 - damping * damping).sqrt();
         let envelope = (-decay * dt).exp();
         let (sin, cos) = (frequency * dt).sin_cos();
         for ((position, velocity), target) in self

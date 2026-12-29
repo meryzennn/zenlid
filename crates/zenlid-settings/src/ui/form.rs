@@ -103,6 +103,8 @@ const CLOSED_LYRICS: i32 = 105;
 const LINK_STATE: i32 = 106;
 pub const LINK: i32 = 109;
 pub const LAST_LINK: i32 = LINK + 2;
+const MINIMAL: i32 = 112;
+const CLOCK: i32 = 113;
 
 /// Tabs with a page, and the switch that turns each feature on.
 const PAGES: [(&str, &str, i32); 6] = [
@@ -275,7 +277,7 @@ const CONTROLS: &[Spec] = &[
     (MORE, LINK_STATE + 2, Label, [228, 260, 270, 18], ""),
     (MORE, HINT, Label, [228, 278, 390, 18], "Starts to report in the next session"),
     (MORE, LINK + 2, Button, [514, 242, 104, 30], "Connect"),
-    (MORE, SECTION, Label, section(318), "Prompts, answers and commands never reach the notch."),
+    (MORE, SECTION, Label, section(318), "No prompts or answers reach the notch. Limits come from each agent."),
 
     (ALERTS, SECTION, Label, section(64), "Agent activity"),
     (ALERTS, PERMISSION, Toggle, row(82, 48), "Permission requested\nAnswer in the agent itself"),
@@ -294,9 +296,11 @@ const CONTROLS: &[Spec] = &[
     (DISPLAY, SCALE, Edit, [530, 89, 88, 30], ""),
     (DISPLAY, 0, Label, [228, 138, 280, 20], "Distance from the top (0–120 DIP)"),
     (DISPLAY, OFFSET, Edit, [530, 133, 88, 30], ""),
-    (DISPLAY, SECTION, Label, section(182), "Notch screen"),
-    (DISPLAY, 0, Label, [228, 214, 390, 20], "Windows primary display"),
-    (DISPLAY, HINT, Label, [228, 238, 390, 36], "The notch stays centered on the primary display. Set the distance to 0 to attach it to the top edge."),
+    (DISPLAY, MINIMAL, Toggle, row(170, 48), "Minimal notch\nA smaller pill when nothing is playing"),
+    (DISPLAY, CLOCK, Toggle, row(218, 48), "Date & time\nThe clock and date in the closed notch"),
+    (DISPLAY, SECTION, Label, section(278), "Notch screen"),
+    (DISPLAY, 0, Label, [228, 308, 390, 20], "Windows primary display"),
+    (DISPLAY, HINT, Label, [228, 330, 390, 36], "The notch stays centered on the primary display. Set the distance to 0 to attach it to the top edge."),
 
     (MUSIC, SECTION, Label, section(64), "Playback"),
     (MUSIC, AUDIO, Toggle, row(82, 48), "Show Music\nSee and control what Windows is playing"),
@@ -383,8 +387,8 @@ const GROUPS: &[Group] = &[
     (MORE, 82, 304, &[156, 230]),
     (ALERTS, 82, 248, &[130, 168, 208]),
     (ALERTS, 278, 398, &[318, 358]),
-    (DISPLAY, 82, 170, &[126]),
-    (DISPLAY, 200, 354, &[]),
+    (DISPLAY, 82, 266, &[126, 170, 218]),
+    (DISPLAY, 296, 454, &[]),
     (MUSIC, 82, 178, &[130]),
     (MUSIC, 208, 304, &[256]),
     (MUSIC, 334, 460, &[]),
@@ -520,7 +524,10 @@ impl Form {
     }
 
     pub fn page(&self, selected: i32) {
-        super::skin::show_page(self.controls[0], selected);
+        super::skin::show_page(self.controls[0], selected, || self.show(selected));
+    }
+
+    fn show(&self, selected: i32) {
         for (hwnd, page, id, _, _) in self.widgets() {
             // SAFETY: Each control belongs to this UI thread. USERDATA holds only a selection flag.
             unsafe {
@@ -768,6 +775,8 @@ impl Form {
             (STARTUP, startup.unwrap_or(false)),
             (FULLSCREEN, cfg.general.hide_in_fullscreen),
             (SOUNDS, cfg.general.sounds),
+            (MINIMAL, cfg.display.minimal),
+            (CLOCK, cfg.display.clock),
             (SHOW_AGENTS, cfg.agents.enabled && shown("agents")),
             (ROTATE, cfg.agents.rotation == "auto"),
             (PROJECTS, cfg.agents.show_project_names),
@@ -880,6 +889,8 @@ impl Form {
             cfg.general.start_with_windows = enable;
         }
         cfg.general.hide_in_fullscreen = self.checked(FULLSCREEN);
+        cfg.display.minimal = self.checked(MINIMAL);
+        cfg.display.clock = self.checked(CLOCK);
         cfg.general.hide_when_idle_minutes = IDLE_DELAYS
             .iter()
             .find(|(_, id)| self.checked(*id))

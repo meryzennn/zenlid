@@ -7,6 +7,7 @@ use std::time::Duration;
 
 /// Lengths offered as buttons, in minutes.
 pub const PRESETS: [u32; 4] = [1, 5, 10, 30];
+pub const FOCUS_PRESETS: [u32; 4] = [15, 25, 45, 60];
 const MAX_MINUTES: u32 = 180;
 /// A phase that ended longer ago, in milliseconds, went by while nobody was looking.
 const ON_TIME: i64 = 10_000;
@@ -17,6 +18,7 @@ pub enum Mode {
     #[default]
     Focus,
     Countdown,
+    Stopwatch,
 }
 
 /// What has just ended.
@@ -30,12 +32,15 @@ pub enum Alarm {
     Break { round: u32, rounds: u32 },
 }
 
-/// The Timer page. Only one of its two modes runs at a time.
+/// The Timer page. Only one of its modes runs at a time.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Timer {
     mode: Mode,
     countdown: Countdown,
     pomodoro: Pomodoro,
+    /// Earlier versions had none.
+    #[serde(default)]
+    stopwatch: Stopwatch,
 }
 
 impl Timer {
@@ -44,7 +49,8 @@ impl Timer {
     #[must_use]
     pub fn from_json(bytes: &[u8]) -> Option<Self> {
         if let Ok(saved) = serde_json::from_slice::<Self>(bytes) {
-            return (saved.countdown.valid() && saved.pomodoro.valid()).then_some(saved);
+            return (saved.countdown.valid() && saved.pomodoro.valid() && saved.stopwatch.valid())
+                .then_some(saved);
         }
         Some(Self {
             mode: Mode::Countdown,
@@ -63,19 +69,62 @@ impl Timer {
         &self.pomodoro
     }
 
-    /// The countdown of the current mode.
+    /// The countdown of the current mode. The stopwatch leaves the plain one at rest.
     #[must_use]
     pub fn clock(&self) -> &Countdown {
         match self.mode {
             Mode::Focus => self.pomodoro.clock(),
-            Mode::Countdown => &self.countdown,
+            Mode::Countdown | Mode::Stopwatch => &self.countdown,
+        }
+    }
+
+    /// Whether the current mode was started, even if it is paused.
+    #[must_use]
+    pub fn active(&self) -> bool {
+        match self.mode {
+            Mode::Stopwatch => self.stopwatch != Stopwatch::default(),
+            _ => self.clock().active(),
+        }
+    }
+
+    #[must_use]
+    pub fn running(&self) -> bool {
+        match self.mode {
+            Mode::Stopwatch => self.stopwatch.since.is_some(),
+            _ => self.clock().running(),
+        }
+    }
+
+    #[must_use]
+    pub fn label(&self, now: i64) -> String {
+        match self.mode {
+            Mode::Stopwatch => self.stopwatch.label(now),
+            _ => self.clock().label(now),
+        }
+    }
+
+    /// The share that is left, or of the current minute for a stopwatch.
+    #[must_use]
+    pub fn fraction(&self, now: i64) -> f32 {
+        match self.mode {
+            Mode::Stopwatch => (self.stopwatch.elapsed(now) / 1000 % 60) as f32 / 60.0,
+            _ => self.clock().fraction(now),
+        }
+    }
+
+    /// How long the current label stays correct.
+    #[must_use]
+    pub fn next_change(&self, now: i64) -> Option<Duration> {
+        match self.mode {
+            Mode::Stopwatch => self.stopwatch.next_change(now),
+            _ => self.clock().next_change(now),
         }
     }
 
     fn clock_mut(&mut self) -> &mut Countdown {
         match self.mode {
             Mode::Focus => self.pomodoro.clock_mut(),
-            Mode::Countdown => &mut self.countdown,
+            Mode::Countdown | Mode::Stopwatch => &mut self.countdown,
         }
     }
 
@@ -84,7 +133,7 @@ impl Timer {
     }
 
     pub fn set_mode(&mut self, mode: Mode) {
-        if !self.clock().active() {
+        if !self.active() {
             self.mode = mode;
         }
     }
@@ -98,12 +147,18 @@ impl Timer {
 
     /// Starts, pauses or resumes.
     pub fn toggle(&mut self, now: i64) {
-        self.clock_mut().toggle(now);
+        if self.mode == Mode::Stopwatch {
+            self.stopwatch.toggle(now);
+        } else {
+            self.clock_mut().toggle(now);
+        }
     }
 
     /// Repeats the current length. Another reset starts the round over.
     pub fn reset(&mut self) {
-        if self.mode == Mode::Focus && !self.clock().active() {
+        if self.mode == Mode::Stopwatch {
+            self.stopwatch = Stopwatch::default();
+        } else if self.mode == Mode::Focus && !self.clock().active() {
             self.pomodoro.restart();
         } else {
             self.clock_mut().reset();
@@ -134,6 +189,53 @@ impl Timer {
             self.toggle(now);
         }
         Some(alarm)
+    }
+}
+
+/// Counts up. Like the countdown, it stores moments, so sleep and restarts cannot skew it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Stopwatch {
+    /// Milliseconds before the last pause.
+    before: i64,
+    /// Unix milliseconds of the last start, while it runs.
+    since: Option<i64>,
+}
+
+impl Stopwatch {
+    fn valid(&self) -> bool {
+        self.before >= 0 && self.since.is_none_or(|at| at > 0)
+    }
+
+    fn elapsed(&self, now: i64) -> i64 {
+        // A system clock that was set back must not take time away.
+        let run = self.since.map_or(0, |at| now.saturating_sub(at).max(0));
+        self.before.saturating_add(run)
+    }
+
+    fn label(&self, now: i64) -> String {
+        let seconds = self.elapsed(now) / 1000;
+        let (minutes, rest) = (seconds / 60, seconds % 60);
+        match minutes / 60 {
+            0 => format!("{minutes}:{rest:02}"),
+            hours => format!("{hours}:{:02}:{rest:02}", minutes % 60),
+        }
+    }
+
+    fn next_change(&self, now: i64) -> Option<Duration> {
+        self.since?;
+        Some(Duration::from_millis(
+            (1000 - self.elapsed(now) % 1000) as u64,
+        ))
+    }
+
+    fn toggle(&mut self, now: i64) {
+        if self.since.is_some() {
+            // One millisecond sets a stopwatch that was paused at once apart from a fresh one.
+            self.before = self.elapsed(now).max(1);
+            self.since = None;
+        } else {
+            self.since = Some(now);
+        }
     }
 }
 
@@ -344,6 +446,34 @@ mod tests {
         let earlier = NOW - 7_200_000;
         assert!(!t.finish(earlier));
         assert_eq!(t.ends_at(), Some(earlier + 300_000));
+    }
+
+    #[test]
+    fn a_stopwatch_counts_only_while_it_runs_and_survives_a_restart() {
+        let mut t = Timer::default();
+        t.set_mode(Mode::Stopwatch);
+        assert!(!t.active() && t.label(NOW) == "0:00");
+        t.toggle(NOW);
+        assert_eq!(t.label(NOW + 65_999), "1:05");
+        assert_eq!(t.next_change(NOW + 65_999), Some(Duration::from_millis(1)));
+        assert!(t.finish(NOW + 65_999, |_| 1).is_none());
+        t.set_mode(Mode::Focus);
+        assert!(t.mode() == Mode::Stopwatch, "it is still running");
+        // Restart of the PC while it runs, then a pause and a later resume.
+        let mut t = Timer::from_json(&serde_json::to_vec(&t).unwrap()).unwrap();
+        t.toggle(NOW + 3_600_000);
+        assert_eq!(t.label(NOW + 9_000_000), "1:00:00");
+        assert!(t.active() && !t.running() && t.next_change(NOW).is_none());
+        t.toggle(NOW + 9_000_000);
+        assert_eq!(t.label(NOW + 9_001_000), "1:00:01");
+        // The system clock was set back.
+        assert_eq!(t.label(NOW), "1:00:00");
+        t.reset();
+        assert!(!t.active() && t.label(NOW) == "0:00");
+        // A file from before the stopwatch still opens.
+        let mut old = serde_json::to_value(t).unwrap();
+        old.as_object_mut().unwrap().remove("stopwatch");
+        assert_eq!(Timer::from_json(old.to_string().as_bytes()), Some(t));
     }
 
     #[test]

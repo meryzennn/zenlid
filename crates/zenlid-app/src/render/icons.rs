@@ -9,6 +9,8 @@ pub(super) struct Icons {
     shapes: Vec<ID2D1PathGeometry>,
     round: ID2D1StrokeStyle,
     dashed: ID2D1StrokeStyle,
+    /// The curve between the edge of the screen and the notch, in a unit square.
+    shoulder: ID2D1PathGeometry,
 }
 
 impl Icons {
@@ -69,6 +71,23 @@ impl Icons {
                 sink.Close()?;
                 shapes.push(shape);
             }
+            let shoulder = factory.CreatePathGeometry()?;
+            let sink = shoulder.Open()?;
+            sink.BeginFigure(point(0.0, 0.0), D2D1_FIGURE_BEGIN_FILLED);
+            sink.AddLine(point(1.0, 0.0));
+            sink.AddLine(point(1.0, 1.0));
+            sink.AddArc(&D2D1_ARC_SEGMENT {
+                point: point(0.0, 0.0),
+                size: D2D_SIZE_F {
+                    width: 1.0,
+                    height: 1.0,
+                },
+                rotationAngle: 0.0,
+                sweepDirection: D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
+                arcSize: D2D1_ARC_SIZE_SMALL,
+            });
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            sink.Close()?;
             let round = factory.CreateStrokeStyle(
                 &D2D1_STROKE_STYLE_PROPERTIES {
                     startCap: D2D1_CAP_STYLE_ROUND,
@@ -91,14 +110,50 @@ impl Icons {
                 shapes,
                 round,
                 dashed,
+                shoulder,
             })
         }
     }
 }
 
 impl Renderer {
+    /// Fills one shoulder with the current brush. A negative width mirrors it.
+    pub(super) fn shoulder(&self, x: f32, width: f32, height: f32) {
+        let mut previous = Default::default();
+        // SAFETY: The geometry, brush and context share one factory. The transform is
+        // restored before returning.
+        unsafe {
+            self.target.GetTransform(&mut previous);
+            let mut transform = previous;
+            transform.M11 = width;
+            transform.M22 = height;
+            transform.M31 = x;
+            self.target.SetTransform(&transform);
+            self.target
+                .FillGeometry(&self.icons.shoulder, &self.brush, None);
+            self.target.SetTransform(&previous);
+        }
+    }
+
     /// Draws an icon centered on a point. `ink` is used as is, also in high contrast.
-    pub(super) fn icon(&self, icon: Icon, [x, y]: [f32; 2], size: f32, ink: u32, alpha: f32) {
+    pub(super) fn icon(&self, icon: Icon, at: [f32; 2], size: f32, ink: u32, alpha: f32) {
+        self.outlined(icon, at, size, ink, alpha, [icon.filled(), true]);
+    }
+
+    /// Fills the area of an icon, without its line.
+    pub(super) fn shape(&self, icon: Icon, at: [f32; 2], size: f32, ink: u32, alpha: f32) {
+        self.outlined(icon, at, size, ink, alpha, [true, false]);
+    }
+
+    fn outlined(
+        &self,
+        icon: Icon,
+        [x, y]: [f32; 2],
+        size: f32,
+        ink: u32,
+        alpha: f32,
+        [fill, line]: [bool; 2],
+    ) {
         let shape = &self.icons.shapes[icon as usize];
         let mut previous = Default::default();
         // SAFETY: The geometry, brush and context share one factory. The transform is
@@ -113,11 +168,13 @@ impl Renderer {
             transform.M32 += y - size / 2.0;
             self.target.SetTransform(&transform);
             self.brush.SetColor(&with_alpha(ink, alpha));
-            if icon.filled() {
+            if fill {
                 self.target.FillGeometry(shape, &self.brush, None);
             }
-            self.target
-                .DrawGeometry(shape, &self.brush, 1.9, &self.icons.round);
+            if line {
+                self.target
+                    .DrawGeometry(shape, &self.brush, 1.9, &self.icons.round);
+            }
             self.target.SetTransform(&previous);
         }
     }

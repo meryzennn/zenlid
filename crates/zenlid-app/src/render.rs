@@ -20,7 +20,7 @@ use windows::Win32::{
 use windows::core::{Error, Interface, Result, w};
 use zenlid_core::{
     CARD_TRANSITION_MS, ClaudeSnapshot, ClaudeStatus, ClaudeTool, DEMO_SESSIONS, DemoSession,
-    DemoSessions, MAX_PANEL_HEIGHT, NotchMode, card_frame, notch_dimensions,
+    DemoSessions, MAX_PANEL_HEIGHT, NotchMode, SHOULDER, card_frame, notch_dimensions,
 };
 
 use crate::clock::Clock;
@@ -276,7 +276,7 @@ impl View<'_> {
             NotchMode::Expanded | NotchMode::ExpandedEmpty | NotchMode::Panel(_) => {
                 Some(RingPosition::Header)
             }
-            NotchMode::Notice | NotchMode::CompactIdle => None,
+            NotchMode::Notice | NotchMode::CompactIdle | NotchMode::CompactMinimal => None,
         }
     }
 }
@@ -422,6 +422,11 @@ impl Renderer {
         let right = view.shape.right as f32 * scale;
         let height = view.shape.bottom as f32 * scale;
         let radius = view.radius as f32 * scale;
+        let shoulder = if view.dashboard.is_some_and(|d| d.pill()) {
+            0.0
+        } else {
+            SHOULDER as f32
+        };
         let settled = !view.moving
             && view
                 .dashboard
@@ -447,7 +452,7 @@ impl Renderer {
             self.target.BeginDraw();
             self.target.Clear(None);
             self.target.PushAxisAlignedClip(
-                &rect([left, 0.0, right, height]),
+                &rect([left - shoulder, 0.0, right + shoulder, height]),
                 D2D1_ANTIALIAS_MODE_ALIASED,
             );
         }
@@ -457,12 +462,14 @@ impl Renderer {
             self.contrast.map_or(0, |c| c.background),
             1.0,
         );
-        if !view.dashboard.is_some_and(|d| d.pill()) {
+        if shoulder > 0.0 {
             // SAFETY: Drawing is active and the brush is owned by the same target.
             unsafe {
                 self.target
                     .FillRectangle(&rect([left, 0.0, right, radius]), &self.brush);
             }
+            self.shoulder(left - shoulder, shoulder, shoulder);
+            self.shoulder(right + shoulder, -shoulder, shoulder);
         }
         // The shape grows from its center, so the content must not follow its left edge.
         self.shift_content(view.content_left as f32 * scale);
@@ -504,7 +511,7 @@ impl Renderer {
                         );
                     }
                 }
-                (NotchMode::CompactIdle, _) => {
+                (NotchMode::CompactIdle | NotchMode::CompactMinimal, _) => {
                     self.text([16.0, 7.0, 204.0, 28.0], &view.clock.time, WHITE, false);
                 }
                 (NotchMode::Notice, snapshot) => self.draw_notice(&view, snapshot),
@@ -1571,7 +1578,12 @@ pub(crate) fn panel_footer_top(mode: NotchMode) -> f32 {
 /// Fixed window and buffer size, with room for the spring to overshoot.
 pub fn canvas_size(dpi: u32) -> (i32, i32) {
     let (width, height, margin) = notch_dimensions(NotchMode::Panel(MAX_PANEL_HEIGHT), dpi);
-    (width + margin, height + margin)
+    (width + margin + 2 * shoulder(dpi), height + margin)
+}
+
+/// Width in pixels of the curve beside the notch.
+pub fn shoulder(dpi: u32) -> i32 {
+    (SHOULDER * f64::from(dpi) / 96.0).round() as i32
 }
 
 fn bind_back_buffer(target: &ID2D1DeviceContext, swap_chain: &IDXGISwapChain1) -> Result<()> {

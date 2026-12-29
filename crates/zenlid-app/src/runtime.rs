@@ -1,5 +1,6 @@
 //! The window never waits for files, child processes, COM or named pipes.
 use crate::{
+    accounts::{Accounts, Check, Gauges},
     files::{self, Inspect, Look},
     lyrics,
     media::{Media, MediaCommand, MediaSnapshot},
@@ -55,6 +56,8 @@ pub enum Command {
     Media(u64, MediaCommand),
     Lyrics(Track),
     ShowLyrics(bool),
+    /// The length of a focus session.
+    FocusMinutes(u32),
     Diagnostics(Diagnostics),
     SaveTimer(Timer),
     SaveShelf(Vec<String>),
@@ -96,6 +99,7 @@ pub enum Change {
     Config(Box<Config>, Links, &'static str),
     Hook(LiveEvent, Instant),
     Limits(QuotaUpdate),
+    Accounts(Vec<Gauges>),
     Usage(UsageSnapshot),
     Audio(MediaSnapshot),
     /// Nothing means that the attempt failed and will be repeated.
@@ -177,6 +181,16 @@ fn store(dir: &std::path::Path, name: &str, value: &impl serde::Serialize) {
     }
 }
 
+/// Changes one setting from the notch. If this fails, reading the settings again takes back
+/// what the notch already shows.
+fn change(edit: impl FnOnce(&mut Config)) {
+    let _ = config::load().and_then(|old| {
+        let mut new = old.clone();
+        edit(&mut new);
+        config::save_if_unchanged(&old, &new)
+    });
+}
+
 fn run(rx: Receiver<Command>, out: Publisher) {
     let mut previous: Option<Config> = None;
     let mut linked = Links::default();
@@ -185,6 +199,7 @@ fn run(rx: Receiver<Command>, out: Publisher) {
     let mut art = 144;
     let mut listener = None;
     let mut quota: Option<Quota> = None;
+    let mut accounts: Option<Accounts> = None;
     let mut scanner: Option<Transcripts> = None;
     let mut media: Option<Media> = None;
     // Dropping the handle ends the readings.
@@ -249,6 +264,7 @@ fn run(rx: Receiver<Command>, out: Publisher) {
             // messages are consumed before the UI clears profile-specific state.
             if now_linked != linked {
                 drop(listener.take());
+                drop(accounts.take());
             }
             if restart {
                 drop(scanner.take());
@@ -307,6 +323,18 @@ fn run(rx: Receiver<Command>, out: Publisher) {
                     && let Some(dir) = &local
                 {
                     let _ = fs::remove_file(dir.join("weather.json"));
+                }
+            }
+            let others = Links {
+                claude: false,
+                ..linked
+            };
+            if others.any() && accounts.is_none() {
+                let p = out.clone();
+                accounts =
+                    Accounts::start(others, move |found| p.post(Change::Accounts(found))).ok();
+                if let Some(a) = &accounts {
+                    a.send(Check::Active(active));
                 }
             }
             if linked.any() && listener.is_none() {
@@ -415,6 +443,9 @@ fn run(rx: Receiver<Command>, out: Publisher) {
                 if let Some(q) = &quota {
                     q.send(QuotaCommand::Resume);
                 }
+                if let Some(a) = &accounts {
+                    a.send(Check::Now);
+                }
                 if let Some(wake) = &forecasts {
                     let _ = wake.send(());
                 }
@@ -437,12 +468,11 @@ fn run(rx: Receiver<Command>, out: Publisher) {
                 }
             }
             Command::ShowLyrics(on) => {
-                // If this fails, reading the settings again also takes the switch back.
-                let _ = config::load().and_then(|old| {
-                    let mut new = old.clone();
-                    new.audio.online_lyrics = on;
-                    config::save_if_unchanged(&old, &new)
-                });
+                change(|cfg| cfg.audio.online_lyrics = on);
+                reload = true;
+            }
+            Command::FocusMinutes(minutes) => {
+                change(|cfg| cfg.timer.focus_min = minutes);
                 reload = true;
             }
             Command::Lyrics(track) => {
@@ -456,6 +486,13 @@ fn run(rx: Receiver<Command>, out: Publisher) {
                 }
                 if let QuotaCommand::Activity(v) = &cmd {
                     active = *v;
+                }
+                if let Some(a) = &accounts {
+                    match cmd {
+                        QuotaCommand::Activity(on) => a.send(Check::Active(on)),
+                        QuotaCommand::Manual | QuotaCommand::Finished => a.send(Check::Now),
+                        QuotaCommand::Resume | QuotaCommand::StatusLine(_) => {}
+                    }
                 }
                 if let Some(q) = &quota {
                     q.send(cmd);

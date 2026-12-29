@@ -9,8 +9,8 @@ use super::{
 };
 use crate::{
     dashboard::{
-        ASIDE_Y, Action, BANNER, Control, Dashboard, LIST_TOP, LYRIC_ROW, LYRICS_TOP, ROW, SLIDE,
-        TIMELINE, TRANSPORT, Words,
+        AGENT_LEFT, ASIDE_Y, Action, BANNER, Control, Dashboard, LIST_TOP, LYRIC_ROW, LYRICS_TOP,
+        ROW, SLIDE, TIMELINE, TRANSPORT, Words,
     },
     media::Artwork,
     runtime::unix_now,
@@ -32,13 +32,14 @@ const REST: u32 = 0x77777d;
 const GOOD: u32 = 0x5fd38a;
 const CRITICAL: u32 = 0xff5a4f;
 const MARK: u32 = 0x24252a;
+const DOT: u32 = 0x4b4b50;
 /// A card in the stack: its bounds at rest and its color.
 type Sheet = ([f32; 4], u32);
 
 const COMPACT: [Sheet; 3] = [
-    ([252.0, 3.0, 428.0, 25.0], 0x1c1c1e),
-    ([255.5, 5.0, 424.5, 27.0], 0x3e3e41),
-    ([259.0, 7.0, 421.0, 29.0], 0x58585b),
+    ([312.0, 3.0, 488.0, 25.0], 0x1c1c1e),
+    ([315.5, 5.0, 484.5, 27.0], 0x3e3e41),
+    ([319.0, 7.0, 481.0, 29.0], 0x58585b),
 ];
 const PANEL: [Sheet; 3] = [
     ([18.0, 51.0, 522.0, 133.0], CARD),
@@ -224,14 +225,15 @@ impl Renderer {
         }) {
             self.artwork = None;
         }
-        let entered = d.fx.entered(v.now);
+        let entered = d.fx.entered(0, v.now);
         // SAFETY: The brush belongs to this context. Its opacity scales everything drawn below.
         unsafe { self.brush.SetOpacity(entered) };
         match v.mode {
             NotchMode::Compact => self.live_compact(v, d),
             NotchMode::CompactIdle => self.live_idle(v, d),
+            NotchMode::CompactMinimal => self.live_minimal(v, d),
             NotchMode::Notice => self.live_notice(v, d),
-            _ => self.live_panel(v, d, entered),
+            _ => self.live_panel(v, d),
         }
         // SAFETY: The brush is shared with the rest of the frame, which is always opaque.
         unsafe { self.brush.SetOpacity(1.0) };
@@ -299,18 +301,32 @@ impl Renderer {
         self.write([60.0, 51.0], 276.0, &a.detail, (12.0, 500, SOFT), Start);
         self.write([459.0, 41.0], 118.0, a.action, (13.0, 600, ACCENT), End);
     }
-    fn live_panel(&mut self, v: &View<'_>, d: &Dashboard, entered: f32) {
+    fn live_panel(&mut self, v: &View<'_>, d: &Dashboard) {
         let footer = panel_footer_top(v.mode);
+        let turned = d.slide.map_or(1.0, |(from, start)| {
+            let t = v.now.saturating_duration_since(start).as_secs_f32() / SLIDE.as_secs_f32();
+            if from == Page::Weather {
+                1.0 - t.min(1.0)
+            } else {
+                t.min(1.0)
+            }
+        });
+        if v.page == Page::Weather || d.slide.is_some_and(|(from, _)| from == Page::Weather) {
+            self.sky(v, d, turned * d.fx.entered(1, v.now));
+        }
         let title = if !d.page_enabled(v.page) {
             "Zenlid".into()
         } else if v.page == Page::Music {
             "Music".into()
         } else if v.page == Page::Timer {
-            "Timer".into()
+            super::timer::title(d)
         } else if v.page == Page::System {
             "System".into()
         } else if v.page == Page::Weather {
-            "Weather".into()
+            match &d.weather {
+                Some(_) => format!("Weather  ·  {}", d.config.weather.place()),
+                None => "Weather".into(),
+            }
         } else if v.page == Page::Shelf {
             match d.shelf.items().len() {
                 0 => "Shelf".into(),
@@ -347,7 +363,10 @@ impl Renderer {
                 D2D1_ANTIALIAS_MODE_ALIASED,
             );
         }
-        self.lower_content(d.moving_top(v.now) + 6.0 * (1.0 - entered));
+        let entered = d.fx.entered(1, v.now);
+        // SAFETY: The brush belongs to this context, and `live` restores its opacity.
+        unsafe { self.brush.SetOpacity(entered) };
+        self.lower_content(d.moving_top(v.now) + 14.0 * (1.0 - entered));
         if let Some((from, start)) = d.slide {
             let t = (v.now.saturating_duration_since(start).as_secs_f32() / SLIDE.as_secs_f32())
                 .min(1.0);
@@ -386,7 +405,10 @@ impl Renderer {
                 s.icon(Icon::Right, [506.0, y + 17.0], 13.0, s.ink(MUTED), 1.0);
             });
         }
-        self.navigation(v, d, footer);
+        let entered = d.fx.entered(2, v.now);
+        // SAFETY: The brush belongs to this context, and `live` restores its opacity.
+        unsafe { self.brush.SetOpacity(entered) };
+        self.navigation(v, d, footer + 10.0 * (1.0 - entered));
     }
     fn navigation(&self, v: &View<'_>, d: &Dashboard, y: f32) {
         let center = y + 18.0;
@@ -399,10 +421,26 @@ impl Renderer {
                 self.icon(icon, [x, center], 17.0, self.ink(MUTED), hot);
             }
         }
+        // At rest the tabs are dots. They unfold when the pointer comes near.
+        let open = d.fx.bar(v.now);
+        let lerp = |from: f32, to: f32| from + (to - from) * open;
         let (left, width) = d.nav();
-        self.card([left, y, left + width, y + 36.0], 18.0, CARD);
+        let count = d.tabs().count() as f32;
+        let dots = 14.0 * count + 6.0;
+        let dots_left = 270.0 - dots / 2.0;
+        self.card_alpha(
+            [
+                lerp(dots_left - 8.0, left),
+                lerp(center - 8.0, y),
+                lerp(dots_left + dots + 8.0, left + width),
+                lerp(center + 8.0, y + 36.0),
+            ],
+            lerp(8.0, 18.0),
+            CARD,
+            open,
+        );
+        let mut dot = dots_left;
         for (i, page) in d.tabs().enumerate() {
-            let x = left + 6.0 + 40.0 * i as f32;
             let (icon, accent) = match page {
                 Page::Agents => (Icon::Agents, ACCENT),
                 Page::Music => (Icon::Music, MUSIC),
@@ -411,25 +449,50 @@ impl Renderer {
                 Page::System => (Icon::System, SYSTEM),
                 Page::Weather => (Icon::CloudSun, WEATHER),
             };
-            let bounds = [x, y + 3.0, x + 36.0, y + 33.0];
-            let color = if page == v.page {
-                self.card(bounds, 15.0, SURFACE);
+            let current = page == v.page;
+            let size = if current { 20.0 } else { 6.0 };
+            let x = lerp(dot + size / 2.0, left + 24.0 + 40.0 * i as f32);
+            dot += size + 8.0;
+            if open < 1.0 {
+                let ink = if current { WHITE } else { DOT };
+                let bounds = [x - size / 2.0, center - 3.0, x + size / 2.0, center + 3.0];
+                self.fill_card(bounds, 3.0, self.ink(ink), 1.0 - open);
+            }
+            if open == 0.0 {
+                continue;
+            }
+            let bounds = [x - 18.0, y + 3.0, x + 18.0, y + 33.0];
+            let color = if current {
+                self.card_alpha(bounds, 15.0, SURFACE, open);
                 accent
             } else {
-                self.glow(bounds, d.fx.hover(Action::Page(page), v.now));
+                self.glow(bounds, open * d.fx.hover(Action::Page(page), v.now));
                 MUTED
             };
-            self.icon(icon, [x + 18.0, center], 18.0, self.ink(color), 1.0);
+            self.icon(icon, [x, center], lerp(10.0, 18.0), self.ink(color), open);
         }
-        let right = left + width;
-        self.card([right - 49.0, y + 9.0, right - 48.0, y + 27.0], 0.0, LINE);
+        if open == 0.0 {
+            return;
+        }
+        let right = lerp(dots_left + dots + 8.0, left + width);
+        self.card_alpha(
+            [right - 49.0, y + 9.0, right - 48.0, y + 27.0],
+            0.0,
+            LINE,
+            open,
+        );
         self.glow(
             [right - 42.0, y + 3.0, right - 6.0, y + 33.0],
-            d.fx.hover(Action::Settings, v.now),
+            open * d.fx.hover(Action::Settings, v.now),
         );
         let ink = self.ink(MUTED);
-        self.icon(Icon::Settings, [right - 24.0, center], 18.0, ink, 1.0);
+        self.icon(Icon::Settings, [right - 24.0, center], 18.0, ink, open);
     }
+    /// A thin line between two parts of the closed notch.
+    fn divider(&self, x: f32) {
+        self.card([x, 9.0, x + 1.0, 23.0], 0.5, DOT);
+    }
+    /// The date, the time, and the weather or why nothing else shows.
     fn live_idle(&self, v: &View<'_>, d: &Dashboard) {
         let label = if d.paused.is_some() {
             "Paused"
@@ -438,18 +501,86 @@ impl Renderer {
         } else if d.page_enabled(Page::Agents) && d.config.claude.enabled && !d.links.any() {
             "Not linked"
         } else {
-            "Idle"
+            ""
         };
-        self.ring([18.0, 16.0], 6.0, ACCENT, false);
-        self.write([31.0, 21.0], 81.0, &v.clock.time, (15.0, 650, WHITE), Start);
-        if label != "Idle" || !self.weather_compact(d, 205.0, true) {
-            self.write([205.0, 20.5], 89.0, label, (14.0, 500, MUTED), End);
+        let clock = d.config.display.clock;
+        let date = self.fonts.measure(&v.clock.date, 13.0, 500).ceil();
+        let time = self.fonts.measure(&v.clock.time, 14.0, 650).ceil();
+        let extra = if label.is_empty() {
+            self.weather_width(d)
+        } else {
+            Some(self.fonts.measure(label, 13.0, 500).ceil())
+        };
+        // Words need the room of the date.
+        let date = if label.is_empty() { date } else { 0.0 };
+        let label = if extra.is_none() && !clock {
+            "Idle"
+        } else {
+            label
+        };
+        let extra = extra.or((!label.is_empty()).then_some(24.0));
+        const GAP: f32 = 21.0;
+        let parts = [
+            (clock && date > 0.0).then_some(date),
+            clock.then_some(time),
+            extra,
+        ];
+        let width =
+            parts.iter().flatten().sum::<f32>() + GAP * (parts.iter().flatten().count() - 1) as f32;
+        let mut x = 122.0 - width / 2.0;
+        for (index, width) in parts.into_iter().enumerate() {
+            let Some(width) = width else { continue };
+            match index {
+                0 => self.write([x, 20.5], 90.0, &v.clock.date, (13.0, 500, SOFT), Start),
+                1 => self.write([x, 21.0], 80.0, &v.clock.time, (14.0, 650, WHITE), Start),
+                _ if label.is_empty() => self.weather_compact(d, x),
+                _ => self.write([x, 20.5], 130.0, label, (13.0, 500, MUTED), Start),
+            }
+            x += width;
+            if parts[index + 1..].iter().any(Option::is_some) {
+                self.divider(x + GAP / 2.0 - 0.5);
+            }
+            x += GAP;
+        }
+    }
+    fn live_minimal(&self, v: &View<'_>, d: &Dashboard) {
+        let row = d.working_rows().next().filter(|_| d.paused.is_none());
+        let clock = d.config.display.clock;
+        let time = self.fonts.measure(&v.clock.time, 13.0, 650).ceil();
+        let color = row.map(|r| agent(r.host).1);
+        let ring = color.or((!clock).then_some(ACCENT));
+        let width = match (ring, clock) {
+            (Some(_), true) => 22.0 + time,
+            (Some(_), false) => 12.0,
+            (None, _) => time,
+        };
+        let mut x = 68.0 - width / 2.0;
+        if let Some(color) = ring {
+            self.ring([x + 6.0, 14.0], 6.0, color, row.is_some());
+            x += 22.0;
+        }
+        if clock {
+            let style = (13.0, 650, WHITE);
+            self.write([x, 18.5], 80.0, &v.clock.time, style, Start);
         }
     }
 
     fn live_compact(&mut self, v: &View<'_>, d: &Dashboard) {
         let (id, frame) = d.frame(v.now);
         let left = d.left().filter(|_| d.paused.is_none());
+        let project = id
+            .filter(|_| left.is_none() && d.config.agents.show_project_names)
+            .and_then(|n| d.sessions.project(n));
+        // The time closes the left side, behind whatever comes first.
+        let clock = d.config.display.clock;
+        let mut end = AGENT_LEFT - 6.0;
+        if clock && (left.is_some() || project.is_some()) {
+            let time = &v.clock.time;
+            self.write([end, 21.0], 80.0, time, (13.0, 650, WHITE), End);
+            end -= self.fonts.measure(time, 13.0, 650).ceil() + 11.0;
+            self.divider(end);
+            end -= 10.0;
+        }
         if left == Some(Page::Timer) {
             self.timer_compact(d);
         } else if left == Some(Page::Music) {
@@ -460,36 +591,59 @@ impl Renderer {
             let shown = d.fx.track(v.now).min(d.fx.line(v.now));
             self.faded(shown, |s| {
                 if let Some(shown) = d.sung.clone() {
-                    s.sweep(d, v.now, shown, [70.0, 21.0], 172.0, (13.0, 600), Start);
+                    s.sweep(
+                        d,
+                        v.now,
+                        shown,
+                        [70.0, 21.0],
+                        end - 70.0,
+                        (13.0, 600),
+                        Start,
+                    );
                     return;
                 }
                 let width = s.fonts.measure(title, 13.0, 600).ceil() + 1.0;
                 s.write(
                     [70.0, 21.0],
-                    width.min(172.0),
+                    width.min(end - 70.0),
                     title,
                     (13.0, 600, WHITE),
                     Start,
                 );
                 let x = 70.0 + width + 5.0;
                 // A sliver of a name is worse than none.
-                if !m.artist.is_empty() && x < 200.0 {
+                if !m.artist.is_empty() && x < end - 42.0 {
                     let artist = format!("·  {}", m.artist);
-                    s.write([x, 21.0], 242.0 - x, &artist, (12.0, 500, MUTED), Start);
+                    s.write([x, 21.0], end - x, &artist, (12.0, 500, MUTED), Start);
                 }
             });
             if d.timing() {
                 self.timer_line(d);
             }
         } else {
-            let project = id
-                .filter(|_| d.config.agents.show_project_names)
-                .and_then(|n| d.sessions.project(n));
-            let text = project.unwrap_or(&v.clock.time);
-            self.write([16.0, 21.0], 220.0, text, (13.0, 600, WHITE), Start);
-            if project.is_none() && d.paused.is_none() {
-                let x = 16.0 + self.fonts.measure(text, 13.0, 600).ceil() + 14.0;
-                self.weather_compact(d, x, false);
+            let mut x = 16.0;
+            if let Some(project) = project {
+                self.write([x, 21.0], end - x, project, (13.0, 600, WHITE), Start);
+            } else {
+                if clock {
+                    let (date, time) = (&v.clock.date, &v.clock.time);
+                    self.write([x, 20.5], 90.0, date, (13.0, 500, SOFT), Start);
+                    x += self.fonts.measure(date, 13.0, 500).ceil() + 10.0;
+                    self.divider(x);
+                    x += 11.0;
+                    self.write([x, 21.0], 80.0, time, (14.0, 650, WHITE), Start);
+                    x += self.fonts.measure(time, 14.0, 650).ceil() + 10.0;
+                }
+                if d.weather_closed(unix_now()).is_some() {
+                    if clock {
+                        self.divider(x);
+                        x += 11.0;
+                    }
+                    self.weather_compact(d, x);
+                } else if let Some(id) = id.filter(|_| !clock) {
+                    let label = d.label(id);
+                    self.write([x, 21.0], end - x, &label, (13.0, 500, SOFT), Start);
+                }
             }
         }
         if d.paused.is_some()
@@ -508,7 +662,7 @@ impl Renderer {
             } else {
                 "Idle"
             };
-            self.write([424.0, 20.5], 178.0, label, (12.0, 500, MUTED), End);
+            self.write([484.0, 20.5], 178.0, label, (12.0, 500, MUTED), End);
             return;
         }
         let count = d.working_rows().count();
@@ -518,30 +672,45 @@ impl Renderer {
                 * 1000.0
                 / d.config.agents.transition_ms.max(1) as f32
         });
-        let drop = self.stack(&COMPACT[..count.clamp(1, 3)], 11.0, ms);
-        let row = id.and_then(|i| d.row(i));
-        let meter = match d.config.claude.right_side.as_str() {
-            "weekly" => Some(("Week", LimitWindow::Weekly)),
-            "five_hour" => Some(("5h", LimitWindow::FiveHour)),
-            _ => None,
+        // One session needs no card. Several lie on a stack.
+        let drop = if count > 1 {
+            self.stack(&COMPACT[..count.min(3)], 11.0, ms)
+        } else {
+            2.0
         };
-        // Limits belong to Claude's account, not to the other agents.
-        let host = row.map_or(Host::Claude, |r| r.host);
-        let meter = meter.filter(|_| host == Host::Claude);
-        let limit = meter.and_then(|(name, window)| {
-            let (text, color) = percent(d.meter(&window), unix_now())?;
+        let row = id.and_then(|i| d.row(i));
+        // Without a session, the first agent with limits shows how much is left.
+        let resting = d.limit_rows().next();
+        let host = row.map_or_else(
+            || resting.map_or(d.links.first(), |(host, ..)| host),
+            |r| r.host,
+        );
+        let meters = row.map_or_else(
+            || resting.map_or(&[][..], |(_, _, meters)| meters),
+            |r| d.meters(r),
+        );
+        let windows = [("5h", LimitWindow::FiveHour), ("Week", LimitWindow::Weekly)];
+        let windows = match d.config.claude.right_side.as_str() {
+            "weekly" => &windows[1..],
+            "five_hour" => &windows[..],
+            _ => &[],
+        };
+        // Some plans only have a weekly limit.
+        let limit = windows.iter().find_map(|(name, window)| {
+            let meter = meters.iter().find(|m| m.window == *window);
+            let (text, color) = percent(meter, unix_now())?;
             // The agent's own color marks a healthy meter here.
-            let color = if color == WHITE { ACCENT } else { color };
-            Some((format!("{name} {text}"), color))
+            let color = if color == WHITE { agent(host).1 } else { color };
+            Some((text, color, Some(*name)))
         });
-        let (label, ink) = match (row, limit) {
-            (Some(r), _) if r.status == ClaudeStatus::Waiting => ("Needs you".into(), ACCENT),
+        let (label, ink, window) = match (row, limit) {
+            (Some(r), _) if r.status == ClaudeStatus::Waiting => ("Needs you".into(), ACCENT, None),
             (_, Some(limit)) => limit,
             (Some(r), None) => {
                 let (status, color) = state(r);
-                (elapsed(r).unwrap_or_else(|| status.into()), color)
+                (elapsed(r).unwrap_or_else(|| status.into()), color, None)
             }
-            (None, None) => ("Idle".into(), MUTED),
+            (None, None) => ("Idle".into(), MUTED, None),
         };
         let position = d.working_rows().position(|r| Some(r.number) == id);
         let index = position
@@ -549,14 +718,22 @@ impl Renderer {
             .map(|i| format!("{}/{count}", i + 1));
         self.nudge(0.0, drop);
         self.faded(frame.text_alpha, |s| {
-            s.ring([265.0, 14.0], 6.0, agent(host).1, d.working());
+            s.ring([325.0, 14.0], 6.0, agent(host).1, d.working());
             let name = host.short();
-            s.write([277.0, 18.0], 80.0, name, (12.0, 650, WHITE), Start);
-            let end = if index.is_some() { 391.0 } else { 417.0 };
-            let left = 277.0 + s.fonts.measure(name, 12.0, 650) + 8.0;
-            s.write([end, 18.0], end - left, &label, (12.0, 550, ink), End);
+            s.write([337.0, 18.0], 80.0, name, (12.0, 650, WHITE), Start);
+            let mut end = if index.is_some() { 451.0 } else { 482.0 };
+            let left = 337.0 + s.fonts.measure(name, 12.0, 650) + 8.0;
+            if let Some(window) = window {
+                s.write([end, 18.0], 40.0, window, (12.0, 500, MUTED), End);
+                end -= s.fonts.measure(window, 12.0, 500).ceil() + 8.0;
+                s.nudge(0.0, -2.0);
+                s.divider(end);
+                s.nudge(0.0, 2.0);
+                end -= 7.0;
+            }
+            s.write([end, 18.0], end - left, &label, (12.0, 650, ink), End);
             if let Some(index) = &index {
-                s.write([418.0, 18.0], 26.0, index, (12.0, 500, SOFT), End);
+                s.write([478.0, 18.0], 26.0, index, (12.0, 500, SOFT), End);
             }
         });
         self.nudge(0.0, -drop);
@@ -605,10 +782,17 @@ impl Renderer {
         } else {
             // Usage comes in from the right, the list returns from the left.
             let shown = d.fx.view(v.now);
-            let dx = (1.0 - shown) * if d.showing_detail() { 22.0 } else { -22.0 };
+            let dx = (1.0 - shown)
+                * if d.overview() || !d.showing_detail() {
+                    -22.0
+                } else {
+                    22.0
+                };
             self.nudge(dx, 0.0);
             self.faded(shown, |s| {
-                if d.showing_detail() {
+                if d.overview() {
+                    s.limits(v, d);
+                } else if d.showing_detail() {
                     s.usage(v, d);
                 } else {
                     s.sessions(v, d);
@@ -704,11 +888,75 @@ impl Renderer {
             self.card([528.0, y, 531.0, y + thumb], 1.5, MUTED);
         }
     }
+    /// One limit with its bar and the time left, for agents without token counts.
+    fn limit(&self, [x, y]: [f32; 2], meter: &Meter, now: i64) {
+        let title = match meter.window {
+            LimitWindow::FiveHour => "5-hour limit",
+            _ => "Weekly limit",
+        };
+        self.write([x, y + 137.0], 120.0, title, (12.0, 500, MUTED), Start);
+        self.gauge([x, y + 153.0], 224.0, meter, now, 5.0);
+        let (text, ink) = percent(Some(meter), now).unwrap_or_else(|| ("—".into(), MUTED));
+        let end = x + 224.0;
+        self.write([end, y + 138.0], 90.0, &text, (15.0, 650, ink), End);
+        let left = remaining(meter.resets_at, now);
+        self.write([x, y + 178.0], 224.0, &left, (12.0, 500, MUTED), Start);
+    }
+    /// How much of a limit is used, as a bar.
+    fn gauge(&self, [x, y]: [f32; 2], width: f32, meter: &Meter, now: i64, height: f32) {
+        let radius = height / 2.0;
+        self.card([x, y, x + width, y + height], radius, MARK);
+        if let Some((_, ink)) = percent(Some(meter), now)
+            && meter.used_percent >= 1.0
+        {
+            let ink = if ink == WHITE { GOOD } else { ink };
+            let part = (width * meter.used_percent as f32 / 100.0).max(height);
+            self.fill_card([x, y, x + part, y + height], radius, self.ink(ink), 1.0);
+        }
+    }
+    /// The limits of every agent, while no session runs.
+    fn limits(&self, v: &View<'_>, d: &Dashboard) {
+        let now = unix_now();
+        for (i, (host, label, meters)) in d.limit_rows().enumerate() {
+            let y = 73.0 + ROW * i as f32;
+            if i > 0 {
+                self.card([24.0, y - 22.0, 516.0, y - 21.0], 0.0, LINE);
+            }
+            if host == Host::Claude {
+                let hot = d.fx.hover(Action::Detail(true), v.now);
+                self.glow([18.0, y - 20.0, 522.0, y + 20.0], hot);
+            }
+            let (icon, tone) = agent(host);
+            self.icon(icon, [36.0, y], 17.0, self.ink(tone), 1.0);
+            let name = host.name();
+            let find = |window| meters.iter().find(|m| m.window == window);
+            let (short, week) = (find(LimitWindow::FiveHour), find(LimitWindow::Weekly));
+            // The fullest limit is the one worth waiting for.
+            let fullest = short
+                .into_iter()
+                .chain(week)
+                .max_by(|a, b| a.used_percent.total_cmp(&b.used_percent));
+            let next = fullest.and_then(|m| m.resets_at);
+            let mut detail = remaining(next, now);
+            if !label.is_empty() {
+                detail = format!("{label}  ·  {detail}");
+            }
+            self.write([56.0, y - 2.0], 190.0, name, (13.0, 600, WHITE), Start);
+            self.write([56.0, y + 14.0], 200.0, &detail, (11.0, 500, MUTED), Start);
+            for (x, title, meter) in [(262.0, "5h", short), (398.0, "Week", week)] {
+                let Some(meter) = meter else { continue };
+                let (text, ink) = percent(Some(meter), now).unwrap_or_else(|| ("—".into(), MUTED));
+                self.write([x, y - 1.0], 50.0, title, (12.0, 500, MUTED), Start);
+                self.write([x + 118.0, y - 1.0], 60.0, &text, (13.0, 650, ink), End);
+                self.gauge([x, y + 8.0], 118.0, meter, now, 4.0);
+            }
+        }
+    }
     fn usage(&self, v: &View<'_>, d: &Dashboard) {
         let now = unix_now();
         let row = d.selected();
         // Without a list to return to, the header starts at the margin.
-        let x = if d.rows.len() > 1 {
+        let x = if d.returns() {
             let hot = d.fx.hover(Action::Detail(false), v.now);
             let ink = if hot > 0.5 { WHITE } else { MUTED };
             self.icon(Icon::Left, [26.0, 78.0], 17.0, self.ink(ink), 1.0);
@@ -735,9 +983,15 @@ impl Renderer {
         };
         self.status([516.0, 81.0], &status, 14.0, color, working);
         if host != Host::Claude {
-            let note = "Usage and limits are only available for Claude Code.";
             self.card([24.0, 113.0, 516.0, 114.0], 0.0, LINE);
-            self.write([24.0, 137.0], 492.0, note, (12.0, 500, MUTED), Start);
+            let meters = row.map_or(&[][..], |row| d.meters(row));
+            if meters.is_empty() {
+                let note = "No limits reported yet";
+                self.write([24.0, 141.0], 492.0, note, (12.0, 500, MUTED), Start);
+            }
+            for (i, meter) in meters.iter().enumerate() {
+                self.limit([24.0 + 252.0 * i as f32, 0.0], meter, now);
+            }
             return;
         }
 

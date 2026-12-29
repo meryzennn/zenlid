@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     MAX_EVENT_BYTES,
+    accounts::valid_provider,
     agents::{Antigravity, Host, Links},
 };
 
@@ -49,6 +50,7 @@ struct Hook<'a> {
     tool_name: Option<&'a str>,
     notification_type: Option<&'a str>,
     cwd: Option<String>,
+    provider: Option<&'a str>,
     error: Option<serde_json::Value>,
 }
 
@@ -107,6 +109,9 @@ struct Message<'a> {
     notification_type: Option<Notification>,
     #[serde(skip_serializing_if = "Option::is_none")]
     project: Option<&'a str>,
+    /// Whose model runs the session, for agents that work with several.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    provider: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     failure: Option<Failure>,
 }
@@ -206,6 +211,9 @@ pub fn encode_hook(host: Host, input: &[u8], event_counter: u64) -> Option<Vec<u
                     .next()
             })
             .filter(|name| valid_project(name)),
+        provider: hook
+            .provider
+            .filter(|name| host == Host::Omp && valid_provider(name)),
         failure: matches!(event, Event::StopFailure).then(|| {
             match hook
                 .error
@@ -308,6 +316,7 @@ struct Session {
     host: Host,
     id: Box<str>,
     project: Option<Box<str>>,
+    provider: Option<Box<str>>,
     failure: Option<Failure>,
     fallback: bool,
     number: u64,
@@ -460,6 +469,7 @@ fn decode(bytes: &[u8]) -> Option<Message<'_>> {
         && valid_id(m.session_id)
         && valid_source(m.event, m.agent_id)
         && m.project.is_none_or(valid_project)
+        && m.provider.is_none_or(valid_provider)
         && (m.failure.is_none() || matches!(m.event, Event::StopFailure))
         && m.notification_type.is_some() == matches!(m.event, Event::Notification)
         && matches!(
@@ -503,6 +513,15 @@ impl ClaudeSessions {
             .iter()
             .find(|s| s.number == number)?
             .project
+            .as_deref()
+    }
+
+    /// Whose model an Oh My Pi session uses.
+    pub fn provider(&self, number: u64) -> Option<&str> {
+        self.sessions
+            .iter()
+            .find(|s| s.number == number)?
+            .provider
             .as_deref()
     }
 
@@ -667,6 +686,11 @@ impl ClaudeSessions {
             {
                 session.project = Some(project.into());
             }
+            if let Some(provider) = m.provider
+                && session.provider.as_deref() != Some(provider)
+            {
+                session.provider = Some(provider.into());
+            }
             // The host reports a subagent's dialog without its ID. The request is
             // already on the card and must be resolved by that subagent alone.
             if matches!(m.event, Event::Notification)
@@ -749,6 +773,7 @@ impl ClaudeSessions {
                 host: m.host,
                 id,
                 project: m.project.map(Into::into),
+                provider: m.provider.map(Into::into),
                 failure: m.failure,
                 fallback: matches!(m.event, Event::Notification),
                 number: self.sequence,

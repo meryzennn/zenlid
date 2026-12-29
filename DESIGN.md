@@ -24,17 +24,17 @@ Impor SVG per layar ke editor vektor seperti Inkscape, Penpot atau Figma. Untuk 
 
 | SVG individual | Ukuran DIP | Yang ditinjau | Tahap |
 | --- | --- | --- | --- |
-| [01 Tertutup](design/frames/01-closed.svg) | 440 × 32 | Cover, indikator, judul, kartu 1/3 | Fase 0 dengan data sintetis |
+| [01 Tertutup](design/frames/01-closed.svg) | 500 × 32 | Cover, indikator, judul, jam, agen dan limit. SVG masih memakai lebar 440 tanpa jam | Sudah ada (K38) |
 | [02 Izin](design/frames/02-notice.svg) | 480 × 72 | Nama host, alias sesi, alat dan lokasi untuk menjawab | v0.1 pasif |
 | [03 Agents](design/frames/03-agents.svg) | 540 × 304 | Pin, satu kartu di depan, dua sesi lain | v0.1 per adapter teruji |
 | [04 Detail Claude](design/frames/04-detail.svg) | 540 × 304 | Token sesi, limit akun, reset dan estimasi hari ini | v0.1 bersyarat |
 | [05 Music](design/frames/05-music.svg) | 540 × 280 | Contoh cover, identitas pemutar, timeline, kontrol | v0.1 |
 | [06 Lirik](design/frames/06-lyrics.svg) | 540 × 280 | Tiga baris, sorot baris aktif, materi lokal | v0.5 |
-| [07 Timer](design/frames/07-timer.svg) | 540 × 262 | Fase, sisa waktu dan status jeda. Di bawah tombol ada garis putaran, dan pilihan Focus atau Countdown tampil saat tidak berjalan | Sudah ada (K28, K31) |
+| [07 Timer](design/frames/07-timer.svg) | 540 × 262 | Pilihan Focus, Stopwatch dan Timer, angka titik 5 × 7, tombol bulat dengan cincin progres, garis sesi dan pilihan menit. SVG masih memakai tata letak lama | Sudah ada (K28, K31, K38) |
 | [08 Shelf](design/frames/08-shelf.svg) | 540 × 262 | Area lepas file dan penjelasan lokasi asli. Saat terisi: lima item per layar, Clear all dan penanda gulir | Sudah ada (K29) |
 | [09 Tasks](design/frames/09-tasks.svg) | 540 × 282 | Penghitung selesai hari ini dan centang tugas | v1.0 |
 | [10 System](design/frames/10-system.svg) | 540 × 282 | CPU, memori, GPU, disk seluruh PC. Ikon tukar menandai kartu yang bisa diklik | Sudah ada (K30) |
-| Weather, tanpa SVG | 540 × 262 | Ikon dan suhu besar, kondisi, tertinggi dan terendah, enam jam ke depan, umur data dan sumber. Aksen `#5AB8FF` | Sudah ada (K33) |
+| Weather, tanpa SVG | 540 × 318 | Gradasi warna langit, gambar kondisi, suhu besar, tiga rincian, enam jam. Pilihan Today, Tomorrow dan 7 days. Sumber data ada di Settings | Sudah ada (K33, K38) |
 | [11 Settings](design/frames/11-settings.svg) | 560 × 346 | Sketsa awal navigasi samping. Implementasi native memakai jendela 652 × 552 DIP, ikon kategori, dan kartu berkelompok | v0.1, hanya fitur tersedia |
 | [12 Tanpa sesi](design/frames/12-empty.svg) | 540 × 234 | Keadaan terhubung sambil menunggu pekerjaan | v0.1 |
 
@@ -42,8 +42,8 @@ Impor SVG per layar ke editor vektor seperti Inkscape, Penpot atau Figma. Untuk 
 
 | Komponen | Spesifikasi | Saat ruang terbatas |
 | --- | --- | --- |
-| Bentuk | Rata atas, radius bawah 14 tertutup dan 22 terbuka. Mode pill turun 6 DIP | Kunci titik tengah atas monitor. Jangan pindah antar-monitor tanpa sebab |
-| Notch 440 | Margin 12, media 228, sela 12, agen 176, margin 12 | Di 220, gunakan 10 + 76 + 8 + 116 + 10. Lepas durasi, meter, lalu judul. Jaga identitas dan status |
+| Bentuk | Rata atas, bahu melengkung keluar 10, radius bawah 14 tertutup dan 22 terbuka. Mode pill turun 6 DIP | Kunci titik tengah atas monitor. Jangan pindah antar-monitor tanpa sebab |
+| Notch 500 | Margin 12, media dan jam 288, sela 12, agen 176, margin 12. Garis pemisah 1 × 14 di depan jam dan antara persen dan jendela. Satu sesi tanpa bidang kartu | Di 244, pusatkan tanggal, jam dan suhu. Minimal 136 × 28 hanya memuat jam dan cincin. Judul lebih dulu dipotong |
 | Stack | Tiga lapis maksimum. Kartu 176 × 22 tertutup atau 504 × 82 di panel. Bidang belakang tidak memuat teks | Lebih dari tiga sesi tetap punya daftar langsung. Tampilkan indeks stabil dan total |
 | Panel | Lebar 540, tinggi mengikuti isi sampai 420, padding utama 18. Empat kolom selebar 126 | Gunakan format ringkas dan tooltip. Pada skala teks tinggi, susun ulang 2 × 2 dan izinkan scroll isi |
 | Transport | Cover 22 dan 72, objek utuh tanpa elemen menumpuk, target pointer minimal 28 × 28 | Ikon generik saat thumbnail belum siap. Hilangkan kontrol yang tidak didukung |
@@ -69,7 +69,7 @@ Urutan tab keyboard mengikuti pembacaan visual. Sediakan nama kontrol, state pin
 
 - **Prioritas** disembunyikan saat fullscreen kecuali dibuka sementara lewat hover di tengah tepi atas. Permintaan tertua mendahului pin, pilihan pengguna, rotasi dan jam. Perubahan visibilitas tidak menolak atau menyetujui permintaan.
 - **Gerak** baca 4 detik penuh, transisi 320 ms. Kartu depan turun, mengecil dan memudar. Tukar urutan saat teks hilang di sekitar 144 ms. Kartu berikutnya naik. Lihat [spesifikasi gerak](docs/ANIMASI-KARTU.md).
-- **Saat panel terbuka** hentikan rotasi. Kabar masuk berada di atas isi tanpa mengganti halaman pilihan. Gerak bentuk 0,38 detik dengan damping 0,82 berbeda dari gerak kartu. Buka hover 200 ms, tutup setelah keluar 400 ms. Nonaktifkan gerak otomatis bila Windows meminta pengurangan gerak.
+- **Saat panel terbuka** hentikan rotasi. Kabar masuk berada di atas isi tanpa mengganti halaman pilihan. Gerak bentuk memakai pegas 0,42/0,74 saat membesar dan 0,32/0,92 saat mengecil, berbeda dari gerak kartu. Buka hover 200 ms, tutup setelah keluar 400 ms. Nonaktifkan gerak otomatis bila Windows meminta pengurangan gerak.
 - **Saat sumber terputus** hapus tindakan lama, tunjukkan `Check host` untuk permintaan tak terkonfirmasi. Bedakan `Not connected` dari `No active sessions`. Status tanpa meter tetap berguna.
 - **Saat musik berganti** kosongkan sampul, lirik dan progres lama. Abaikan hasil asinkron dari generasi sebelumnya. Jangan mencari pengganti cover di internet. [Rincian media](docs/MUSIK-DAN-LIRIK.md).
 

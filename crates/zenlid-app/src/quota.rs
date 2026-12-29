@@ -129,8 +129,8 @@ impl Drop for Quota {
 }
 
 #[derive(Default)]
-struct Schedule {
-    active: bool,
+pub struct Schedule {
+    pub active: bool,
     started: Option<i64>,
     requested: Option<i64>,
     retry: Option<i64>,
@@ -138,12 +138,12 @@ struct Schedule {
 }
 
 impl Schedule {
-    fn request(&mut self, at: i64, gap: i64) {
+    pub fn request(&mut self, at: i64, gap: i64) {
         let at = self.started.map_or(at, |last| at.max(last + gap));
         self.requested = Some(self.requested.map_or(at, |old| old.min(at)));
     }
 
-    fn next(&self, meters: &[Meter]) -> i64 {
+    pub fn next(&self, meters: &[Meter]) -> i64 {
         if let Some(retry) = self.retry {
             return retry;
         }
@@ -160,13 +160,13 @@ impl Schedule {
             .min(periodic)
     }
 
-    fn begin(&mut self, now: i64) {
+    pub fn begin(&mut self, now: i64) {
         self.started = Some(now);
         self.requested = None;
         self.retry = None;
     }
 
-    fn complete(&mut self, now: i64, success: bool) {
+    pub fn complete(&mut self, now: i64, success: bool) {
         const BACKOFF: [i64; 4] = [60, 120, 240, 900];
         if success {
             self.failures = 0;
@@ -484,7 +484,7 @@ impl Probe {
         &self,
         args: &[&str],
         seconds: u64,
-        mut line: impl FnMut(&[u8]) -> Result<(), &'static str>,
+        line: impl FnMut(&[u8]) -> Result<(), &'static str>,
     ) -> Result<bool, &'static str> {
         let cli = self
             .cli
@@ -504,13 +504,9 @@ impl Probe {
         command
             .args(args)
             .current_dir(cwd)
-            .creation_flags(CREATE_NO_WINDOW.0)
             // Inherit CLAUDE_CONFIG_DIR as is. Setting it, even to the default profile, makes
             // the CLI skip ~/.claude.json and report the account as null.
-            .env("ZENLID_PROBE", "1")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .env("ZENLID_PROBE", "1");
         for name in [
             "ANTHROPIC_API_KEY",
             "ANTHROPIC_AUTH_TOKEN",
@@ -522,64 +518,90 @@ impl Probe {
         ] {
             command.env_remove(name);
         }
-        let job = kill_on_close_job().map_err(|_| FAILED)?;
         if connection::profile_dir().as_deref() != Some(&self.profile)
             || !connection::is_connected()
             || self.stopped()
         {
             return Err(DISCONNECTED);
         }
-        let deadline = Instant::now() + Duration::from_secs(seconds);
-        let mut child = command.spawn().map_err(|_| FAILED)?;
-        // SAFETY: Both handles are live and owned for the duration of the call.
-        if unsafe {
-            AssignProcessToJobObject(HANDLE(job.as_raw_handle()), HANDLE(child.as_raw_handle()))
+        capture(command, b"", seconds, &self.stop, line)
+    }
+}
+
+/// Runs one hidden command and passes on its output line by line. Everything that it started
+/// ends with it, also when `line` or `stop` ends it early.
+pub fn capture(
+    mut command: Command,
+    input: &[u8],
+    seconds: u64,
+    stop: &AtomicBool,
+    mut line: impl FnMut(&[u8]) -> Result<(), &'static str>,
+) -> Result<bool, &'static str> {
+    command
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .stdin(if input.is_empty() {
+            Stdio::null()
+        } else {
+            Stdio::piped()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let job = kill_on_close_job().map_err(|_| FAILED)?;
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    let mut child = command.spawn().map_err(|_| FAILED)?;
+    // SAFETY: Both handles are live and owned for the duration of the call.
+    if unsafe {
+        AssignProcessToJobObject(HANDLE(job.as_raw_handle()), HANDLE(child.as_raw_handle()))
+    }
+    .is_err()
+    {
+        let _ = child.kill();
+        return Err(FAILED);
+    }
+    let mut stdin = child.stdin.take();
+    if let Some(stdin) = &mut stdin {
+        // The few lines fit the pipe, so this cannot block. It stays open until the end.
+        stdin.write_all(input).map_err(|_| FAILED)?;
+    }
+    let mut stdout = child.stdout.take().ok_or(FAILED)?;
+    let mut pending = Vec::new();
+    let mut remaining = OUTPUT_BYTES;
+    loop {
+        if stop.load(Ordering::Acquire) {
+            return Err(DISCONNECTED);
         }
-        .is_err()
-        {
-            let _ = child.kill();
-            return Err(FAILED);
+        if Instant::now() >= deadline {
+            return Err("Claude limit check timed out");
         }
-        let mut stdout = child.stdout.take().ok_or(FAILED)?;
-        let mut pending = Vec::new();
-        let mut remaining = OUTPUT_BYTES;
-        loop {
-            if self.stopped() {
-                return Err(DISCONNECTED);
-            }
-            if Instant::now() >= deadline {
-                return Err("Claude limit check timed out");
-            }
-            let exit = child.try_wait().map_err(|_| FAILED)?;
-            let bytes = available(&stdout).map_err(|_| FAILED)?;
-            if bytes > remaining {
-                return Err(PAUSED);
-            }
-            if bytes > 0 {
-                // Sole reader: never wait for EOF from a descendant holding the writer open.
-                let start = pending.len();
-                remaining -= (&mut stdout)
-                    .take(bytes as u64)
-                    .read_to_end(&mut pending)
-                    .map_err(|_| FAILED)?;
-                let mut consumed = 0;
-                for (i, &byte) in pending.iter().enumerate().skip(start) {
-                    if byte == b'\n' {
-                        line(&pending[consumed..=i])?;
-                        consumed = i + 1;
-                    }
+        let exit = child.try_wait().map_err(|_| FAILED)?;
+        let bytes = available(&stdout).map_err(|_| FAILED)?;
+        if bytes > remaining {
+            return Err(PAUSED);
+        }
+        if bytes > 0 {
+            // Sole reader: never wait for EOF from a descendant holding the writer open.
+            let start = pending.len();
+            remaining -= (&mut stdout)
+                .take(bytes as u64)
+                .read_to_end(&mut pending)
+                .map_err(|_| FAILED)?;
+            let mut consumed = 0;
+            for (i, &byte) in pending.iter().enumerate().skip(start) {
+                if byte == b'\n' {
+                    line(&pending[consumed..=i])?;
+                    consumed = i + 1;
                 }
-                pending.drain(..consumed);
             }
-            if let Some(exit) = exit {
-                if !pending.is_empty() {
-                    line(&pending)?;
-                }
-                return Ok(exit.success());
+            pending.drain(..consumed);
+        }
+        if let Some(exit) = exit {
+            if !pending.is_empty() {
+                line(&pending)?;
             }
-            if bytes == 0 {
-                thread::park_timeout(Duration::from_millis(25));
-            }
+            return Ok(exit.success());
+        }
+        if bytes == 0 {
+            thread::park_timeout(Duration::from_millis(25));
         }
     }
 }

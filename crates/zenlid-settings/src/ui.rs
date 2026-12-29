@@ -454,7 +454,8 @@ pub fn run() -> Result<()> {
             return Err(Error::from_thread());
         }
         let hwnd = CreateWindowExW(
-            WINDOW_EX_STYLE::default(),
+            // Controls appear together with the background instead of one by one.
+            WS_EX_COMPOSITED,
             CLASS,
             TITLE,
             skin::style(),
@@ -468,6 +469,9 @@ pub fn run() -> Result<()> {
             None,
         )?;
         skin::window_icon(hwnd);
+        // A click needs no focus frame. The first Tab press brings it back.
+        let hide = UIS_SET | UISF_HIDEFOCUS << 16;
+        SendMessageW(hwnd, WM_CHANGEUISTATE, Some(WPARAM(hide as usize)), None);
         let form = Form::new(hwnd)?;
         let mut fonts = skin::Fonts::default();
         fonts.layout(hwnd, &form, true)?;

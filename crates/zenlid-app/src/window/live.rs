@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    dashboard::{SLIDE, TILES, TIMELINE, TimerControl},
+    dashboard::{AGENT_LEFT, SLIDE, TILES, TIMELINE, TimerControl},
     media::MediaCommand,
     quota::QuotaCommand,
 };
@@ -226,6 +226,7 @@ impl Notch {
                 return self.navigate(hwnd, page);
             }
             Action::Timer(control) => cell.borrow_mut().timer_control(control),
+            Action::Span(span) => cell.borrow_mut().show_span(span, Instant::now()),
             Action::Gauge(part) => cell.borrow_mut().system.switch(part),
             Action::Shelf(ShelfAction::Item(id)) => self.click_item(id),
             Action::Shelf(action) => cell.borrow_mut().shelf_control(action),
@@ -290,6 +291,7 @@ impl Notch {
             && self.page.get() == Page::Agents
             && d.showing_detail()
             && !d.plain_detail()
+            && !d.overview()
             && (118.0..200.0).contains(&(y - d.top()))
             && (18.0..522.0).contains(&x))
         .then_some(((x - 18.0) / 126.0) as usize);
@@ -302,6 +304,9 @@ impl Notch {
             .then(|| d.target(self.mode.get(), self.page.get(), x, y))
             .flatten();
         repaint |= d.fx.point_at(hot, Instant::now());
+        let mode = self.mode.get();
+        let near = mode.is_panel() && y >= panel_footer_top(mode) - 8.0;
+        repaint |= d.fx.reach(near, Instant::now());
         if self.seeking()
             && let Some(end) = d.audio.seek_duration()
         {
@@ -337,8 +342,7 @@ impl Notch {
         } else if mode.is_panel()
             && self.page.get() == Page::Timer
             && cell.borrow().timer.mode() == Mode::Countdown
-            && x < 160.0
-            && y < 200.0
+            && (90.0..200.0).contains(&(y - cell.borrow().top()))
         {
             WheelTarget::Timer
         } else if mode.is_panel()
@@ -349,7 +353,7 @@ impl Notch {
             WheelTarget::Shelf
         } else if mode.is_panel() && cell.borrow().over_words(self.page.get(), y) {
             WheelTarget::Words
-        } else if mode == NotchMode::Compact && x >= 246.0 {
+        } else if mode == NotchMode::Compact && x >= AGENT_LEFT {
             WheelTarget::Sessions
         } else if mode.is_panel() {
             WheelTarget::Tabs

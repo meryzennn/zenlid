@@ -5,6 +5,7 @@ use std::fmt::Write;
 
 pub const FORECAST_HOST: &str = "api.open-meteo.com";
 pub const SEARCH_HOST: &str = "geocoding-api.open-meteo.com";
+const DAY: i64 = 24 * 3600;
 /// Hours shown at once.
 pub const HOURS: usize = 6;
 
@@ -25,6 +26,21 @@ pub struct Hour {
     pub day: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Day {
+    /// Midnight at that place.
+    pub at: i64,
+    pub code: u32,
+    pub high: f64,
+    pub low: f64,
+    pub feels: f64,
+    pub humidity: Option<f64>,
+    /// The strongest wind.
+    pub wind: f64,
+    /// Chance of rain in percent.
+    pub rain: Option<f64>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Forecast {
     /// When it was received.
@@ -34,11 +50,19 @@ pub struct Forecast {
     /// Seconds between UTC and the clocks at that place.
     pub offset: i64,
     pub temperature: f64,
+    pub feels: f64,
+    /// Percent.
+    pub humidity: f64,
+    /// Kilometers per hour.
+    pub wind: f64,
+    /// Hectopascals at sea level.
+    pub pressure: f64,
     pub code: u32,
     pub day: bool,
-    pub high: f64,
-    pub low: f64,
+    /// Two days, without the hours that a model has no data for.
     pub hours: Vec<Hour>,
+    /// From the day it was received.
+    pub days: Vec<Day>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -66,9 +90,12 @@ pub enum Sky {
 pub fn forecast_path(latitude: f64, longitude: f64) -> String {
     format!(
         "/v1/forecast?latitude={latitude:.2}&longitude={longitude:.2}\
-         &current=temperature_2m,weather_code,is_day\
-         &hourly=temperature_2m,weather_code,is_day&forecast_hours=24\
-         &daily=temperature_2m_max,temperature_2m_min&forecast_days=1\
+         &current=temperature_2m,apparent_temperature,relative_humidity_2m,\
+         wind_speed_10m,pressure_msl,weather_code,is_day\
+         &hourly=temperature_2m,weather_code,is_day&forecast_hours=48\
+         &daily=weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,\
+         relative_humidity_2m_mean,wind_speed_10m_max,precipitation_probability_max\
+         &forecast_days=7\
          &timezone=auto&timeformat=unixtime"
     )
 }
@@ -141,6 +168,10 @@ impl Forecast {
         #[derive(Deserialize)]
         struct Current {
             temperature_2m: f64,
+            apparent_temperature: f64,
+            relative_humidity_2m: f64,
+            wind_speed_10m: f64,
+            pressure_msl: f64,
             weather_code: u32,
             is_day: u8,
         }
@@ -153,8 +184,14 @@ impl Forecast {
         }
         #[derive(Deserialize)]
         struct Daily {
-            temperature_2m_max: Vec<f64>,
-            temperature_2m_min: Vec<f64>,
+            time: Vec<i64>,
+            weather_code: Vec<Option<u32>>,
+            temperature_2m_max: Vec<Option<f64>>,
+            temperature_2m_min: Vec<Option<f64>>,
+            apparent_temperature_max: Vec<Option<f64>>,
+            relative_humidity_2m_mean: Vec<Option<f64>>,
+            wind_speed_10m_max: Vec<Option<f64>>,
+            precipitation_probability_max: Vec<Option<f64>>,
         }
         let answer: Answer = serde_json::from_slice(bytes).ok()?;
         let hourly = answer.hourly;
@@ -173,17 +210,42 @@ impl Forecast {
                 })
             })
             .collect();
+        let (current, daily) = (answer.current, answer.daily);
+        let days: Vec<_> = daily
+            .time
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &at)| {
+                let value = |list: &[Option<f64>]| list.get(i).copied().flatten();
+                Some(Day {
+                    at,
+                    code: daily.weather_code.get(i).copied().flatten()?,
+                    high: value(&daily.temperature_2m_max)?,
+                    low: value(&daily.temperature_2m_min)?,
+                    feels: value(&daily.apparent_temperature_max)?,
+                    humidity: value(&daily.relative_humidity_2m_mean),
+                    wind: value(&daily.wind_speed_10m_max)?,
+                    rain: value(&daily.precipitation_probability_max),
+                })
+            })
+            .collect();
+        if days.is_empty() {
+            return None;
+        }
         Some(Self {
             at: now,
             latitude,
             longitude,
             offset: answer.utc_offset_seconds,
-            temperature: answer.current.temperature_2m,
-            code: answer.current.weather_code,
-            day: answer.current.is_day == 1,
-            high: *answer.daily.temperature_2m_max.first()?,
-            low: *answer.daily.temperature_2m_min.first()?,
+            temperature: current.temperature_2m,
+            feels: current.apparent_temperature,
+            humidity: current.relative_humidity_2m,
+            wind: current.wind_speed_10m,
+            pressure: current.pressure_msl,
+            code: current.weather_code,
+            day: current.is_day == 1,
             hours,
+            days,
         })
     }
 
@@ -203,6 +265,21 @@ impl Forecast {
         self.hours
             .iter()
             .filter(move |hour| hour.at > now)
+            .take(HOURS)
+    }
+
+    /// Today and the days after it, also when the forecast is from before midnight.
+    pub fn coming(&self, now: i64) -> impl Iterator<Item = &Day> {
+        self.days.iter().filter(move |day| now < day.at + DAY)
+    }
+
+    /// Every third hour of a day, from the early morning.
+    pub fn daytime(&self, day: &Day) -> impl Iterator<Item = &Hour> {
+        let from = day.at;
+        self.hours
+            .iter()
+            .filter(move |hour| (6..24).contains(&((hour.at - from).div_euclid(3600))))
+            .filter(move |hour| (hour.at - from) % (3 * 3600) == 0)
             .take(HOURS)
     }
 
@@ -227,6 +304,16 @@ pub fn degrees(celsius: f64, fahrenheit: bool) -> String {
         celsius
     };
     format!("{}°", value.round() as i64)
+}
+
+/// The wind in the units that go with the temperature.
+#[must_use]
+pub fn speed(kilometers: f64, fahrenheit: bool) -> String {
+    if fahrenheit {
+        format!("{} mph", (kilometers / 1.609_344).round() as i64)
+    } else {
+        format!("{} km/h", kilometers.round() as i64)
+    }
 }
 
 /// Explains a WMO weather code.
@@ -259,10 +346,15 @@ mod tests {
     fn answer() -> String {
         // The second hour has no data, as Open-Meteo reports it past the end of a model.
         r#"{"utc_offset_seconds":25200,
-            "current":{"time":1798516800,"temperature_2m":28.7,"weather_code":2,"is_day":1},
-            "hourly":{"time":[1798516800,1798520400,1798524000,1798527600],
+            "current":{"time":1798516800,"temperature_2m":28.7,"apparent_temperature":31.4,
+                "relative_humidity_2m":62,"wind_speed_10m":12.2,"pressure_msl":1011.9,
+                "weather_code":2,"is_day":1},
+            "hourly":{"time":[1798516800,1798520400,1798524000,1798531200],
                 "temperature_2m":[28.5,null,29.3,26.4],"weather_code":[2,2,61,0],"is_day":[1,1,1,0]},
-            "daily":{"time":[1798477200],"temperature_2m_max":[29.8],"temperature_2m_min":[20.6]}}"#
+            "daily":{"time":[1798477200,1798563600],"weather_code":[2,63],
+                "temperature_2m_max":[29.8,27.1],"temperature_2m_min":[20.6,21.0],
+                "apparent_temperature_max":[33.0,30.2],"relative_humidity_2m_mean":[70,null],
+                "wind_speed_10m_max":[14.0,20.0],"precipitation_probability_max":[10,80]}}"#
             .into()
     }
 
@@ -274,9 +366,16 @@ mod tests {
             (28.7, 2, true)
         );
         assert_eq!(
-            (forecast.high, forecast.low, forecast.offset),
-            (29.8, 20.6, 25200)
+            (forecast.feels, forecast.pressure, forecast.offset),
+            (31.4, 1011.9, 25200)
         );
+        let days = |now| -> Vec<_> { forecast.coming(now).map(|day| day.high).collect() };
+        assert_eq!(days(NOW), [29.8, 27.1]);
+        // Shown offline on the next day.
+        assert_eq!(days(NOW + 86_400), [27.1]);
+        // Local 15:00 is the only third hour with data.
+        let hours = forecast.daytime(&forecast.days[0]);
+        assert_eq!(hours.map(|h| h.at).collect::<Vec<_>>(), [1_798_531_200]);
         let next: Vec<_> = forecast.next(NOW).map(|h| (h.code, h.day)).collect();
         assert_eq!(next, [(61, true), (0, false)]);
         assert_eq!(forecast.next(NOW + 86_400).count(), 0);
@@ -293,7 +392,7 @@ mod tests {
     fn incomplete_answers_are_rejected() {
         for bad in [
             r#"{"error":true,"reason":"Latitude must be in range"}"#.to_string(),
-            answer().replace("[29.8]", "[]"),
+            answer().replace("[29.8,27.1]", "[]"),
             answer().replace(r#""temperature_2m":28.7,"#, ""),
             String::new(),
         ] {
@@ -332,6 +431,10 @@ mod tests {
     fn numbers_read_naturally() {
         assert_eq!([degrees(-0.4, false), degrees(-0.6, false)], ["0°", "-1°"]);
         assert_eq!([degrees(28.7, true), degrees(-40.0, true)], ["84°", "-40°"]);
+        assert_eq!(
+            [speed(12.2, false), speed(12.2, true)],
+            ["12 km/h", "8 mph"]
+        );
         let forecast = Forecast::parse(answer().as_bytes(), NOW, 0.0, 0.0).unwrap();
         for (seconds, text) in [
             (-500, "just now"),

@@ -41,10 +41,12 @@ pub enum Icon {
     Codex,
     Antigravity,
     Omp,
+    Restart,
+    Bolt,
 }
 
 /// Every icon, in the order of its discriminant.
-pub const ALL: [Icon; 37] = [
+pub const ALL: [Icon; 39] = [
     Icon::Agents,
     Icon::Music,
     Icon::Settings,
@@ -82,6 +84,8 @@ pub const ALL: [Icon; 37] = [
     Icon::Codex,
     Icon::Antigravity,
     Icon::Omp,
+    Icon::Restart,
+    Icon::Bolt,
 ];
 
 #[derive(Clone, Copy)]
@@ -476,6 +480,22 @@ impl Icon {
                 Move(15.5, 7.0),
                 Line(15.5, 16.5),
                 Line(18.0, 19.0),
+            ]],
+            Self::Bolt => &[&[
+                Move(13.5, 3.0),
+                Line(6.5, 13.5),
+                Line(11.5, 13.5),
+                Line(9.5, 21.0),
+                Line(17.5, 9.8),
+                Line(12.3, 9.8),
+                Close,
+            ]],
+            Self::Restart => &[&[
+                Move(19.5, 12.5),
+                Arc(17.3, 7.2, 7.5, 7.5, true),
+                Move(17.6, 3.2),
+                Line(17.6, 7.5),
+                Line(13.3, 7.5),
             ]],
             Self::Timer => &[&[
                 Move(12.0, 7.0),
