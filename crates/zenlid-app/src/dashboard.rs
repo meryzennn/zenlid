@@ -189,6 +189,10 @@ pub const LIMITS_TOP: f32 = 51.0;
 const LIMIT_ROWS: usize = 7;
 /// Left and right edge of the button in the header of the Agents page.
 pub const LIMITS_BUTTON: [f32; 2] = [392.0, 472.0];
+/// The button in front of it that reads the limits again.
+pub const REFRESH_BUTTON: [f32; 2] = [356.0, 386.0];
+/// Every agent gets half a minute to answer. After that the button is offered again.
+const REFRESH_PATIENCE: Duration = Duration::from_secs(120);
 pub const BANNER: f32 = 40.0;
 pub const SLIDE: Duration = Duration::from_millis(200);
 const ENTER: Duration = Duration::from_millis(260);
@@ -424,6 +428,8 @@ pub struct Dashboard {
     detail: bool,
     /// Show the limits of every agent instead of the sessions.
     all_limits: bool,
+    /// When the person asked for new limits that have not arrived yet.
+    refreshing: Option<Instant>,
     pub fx: Effects,
     queue: NoticeQueue,
     diagnostics: Diagnostics,
@@ -856,6 +862,14 @@ impl Dashboard {
     pub fn limits_button(&self) -> Option<Action> {
         (!self.rows.is_empty() && !self.limit_rows().is_empty())
             .then_some(Action::Limits(!self.all_limits))
+    }
+    pub fn refresh(&mut self, now: Instant) {
+        self.refreshing = Some(now);
+        self.send(Command::Quota(QuotaCommand::Manual));
+    }
+    pub fn refreshing(&self, now: Instant) -> bool {
+        self.refreshing
+            .is_some_and(|since| now.saturating_duration_since(since) < REFRESH_PATIENCE)
     }
     pub fn show_limits(&mut self, all: bool, now: Instant) {
         if self.all_limits != all {
@@ -1491,10 +1505,17 @@ impl Dashboard {
                     self.diagnostics.limits_status.clone_from(&q.status);
                     diagnostics = true;
                     self.limits = q;
+                    // The other agents answer later, and all at once.
+                    if !Host::OTHERS.into_iter().any(|host| self.links.has(host)) {
+                        self.refreshing = None;
+                    }
                 }
                 Change::Accounts(mut found) => {
                     found.retain(|a| self.links.has(a.host));
                     self.accounts = found;
+                    // A signed-out account can leave the list shorter than before.
+                    self.list_step(0);
+                    self.refreshing = None;
                 }
                 Change::Usage(u) if self.links.claude => self.usage = u,
                 Change::Audio(m) if self.config.audio.enabled => {
@@ -1848,6 +1869,13 @@ impl Dashboard {
         {
             return self.limits_button();
         }
+        if page == Page::Agents
+            && y < 47.0
+            && (REFRESH_BUTTON[0]..REFRESH_BUTTON[1]).contains(&x)
+            && self.overview()
+        {
+            return Some(Action::Refresh);
+        }
         if (46.0..78.0).contains(&y) && self.banner() {
             return Some(Action::Banner(self.banner_id));
         }
@@ -1991,6 +2019,25 @@ mod tests {
             d.notify(Notice::Session(n), true);
         }
         d.update(now, NotchMode::Compact, false, true);
+    }
+
+    #[test]
+    fn limits_can_be_read_again_from_their_own_page() {
+        let mut d = Dashboard::default();
+        d.links.omp = true;
+        let at = |d: &Dashboard| d.target(d.panel(Page::Agents), Page::Agents, 370.0, 24.0);
+        assert!(at(&d) != Some(Action::Refresh));
+        d.accounts = vec![Gauges {
+            host: Host::Omp,
+            provider: "anthropic".into(),
+            label: "OMP account 1".into(),
+            meters: Vec::new(),
+        }];
+        assert!(at(&d) == Some(Action::Refresh));
+
+        let now = Instant::now();
+        d.refresh(now);
+        assert!(d.refreshing(now) && !d.refreshing(now + REFRESH_PATIENCE));
     }
 
     #[test]

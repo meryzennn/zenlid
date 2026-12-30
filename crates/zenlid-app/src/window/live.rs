@@ -2,7 +2,6 @@ use super::*;
 use crate::{
     dashboard::{AGENT_LEFT, SLIDE, TILES, TIMELINE, TimerControl},
     media::MediaCommand,
-    quota::QuotaCommand,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use zenlid_core::timer::Mode;
@@ -224,7 +223,7 @@ impl Notch {
             Action::Select(id) => cell.borrow_mut().select(id, false),
             Action::Pin(id) => cell.borrow_mut().select(id, true),
             Action::List(steps) => cell.borrow_mut().list_step(steps),
-            Action::Refresh => self.send(Command::Quota(QuotaCommand::Manual)),
+            Action::Refresh => cell.borrow_mut().refresh(Instant::now()),
             Action::Settings => self.send(Command::Settings),
             Action::Lyrics => cell.borrow_mut().toggle_lyrics(),
             Action::Line(g, line) => cell.borrow().sing_from(g, line),

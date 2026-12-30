@@ -10,8 +10,8 @@ use super::{
 use crate::{
     dashboard::{
         AGENT_LEFT, ASIDE_Y, Action, BANNER, Control, Dashboard, LIMITS_BUTTON, LIMITS_TOP,
-        LIST_TOP, LYRICS_TOP, ROW, SLIDE, TIMELINE, TRANSPORT, TRANSPORT_CENTER_Y, VOLUME_TRACK,
-        Words,
+        LIST_TOP, LYRICS_TOP, REFRESH_BUTTON, ROW, SLIDE, TIMELINE, TRANSPORT, TRANSPORT_CENTER_Y,
+        VOLUME_TRACK, Words,
     },
     media::Artwork,
     runtime::unix_now,
@@ -406,6 +406,17 @@ impl Renderer {
             let label = if d.overview() { "Sessions" } else { "Limits" };
             let center = (left + right) / 2.0;
             self.write([center, 29.0], 76.0, label, (12.0, 600, WHITE), Middle);
+        }
+        if v.page == Page::Agents && d.page_enabled(Page::Agents) && d.overview() {
+            let [left, right] = REFRESH_BUTTON;
+            let center = [(left + right) / 2.0, 24.5];
+            if d.refreshing(v.now) {
+                self.ring(center, 7.0, SOFT, true);
+            } else {
+                let hot = d.fx.hover(Action::Refresh, v.now);
+                self.glow([left, 9.5, right, 39.5], hot);
+                self.icon(Icon::Restart, center, 16.0, self.ink(SOFT), 1.0);
+            }
         }
         if d.page_enabled(Page::Music) && !d.audio.app.is_empty() {
             let hot = d.fx.hover(Action::Page(Page::Music), v.now);
