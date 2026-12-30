@@ -10,4 +10,7 @@ pub mod links;
 pub mod pipe;
 
 #[cfg(windows)]
+pub mod sound;
+
+#[cfg(windows)]
 pub mod user;

@@ -72,11 +72,15 @@ section!(General {
     hide_in_fullscreen: bool = true,
     hide_when_idle_minutes: u32 = 5,
     sounds: bool = true,
+    /// Loudness of alerts and the timer in percent.
+    sound_volume: u32 = 100,
+    /// An audio file to play for alerts instead of the Windows sound.
+    sound_file: Option<String> = None,
     language: String = "en".into(),
 });
 section!(Display {
     monitor: String = "primary".into(),
-    scale: u32 = 100,
+    scale: u32 = 125,
     offset_top: u32 = 0,
     style: String = "notch".into(),
     /// Draws a thin edge around the notch for contrast.
@@ -131,6 +135,8 @@ section!(Audio {
     lyrics_closed: bool = false,
     /// Shows seven lyric rows in the Music panel instead of three.
     lyrics_expanded: bool = false,
+    /// Default correction for synchronized lyrics; negative values show them earlier.
+    lyrics_offset_ms: i16 = 0,
     /// Opaque local fingerprints and timing corrections; never stores song names or lyrics.
     lyrics_offsets: Vec<(String, i16)> = Vec::new(),
 });
@@ -253,13 +259,16 @@ impl Config {
                 }
             }
         }
-        if let Some(general) = doc.get_mut("general").and_then(Value::as_object_mut)
-            && !general
-                .get("hide_when_idle_minutes")
-                .and_then(Value::as_u64)
-                .is_some_and(|v| IDLE_MINUTES.iter().any(|m| u64::from(*m) == v))
-        {
-            general.remove("hide_when_idle_minutes");
+        if let Some(general) = doc.get_mut("general").and_then(Value::as_object_mut) {
+            let number = |key| general.get(key).and_then(Value::as_u64);
+            let idle = number("hide_when_idle_minutes")
+                .is_some_and(|v| IDLE_MINUTES.iter().any(|m| u64::from(*m) == v));
+            let volume = number("sound_volume").is_some_and(|v| v <= 100);
+            for (key, valid) in [("hide_when_idle_minutes", idle), ("sound_volume", volume)] {
+                if !valid {
+                    general.remove(key);
+                }
+            }
         }
         let mut config: Self = serde_json::from_value(value)?;
         config.version = VERSION;
@@ -374,7 +383,9 @@ impl Config {
             return Err(invalid("Enter an app name or ID on each line."));
         }
         let offsets = &self.audio.lyrics_offsets;
-        if offsets.len() > LYRICS_OFFSET_CAPACITY
+        if !(-LYRICS_OFFSET_LIMIT_MS..=LYRICS_OFFSET_LIMIT_MS)
+            .contains(&self.audio.lyrics_offset_ms)
+            || offsets.len() > LYRICS_OFFSET_CAPACITY
             || offsets.iter().enumerate().any(|(i, (key, offset))| {
                 key.len() != 16
                     || !key
@@ -453,6 +464,11 @@ mod tests {
     }
 
     #[test]
+    fn default_notch_uses_full_design_grid() {
+        assert_eq!(Display::default().scale, 125);
+    }
+
+    #[test]
     fn notch_outline_defaults_on_and_round_trips() {
         let old = Config::from_json(br#"{"version":2,"display":{"scale":125}}"#)
             .expect("older settings load");
@@ -497,6 +513,24 @@ mod tests {
         let saved = serde_json::to_vec(&config).expect("settings serialize");
         let restored = Config::from_json(&saved).expect("saved row preference restores");
         assert!(restored.audio.lyrics_expanded);
+    }
+
+    #[test]
+    fn default_lyric_offset_is_bounded() {
+        let mut config = Config::default();
+        config.audio.lyrics_offset_ms = -LYRICS_OFFSET_LIMIT_MS;
+        let saved = serde_json::to_vec(&config).expect("settings serialize");
+        let restored = Config::from_json(&saved).expect("saved sync offset restores");
+        assert_eq!(restored.audio.lyrics_offset_ms, -LYRICS_OFFSET_LIMIT_MS);
+
+        for offset in [-LYRICS_OFFSET_LIMIT_MS, LYRICS_OFFSET_LIMIT_MS] {
+            config.audio.lyrics_offset_ms = offset;
+            assert!(config.validate().is_ok());
+        }
+        for offset in [-LYRICS_OFFSET_LIMIT_MS - 1, LYRICS_OFFSET_LIMIT_MS + 1] {
+            config.audio.lyrics_offset_ms = offset;
+            assert!(config.validate().is_err());
+        }
     }
 
     #[test]

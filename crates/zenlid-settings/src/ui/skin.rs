@@ -6,7 +6,10 @@ use super::{
     form::{self, Form, Kind},
 };
 use crate::actions::ClaudeIcon;
-use std::cell::{Cell, RefCell};
+use std::{
+    cell::{Cell, RefCell},
+    time::{Duration, Instant},
+};
 use windows::{
     Win32::{
         Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM},
@@ -14,15 +17,17 @@ use windows::{
             Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
             Gdi::*,
         },
+        Storage::Xps::{PW_CLIENTONLY, PrintWindow},
         UI::{
             Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
             Controls::{
-                DRAWITEMSTRUCT, ODS_DISABLED, ODS_FOCUS, ODS_NOFOCUSRECT, ODS_SELECTED,
+                DRAWITEMSTRUCT, ODS_DISABLED, ODS_FOCUS, ODS_NOFOCUSRECT, ODS_SELECTED, TBM_SETPOS,
                 WM_MOUSELEAVE,
             },
             HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow, SystemParametersInfoForDpi},
             Input::KeyboardAndMouse::{
-                GetFocus, IsWindowEnabled, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+                GetCapture, GetFocus, IsWindowEnabled, ReleaseCapture, SetCapture, SetFocus,
+                TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_DOWN, VK_UP,
             },
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::*,
@@ -54,17 +59,57 @@ const OUTLINE: u32 = 0x7d7777;
 /// Subclass and timer ID for the painted controls.
 const PAINT: usize = 1;
 
+/// How far a new page rises while it fades in.
+const RISE_DIP: i32 = 12;
+const RISE: Duration = Duration::from_millis(170);
+/// The part of the window that belongs to a page: below the heading, above the footer.
+const PAGE_TOP: i32 = 52;
+
+/// A picture of the next page. Moving it is one copy, while moving forty native controls
+/// one by one made them arrive at different times.
+struct Rise {
+    dc: HDC,
+    bitmap: HBITMAP,
+    old: HGDIOBJ,
+    started: Instant,
+}
+
+impl Drop for Rise {
+    fn drop(&mut self) {
+        // SAFETY: This value owns both objects, and the bitmap is deselected first.
+        unsafe {
+            SelectObject(self.dc, self.old);
+            let _ = DeleteObject(self.bitmap.into());
+            let _ = DeleteDC(self.dc);
+        }
+    }
+}
+
+/// Progress of the entrance, fast at first.
+fn risen(elapsed: Duration) -> f32 {
+    let left = 1.0 - (elapsed.as_secs_f32() / RISE.as_secs_f32()).min(1.0);
+    1.0 - left.powi(3)
+}
+
+/// A tab row in the hand: where it was grabbed, and whether it has moved yet.
+#[derive(Clone, Copy)]
+struct Grab {
+    y: i32,
+    moved: bool,
+}
+
 thread_local! {
     static SYSTEM: Cell<bool> = const { Cell::new(false) };
     static UNITS: Cell<i32> = const { Cell::new(96) };
     static PAGE: Cell<i32> = const { Cell::new(form::GENERAL) };
-    static PAGE_OFFSET: Cell<i32> = const { Cell::new(0) };
+    static RISING: RefCell<Option<Rise>> = const { RefCell::new(None) };
+    static GRAB: Cell<Option<Grab>> = const { Cell::new(None) };
     static HOT: Cell<isize> = const { Cell::new(0) };
     static SMALL: Cell<HFONT> = const { Cell::new(HFONT(std::ptr::null_mut())) };
     static CLAUDE_ICON: RefCell<Option<ClaudeIcon>> = const { RefCell::new(None) };
 }
 
-fn px(dip: i32) -> i32 {
+pub fn px(dip: i32) -> i32 {
     (dip * UNITS.get() + 48) / 96
 }
 
@@ -187,6 +232,7 @@ impl Fonts {
                 };
                 MoveWindow(child, px(x), px(y), px(w), px(h), false)?;
             }
+            form.settle_tabs(None, true);
             SMALL.set(next.0[1]);
             for (child, _, id, _, _) in form.widgets() {
                 let font = next.0[match id {
@@ -226,7 +272,8 @@ fn brush(dc: HDC, fill: COLORREF) -> HBRUSH {
 }
 
 /// The page decides which cards the background draws.
-pub fn show_page(child: HWND, page: i32, offset: i32, show: impl FnOnce()) {
+pub fn show_page(child: HWND, page: i32, show: impl FnOnce()) {
+    RISING.take();
     // SAFETY: The child belongs to a live settings window on this thread. Its painting is off
     // while controls appear and disappear, and one repaint then covers all of them.
     unsafe {
@@ -236,7 +283,6 @@ pub fn show_page(child: HWND, page: i32, offset: i32, show: impl FnOnce()) {
             SendMessageW(parent, WM_SETREDRAW, Some(WPARAM(0)), None);
         }
         PAGE.set(page);
-        PAGE_OFFSET.set(offset);
         show();
         if visible {
             SendMessageW(parent, WM_SETREDRAW, Some(WPARAM(1)), None);
@@ -278,10 +324,6 @@ fn scaled([x, y, w, h]: [i32; 4]) -> [f32; 4] {
     [px(x), px(y), px(w), px(h)].map(|v| v as f32)
 }
 
-fn scaled_page([x, y, w, h]: [i32; 4]) -> [f32; 4] {
-    scaled([x + PAGE_OFFSET.get(), y, w, h])
-}
-
 pub fn animations_enabled() -> bool {
     let mut enabled = BOOL(0);
     // SAFETY: SPI_GETCLIENTAREAANIMATION writes a BOOL into this stack buffer.
@@ -297,28 +339,50 @@ pub fn animations_enabled() -> bool {
     }
 }
 
-pub fn page_offset(form: &Form, page: i32, offset: i32) {
-    PAGE_OFFSET.set(offset);
-    for (child, control_page, _, kind, [x, y, w, h]) in form.widgets() {
-        if control_page != page {
-            continue;
-        }
-        let [x, y, w, h] = match kind {
-            Kind::Edit => [x + 10, y + (h - 19) / 2, w - 20, 19],
-            Kind::List => [x + 10, y + 8, w - 14, h - 16],
-            _ => [x, y, w, h],
+/// Take a picture of the page that is showing, and let that rise into place instead.
+pub fn rise(hwnd: HWND, form: &Form, page: i32) {
+    // SAFETY: The bitmap and memory DC match the live window, and `Rise` releases them.
+    let mut picture = unsafe {
+        let target = GetDC(Some(hwnd));
+        let dc = CreateCompatibleDC(Some(target));
+        let bitmap = CreateCompatibleBitmap(target, px(form::SIZE.0), px(form::SIZE.1));
+        ReleaseDC(Some(hwnd), target);
+        let old = SelectObject(dc, bitmap.into());
+        let picture = Rise {
+            dc,
+            bitmap,
+            old,
+            started: Instant::now(),
         };
-        // SAFETY: Each child is owned by this Settings window on the current thread.
+        if !PrintWindow(hwnd, dc, PW_CLIENTONLY).as_bool() {
+            return;
+        }
+        picture
+    };
+    form.hide(page);
+    picture.started = Instant::now();
+    RISING.set(Some(picture));
+}
+
+/// Request the next frame of the entrance. Returns false once it is over.
+pub fn rising(hwnd: HWND) -> bool {
+    let running = RISING.with_borrow(|rise| {
+        rise.as_ref()
+            .is_some_and(|rise| rise.started.elapsed() < RISE)
+    });
+    if running {
+        let page = RECT {
+            left: px(form::SIDEBAR),
+            top: px(PAGE_TOP),
+            right: px(form::SIZE.0),
+            bottom: px(form::FOOTER),
+        };
+        // SAFETY: Only invalidates part of our own window.
         unsafe {
-            let _ = MoveWindow(child, px(x + offset), px(y), px(w), px(h), false);
+            let _ = InvalidateRect(Some(hwnd), Some(&page), true);
         }
     }
-    // SAFETY: The form's parent is the live Settings window on this thread.
-    unsafe {
-        let parent = GetParent(form.handle(form::GENERAL)).unwrap_or_default();
-        let all = RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN;
-        let _ = RedrawWindow(Some(parent), None, None, all);
-    }
+    running
 }
 
 /// A filled shape, which system contrast replaces with an outline.
@@ -330,7 +394,36 @@ fn plate(canvas: &Canvas, bounds: [f32; 4], radius: i32, fill: u32) {
     }
 }
 
-pub fn background(dc: HDC, outline: bool) {
+fn paint_rise(dc: HDC, rise: &Rise) {
+    let progress = risen(rise.started.elapsed());
+    let offset = (px(RISE_DIP) as f32 * (1.0 - progress)).round() as i32;
+    let (left, top) = (px(form::SIDEBAR), px(PAGE_TOP));
+    let width = px(form::SIZE.0) - left;
+    let height = px(form::FOOTER) - top - offset;
+    let blend = BLENDFUNCTION {
+        BlendOp: AC_SRC_OVER as u8,
+        SourceConstantAlpha: (255.0 * progress) as u8,
+        ..Default::default()
+    };
+    // SAFETY: Both DCs are live, and the rectangles stay inside the picture and the window.
+    unsafe {
+        let _ = AlphaBlend(
+            dc,
+            left,
+            top + offset,
+            width,
+            height,
+            rise.dc,
+            left,
+            top,
+            width,
+            height,
+            blend,
+        );
+    }
+}
+
+pub fn background(hwnd: HWND, dc: HDC) {
     let (width, height) = form::SIZE;
     for (x, w, rgb) in [
         (form::SIDEBAR, width - form::SIDEBAR, BASE),
@@ -347,23 +440,33 @@ pub fn background(dc: HDC, outline: bool) {
             FillRect(dc, &rect, brush(dc, color(rgb, COLOR_WINDOW)));
         }
     }
+    let rising = RISING.with_borrow(|rise| {
+        if let Some(rise) = rise {
+            paint_rise(dc, rise);
+        }
+        rise.is_some()
+    });
     let canvas = Canvas::new(dc);
     let line = color(LINE, COLOR_WINDOWTEXT);
     let rule = |x, y, w| canvas.plate(scaled([x, y, w, 1]), 0.0, line);
-    let page_rule = |x, y, w| canvas.plate(scaled_page([x, y, w, 1]), 0.0, line);
     let [left, span] = form::PANE;
     rule(16, form::FOOTER, form::SIDEBAR - 32);
     rule(left, form::FOOTER, span);
+    if rising {
+        return;
+    }
 
     let page = PAGE.get();
     for (card, rows) in form::groups(page) {
-        plate(&canvas, scaled_page(card), 12, CARD);
+        plate(&canvas, scaled(card), 12, CARD);
         for &y in rows {
-            page_rule(left + 14, y, span - 28);
+            rule(left + 14, y, span - 28);
         }
     }
     if page == form::DISPLAY {
-        let preview = scaled_page([left + span - 146, 355, 134, 96]);
+        // SAFETY: Only looks up a child of the live window.
+        let outline = unsafe { GetDlgItem(Some(hwnd), form::OUTLINE) }.is_ok_and(is_checked);
+        let preview = scaled([left + span - 146, 355, 134, 96]);
         plate(&canvas, preview, px(8), CARD);
         canvas.outline(preview, px(8) as f32, line, px(1) as f32);
         let [x, y, width, height] = preview;
@@ -399,12 +502,15 @@ pub fn background(dc: HDC, outline: bool) {
     }
     if page == form::MORE {
         for (icon, y) in [
-            (Icon::Claude, 96),
-            (Icon::Codex, 140),
-            (Icon::Antigravity, 184),
-            (Icon::Omp, 228),
+            (Icon::Claude, 90),
+            (Icon::Codex, 120),
+            (Icon::Antigravity, 150),
+            (Icon::Omp, 180),
+            (Icon::OpenCode, 210),
+            (Icon::Cursor, 240),
+            (Icon::Pi, 270),
         ] {
-            let [x, y, size, _] = scaled_page([228, y, 16, 16]);
+            let [x, y, size, _] = scaled([228, y, 16, 16]);
             if SYSTEM.get() {
                 canvas.icon(icon, [x, y], size, color(ACCENT, COLOR_WINDOWTEXT));
             } else {
@@ -415,7 +521,7 @@ pub fn background(dc: HDC, outline: bool) {
     // SAFETY: These queries only read focus state on this thread.
     let focus = unsafe { GetDlgCtrlID(GetFocus()) };
     for (id, field) in form::fields(page) {
-        let bounds = scaled_page(field);
+        let bounds = scaled(field);
         plate(&canvas, bounds, 8, FIELD);
         let (line, system, width) = if id != 0 && id == focus {
             (ACCENT, COLOR_HIGHLIGHT, 2)
@@ -669,18 +775,73 @@ fn is_checked(hwnd: HWND) -> bool {
     unsafe { SendMessageW(hwnd, BM_GETCHECK, None, None).0 == 1 }
 }
 
-fn animations() -> bool {
-    let mut enabled = BOOL(0);
-    // SAFETY: Windows writes one BOOL into this live buffer.
+fn is_tab(id: i32) -> bool {
+    (form::TAB..=form::LAST_TAB).contains(&id)
+}
+
+fn mouse(l: LPARAM) -> (i32, i32) {
+    (i32::from(l.0 as i16), i32::from((l.0 >> 16) as i16))
+}
+
+/// Lets a tab row be dragged without turning it on or off. Returns whether the native
+/// checkbox should not see the message.
+fn drag(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool {
+    // SAFETY: The row and its parent are live windows of this thread, which copies the
+    // scalar arguments of each message.
     unsafe {
-        SystemParametersInfoW(
-            SPI_GETCLIENTAREAANIMATION,
-            0,
-            Some((&raw mut enabled).cast()),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS::default(),
-        )
-        .is_ok()
-            && enabled.as_bool()
+        let id = GetDlgCtrlID(hwnd);
+        let tell = |how, top: i32| {
+            let parent = GetParent(hwnd).unwrap_or_default();
+            let what = WPARAM(id as usize | how << 16);
+            SendMessageW(
+                parent,
+                super::MOVE_TAB,
+                Some(what),
+                Some(LPARAM(top as isize)),
+            );
+        };
+        match msg {
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => GRAB.set(Some(Grab {
+                y: mouse(l).1,
+                moved: false,
+            })),
+            WM_MOUSEMOVE if GetCapture() == hwnd => {
+                let Some(grab) = GRAB.get() else { return false };
+                let by = mouse(l).1 - grab.y;
+                if !grab.moved && by.abs() < px(4) {
+                    return false;
+                }
+                GRAB.set(Some(Grab {
+                    moved: true,
+                    ..grab
+                }));
+                let mut at = [windows::Win32::Foundation::POINT { x: 0, y: by }];
+                MapWindowPoints(Some(hwnd), GetParent(hwnd).ok(), &mut at);
+                tell(super::TAB_DRAGGED, at[0].y);
+                return true;
+            }
+            WM_LBUTTONUP | WM_CAPTURECHANGED => {
+                if GRAB.take().is_some_and(|grab| grab.moved) {
+                    if msg == WM_LBUTTONUP {
+                        // A checkbox that is no longer pushed in does not change on release.
+                        SendMessageW(hwnd, BM_SETSTATE, Some(WPARAM(0)), None);
+                        DefSubclassProc(hwnd, msg, w, LPARAM(-1));
+                    }
+                    tell(super::TAB_DROPPED, 0);
+                    return msg == WM_LBUTTONUP;
+                }
+            }
+            WM_SYSKEYDOWN if w.0 == VK_UP.0 as usize => {
+                tell(super::TAB_UP, 0);
+                return true;
+            }
+            WM_SYSKEYDOWN if w.0 == VK_DOWN.0 as usize => {
+                tell(super::TAB_DOWN, 0);
+                return true;
+            }
+            _ => {}
+        }
+        false
     }
 }
 
@@ -698,6 +859,9 @@ unsafe extern "system" fn painted(
         let kind = style_of(hwnd) & 0xf;
         let toggle = kind == BS_AUTOCHECKBOX;
         let owner_drawn = kind == BS_OWNERDRAW;
+        if toggle && is_tab(GetDlgCtrlID(hwnd)) && drag(hwnd, msg, w, l) {
+            return LRESULT(0);
+        }
         match msg {
             WM_NCDESTROY => {
                 let _ = RemoveWindowSubclass(hwnd, Some(painted), PAINT);
@@ -756,7 +920,7 @@ unsafe extern "system" fn painted(
                 let result = DefSubclassProc(hwnd, msg, w, l);
                 DefWindowProcW(hwnd, WM_SETREDRAW, WPARAM(1), LPARAM(0));
                 if toggle && msg == BM_SETCHECK {
-                    settle(hwnd, animations());
+                    settle(hwnd, animations_enabled());
                 }
                 let _ = InvalidateRect(Some(hwnd), None, false);
                 return result;
@@ -856,8 +1020,20 @@ fn paint_toggle(dc: HDC, hwnd: HWND, rect: RECT) {
     } else {
         color(0x857d7d, COLOR_GRAYTEXT)
     };
+    // SAFETY: Only reads the ID of a live control.
+    let movable = is_tab(unsafe { GetDlgCtrlID(hwnd) });
+    if movable {
+        let canvas = Canvas::new(dc);
+        let dot = px(3) as f32;
+        let ink = color(if hot { TEXT } else { MUTED }, COLOR_WINDOWTEXT);
+        for step in 0..6 {
+            let x = px(9 + 6 * (step % 2)) as f32;
+            let y = rect.bottom as f32 / 2.0 + px(6 * (step / 2 - 1)) as f32 - dot / 2.0;
+            canvas.plate([x, y, dot, dot], dot / 2.0, ink);
+        }
+    }
     let row = |top, bottom| RECT {
-        left: px(8),
+        left: px(if movable { 30 } else { 8 }),
         top,
         right: x - px(12),
         bottom,
@@ -880,6 +1056,105 @@ fn paint_toggle(dc: HDC, hwnd: HWND, rect: RECT) {
             );
         }
         None => label(dc, font, &text, row(0, rect.bottom), ink, DT_LEFT),
+    }
+}
+
+/// Paint a native slider, and move its thumb straight to the pointer.
+pub fn adopt_slider(hwnd: HWND) -> Result<()> {
+    // SAFETY: The control is live on this thread and removes the subclass when destroyed.
+    unsafe { SetWindowSubclass(hwnd, Some(slider), PAINT, 0) }.ok()
+}
+
+unsafe extern "system" fn slider(
+    hwnd: HWND,
+    msg: u32,
+    w: WPARAM,
+    l: LPARAM,
+    _: usize,
+    _: usize,
+) -> LRESULT {
+    // SAFETY: Windows calls this on the owning thread with a live control and valid data.
+    unsafe {
+        match msg {
+            WM_NCDESTROY => {
+                let _ = RemoveWindowSubclass(hwnd, Some(slider), PAINT);
+            }
+            WM_ERASEBKGND => return LRESULT(1),
+            WM_PAINT => {
+                let mut paint = PAINTSTRUCT::default();
+                let dc = BeginPaint(hwnd, &mut paint);
+                let mut rect = RECT::default();
+                let _ = GetClientRect(hwnd, &mut rect);
+                buffered(dc, &rect, |dc| paint_slider(dc, hwnd, rect));
+                let _ = EndPaint(hwnd, &paint);
+                return LRESULT(0);
+            }
+            WM_LBUTTONDOWN | WM_MOUSEMOVE => {
+                if msg == WM_LBUTTONDOWN {
+                    let _ = SetFocus(Some(hwnd));
+                    SetCapture(hwnd);
+                } else if GetCapture() != hwnd {
+                    return LRESULT(0);
+                }
+                let mut rect = RECT::default();
+                let _ = GetClientRect(hwnd, &mut rect);
+                let edge = rect.bottom / 2;
+                let span = (rect.right - 2 * edge).max(1);
+                let at = ((mouse(l).0 - edge) * 100 + span / 2) / span;
+                let at = LPARAM(at.clamp(0, 100) as isize);
+                SendMessageW(hwnd, TBM_SETPOS, Some(WPARAM(1)), Some(at));
+                let parent = GetParent(hwnd).unwrap_or_default();
+                SendMessageW(parent, WM_HSCROLL, None, Some(LPARAM(hwnd.0 as isize)));
+                let _ = InvalidateRect(Some(hwnd), None, false);
+                return LRESULT(0);
+            }
+            WM_LBUTTONUP => {
+                let _ = ReleaseCapture();
+                return LRESULT(0);
+            }
+            WM_ENABLE | WM_SETFOCUS | WM_KILLFOCUS | WM_UPDATEUISTATE => {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+            _ => {}
+        }
+        DefSubclassProc(hwnd, msg, w, l)
+    }
+}
+
+fn paint_slider(dc: HDC, hwnd: HWND, rect: RECT) {
+    // SAFETY: The buffer DC and the control are live for these synchronous calls.
+    let (enabled, at) = unsafe {
+        FillRect(dc, &rect, brush(dc, color(CARD, COLOR_WINDOW)));
+        (
+            IsWindowEnabled(hwnd).as_bool(),
+            SendMessageW(hwnd, form::TBM_GETPOS, None, None).0 as f32 / 100.0,
+        )
+    };
+    let canvas = Canvas::new(dc);
+    let (width, middle) = (rect.right as f32, rect.bottom as f32 / 2.0);
+    // The thumb's center stays half a control away from both ends, as the mouse expects.
+    let x = middle + (width - 2.0 * middle) * at;
+    let thick = px(4) as f32;
+    let track = |from: f32, to: f32| [from, middle - thick / 2.0, to - from, thick];
+    let fade = |c| if enabled { c } else { mix(CARD, c, 40) };
+    let ends = (middle - thick, width - middle + thick);
+    canvas.plate(
+        track(ends.0, ends.1),
+        thick / 2.0,
+        color(fade(OFF), COLOR_GRAYTEXT),
+    );
+    canvas.plate(
+        track(ends.0, x),
+        thick / 2.0,
+        color(fade(ACCENT), COLOR_HIGHLIGHT),
+    );
+    let radius = px(8) as f32;
+    let thumb = [x - radius, middle - radius, 2.0 * radius, 2.0 * radius];
+    canvas.plate(thumb, radius, color(fade(TEXT), COLOR_WINDOWTEXT));
+    if focused(hwnd) {
+        let bounds = [0.0, 0.0, width, rect.bottom as f32];
+        let line = color(ACCENT, COLOR_HIGHLIGHT);
+        canvas.outline(bounds, px(7) as f32, line, px(2) as f32);
     }
 }
 

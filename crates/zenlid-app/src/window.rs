@@ -43,7 +43,7 @@ mod peek;
 mod shelf;
 mod tray;
 
-use peek::{IDLE_TIMER, PEEK_TIMER, Peek};
+use peek::{IDLE_TIMER, LINGER, PEEK_TIMER, Peek};
 
 use crate::{
     clock::Clock,
@@ -54,7 +54,7 @@ use crate::{
         over_audio_button, over_demo_panel_rows, over_demo_rows, over_notice_banner,
         panel_footer_top,
     },
-    visibility::{REFRESH_VISIBILITY, Watcher, display_off},
+    visibility::{Coverage, REFRESH_VISIBILITY, Watcher, display_off},
 };
 
 const CLOCK_TIMER: usize = usize::MAX;
@@ -128,6 +128,7 @@ pub enum Preview {
     Idle,
     EmptyPanel,
     Claude,
+    Music,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -225,15 +226,16 @@ struct Notch {
     display_off: Cell<bool>,
     suspended: Cell<bool>,
     hidden: Cell<bool>,
-    /// Hidden for lack of activity. Unlike `covered`, new activity brings the notch back.
+    /// Hidden for lack of activity; new activity can bring the notch back.
     idle: Cell<bool>,
     idle_hide_pending: Cell<bool>,
     idle_wait: Cell<Option<Duration>>,
-    /// Suspended, on a dark display or behind a fullscreen app.
-    covered: Cell<bool>,
+    /// Coverage on the notch monitor, after applying the user preference.
+    coverage: Cell<Coverage>,
     /// Whether workers should keep reporting activity, on screen or not.
     listening: Cell<bool>,
     peek: Cell<Peek>,
+    auto_notice: Cell<Option<u64>>,
     menu_open: Cell<bool>,
     /// A shelf item is on its way to another program.
     dragging: Cell<bool>,
@@ -272,38 +274,69 @@ struct Notch {
 
 impl Notch {
     fn update_visibility(&self, hwnd: HWND) -> Result<()> {
-        if self.suspended.get() {
-            return self.apply_suppression(hwnd, false);
-        }
-        let fullscreen =
-            self.watcher.borrow().as_ref().is_some_and(|watcher| {
-                watcher.fullscreen_on_monitor(hwnd, self.monitor_bounds.get())
-            });
         let hide = self
             .dashboard
             .as_ref()
             .is_none_or(|cell| cell.borrow().config.general.hide_in_fullscreen);
-        self.apply_suppression(hwnd, fullscreen && hide)
+        let coverage = if !self.suspended.get() && hide {
+            self.watcher
+                .borrow()
+                .as_ref()
+                .map_or(Coverage::Clear, |watcher| {
+                    watcher.coverage(hwnd, self.monitor_bounds.get())
+                })
+        } else {
+            Coverage::Clear
+        };
+        self.apply_suppression(hwnd, coverage)
     }
 
-    fn apply_suppression(&self, hwnd: HWND, fullscreen: bool) -> Result<()> {
+    fn notices_blocked(&self) -> bool {
+        self.coverage.get() == Coverage::Fullscreen
+            || self.display_off.get()
+            || self.suspended.get()
+    }
+
+    fn apply_suppression(&self, hwnd: HWND, coverage: Coverage) -> Result<()> {
         let off = self.display_off.get();
         let suspended = self.suspended.get();
         let was_peeking = self.peek.get().showing();
-        self.covered.set(suspended || off || fullscreen);
-        let conceal = fullscreen || self.idle.get();
+        let previous = self.coverage.replace(coverage);
+        if coverage == Coverage::Fullscreen && previous != Coverage::Fullscreen {
+            // A notice never stays over a game, not even to close.
+            if self.peek.get().automatic() {
+                self.peek.set(Peek::Hidden(None));
+                self.idle_hide_pending.set(false);
+            }
+        }
+        let conceal = coverage != Coverage::Clear || self.idle.get();
+        let watched = self.peek.get() != Peek::Off;
         self.watch_top_edge(
             hwnd,
             self.preview == Preview::Live && conceal && !off && !suspended,
         )?;
+        if !watched && self.peek.get() != Peek::Off && !self.hidden.get() {
+            let wait = if coverage == Coverage::Clear {
+                Duration::ZERO
+            } else {
+                LINGER
+            };
+            self.peek.set(Peek::Leaving(Instant::now() + wait));
+        }
         let suppress = suspended || off || (conceal && !self.peek.get().showing());
-        let idle_only =
-            self.idle.get() && !fullscreen && !off && !suspended && !self.peek.get().showing();
-        if !idle_only {
-            self.idle_hide_pending.set(false);
-        } else if self.idle_hide_pending.get() {
-            // Keep an idle-only peek visible until its close spring reaches rest.
+        let hide_pending = self.idle_hide_pending.get()
+            && conceal
+            && !off
+            && !suspended
+            && !self.peek.get().showing();
+        if hide_pending {
+            // Keep a concealed peek visible until its close spring reaches rest.
             return Ok(());
+        }
+        self.idle_hide_pending.set(false);
+        if !suppress && self.motion.get().tucking() {
+            // The screen cleared while the notch was sliding away.
+            self.steer(|motion| motion.retarget(self.mode.get()));
         }
         if self.preview.fixed() || self.preview == Preview::Smoke {
             // SAFETY: The property on our live HWND holds a suppression code,
@@ -313,7 +346,7 @@ impl Notch {
                     let flags = if suspended {
                         4
                     } else {
-                        usize::from(fullscreen) | (usize::from(off) << 1)
+                        usize::from(coverage != Coverage::Clear) | (usize::from(off) << 1)
                     };
                     let value = HANDLE(std::ptr::without_provenance_mut(flags));
                     SetPropW(hwnd, IDLE_HIDDEN, Some(value))?;
@@ -356,7 +389,7 @@ impl Notch {
 
     fn apply_visibility(&self, hwnd: HWND, hidden: bool) -> Result<()> {
         let unchanged = self.hidden.replace(hidden) == hidden;
-        let listening = !hidden || !self.covered.get();
+        let listening = !hidden || !self.notices_blocked();
         if self.listening.replace(listening) != listening {
             self.send(Command::Visible(listening));
         }
@@ -378,6 +411,7 @@ impl Notch {
             d.cancel_motion();
             d.hover = None;
             d.seek = None;
+            d.volume_drag = None;
             if hidden {
                 d.discard_transient();
             }
@@ -621,7 +655,7 @@ impl Notch {
     fn change_mode(&self, hwnd: HWND, mode: NotchMode) -> Result<()> {
         self.cancel_timer(hwnd);
         // A notice can resize the panel in the middle of a drag.
-        if !self.seeking() {
+        if !self.seeking() && !self.volume_adjusting() {
             self.pressed.set(None);
         }
         self.wheel.set(None);
@@ -659,11 +693,7 @@ impl Notch {
             self.stop_cards(hwnd);
             self.watch_system();
             if self.animate.get() {
-                let now = Instant::now();
-                let mut motion = self.motion.get();
-                motion.advance(now.saturating_duration_since(self.motion_time.replace(now)));
-                motion.retarget(mode);
-                self.motion.set(motion);
+                self.steer(|motion| motion.retarget(mode));
             } else {
                 self.motion.set(NotchMotion::new(mode));
             }
@@ -994,14 +1024,21 @@ impl Notch {
         if !self.animate.get() || self.hidden.get() || !mode.is_compact() {
             return;
         }
+        self.steer(|motion| {
+            if over {
+                motion.swell(mode);
+            } else {
+                motion.retarget(mode);
+            }
+        });
+    }
+
+    /// Change where the shape is heading from where it is now.
+    fn steer(&self, aim: impl FnOnce(&mut NotchMotion)) {
         let now = Instant::now();
         let mut motion = self.motion.get();
         motion.advance(now.saturating_duration_since(self.motion_time.replace(now)));
-        if over {
-            motion.swell(mode);
-        } else {
-            motion.retarget(mode);
-        }
+        aim(&mut motion);
         self.motion.set(motion);
     }
 
@@ -1139,6 +1176,9 @@ impl Notch {
     fn release(&self, hwnd: HWND, position: LPARAM) -> Result<()> {
         if self.seeking() {
             return self.release_seek(hwnd, position);
+        }
+        if self.volume_adjusting() {
+            return self.release_volume(hwnd, position);
         }
         let held = self.holding();
         let Some((target, readable)) = self.pressed.take() else {
@@ -1532,7 +1572,9 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
         WM_CANCELMODE | WM_CAPTURECHANGED => {
             state.pressed.set(None);
             if let Some(d) = &state.dashboard {
-                d.borrow_mut().seek = None;
+                let mut d = d.borrow_mut();
+                d.seek = None;
+                d.volume_drag = None;
             }
             Ok(())
         }
@@ -1569,7 +1611,12 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 }
             })
         }
-        WM_MOUSELEAVE if state.seeking() || state.holding() || state.dragging.get() => {
+        WM_MOUSELEAVE
+            if state.seeking()
+                || state.volume_adjusting()
+                || state.holding()
+                || state.dragging.get() =>
+        {
             state.tracking_mouse.set(false);
             Ok(())
         }
@@ -1707,7 +1754,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
 
 pub fn run(preview: Preview) -> Result<()> {
     let smoke = preview == Preview::Smoke;
-    let primary = if matches!(preview, Preview::Smoke | Preview::EmptyPanel) {
+    let primary = if matches!(
+        preview,
+        Preview::Smoke | Preview::EmptyPanel | Preview::Music
+    ) {
         None
     } else {
         let Some(primary) = Primary::start()? else {
@@ -1722,10 +1772,26 @@ pub fn run(preview: Preview) -> Result<()> {
     if taskbar_created == 0 || config_changed == 0 {
         return Err(Error::from_thread());
     }
+    let dashboard = if preview == Preview::Live {
+        Some(RefCell::new(Dashboard::default()))
+    } else if preview.benchmark() {
+        Some(RefCell::new(Dashboard::benchmark(
+            preview == Preview::BenchmarkWorking,
+            preview == Preview::BenchmarkPanel,
+        )))
+    } else if preview == Preview::Music {
+        Some(RefCell::new(Dashboard::music_preview()))
+    } else {
+        None
+    };
     let initial_mode = if preview == Preview::BenchmarkPanel {
         NotchMode::Panel(zenlid_core::MAX_PANEL_HEIGHT)
     } else if preview == Preview::EmptyPanel {
         NotchMode::ExpandedEmpty
+    } else if preview == Preview::Music {
+        dashboard
+            .as_ref()
+            .map_or(NotchMode::Compact, |cell| cell.borrow().panel(Page::Music))
     } else if matches!(preview, Preview::Live | Preview::BenchmarkIdle) {
         NotchMode::CompactIdle
     } else {
@@ -1735,16 +1801,7 @@ pub fn run(preview: Preview) -> Result<()> {
         primary,
         taskbar_created,
         config_changed,
-        dashboard: if preview == Preview::Live {
-            Some(RefCell::new(Dashboard::default()))
-        } else if preview.benchmark() {
-            Some(RefCell::new(Dashboard::benchmark(
-                preview == Preview::BenchmarkWorking,
-                preview == Preview::BenchmarkPanel,
-            )))
-        } else {
-            None
-        },
+        dashboard,
         watcher: RefCell::new(None),
         display_off: Cell::new(false),
         suspended: Cell::new(false),
@@ -1752,15 +1809,20 @@ pub fn run(preview: Preview) -> Result<()> {
         idle: Cell::new(false),
         idle_hide_pending: Cell::new(false),
         idle_wait: Cell::new(None),
-        covered: Cell::new(false),
+        coverage: Cell::new(Coverage::Clear),
         listening: Cell::new(true),
         peek: Cell::new(Peek::Off),
+        auto_notice: Cell::new(None),
         menu_open: Cell::new(false),
         dragging: Cell::new(false),
         press_at: Cell::new(POINT::default()),
         last_click: Cell::new(None),
         mode: Cell::new(initial_mode),
-        page: Cell::new(Page::Agents),
+        page: Cell::new(if preview == Preview::Music {
+            Page::Music
+        } else {
+            Page::Agents
+        }),
         sessions: Cell::new(DemoSessions::default()),
         demo_limits: Cell::new(DemoLimits::Full),
         preview,
@@ -1827,7 +1889,8 @@ pub fn run(preview: Preview) -> Result<()> {
                 | Preview::Live
                 | Preview::BenchmarkIdle
                 | Preview::BenchmarkWorking
-                | Preview::BenchmarkPanel => None,
+                | Preview::BenchmarkPanel
+                | Preview::Music => None,
                 Preview::Claude => Some(Listener::start_claude()?),
                 _ => Listener::start().ok(),
             };
@@ -1842,7 +1905,8 @@ pub fn run(preview: Preview) -> Result<()> {
                     Runtime::start(hwnd)
                         .map_err(|_| Error::new(E_FAIL, "Could not start background services"))?,
                 );
-                d.send(Command::Visible(!state.hidden.get()));
+                // Over a maximized window the notch hides but must still hear the player.
+                d.send(Command::Visible(state.listening.get()));
                 d.send(Command::Artwork((state.dpi.get() * 72 + 48) / 96));
             }
             // The shell can dispatch messages to us here, so no dashboard borrow may be held.
@@ -2582,8 +2646,59 @@ fn test_peek_window(hwnd: HWND, state: &Notch) -> Result<()> {
     if visible() || state.mode.get().is_panel() {
         return Err(Error::new(E_FAIL, "Fullscreen reveal did not hide again"));
     }
-    state.watch_top_edge(hwnd, false)?;
-    state.apply_visibility(hwnd, false)
+
+    state.apply_suppression(hwnd, Coverage::Maximized)?;
+    state.watch_top_edge(hwnd, true)?;
+    let animations = state.animate.get();
+    state.set_animations(hwnd, true)?;
+    state.set_notice(hwnd, DemoSession::Claude, true)?;
+    state.peek_notice(hwnd, 1, now)?;
+    let mut motion = state.motion.get();
+    motion.advance(Duration::from_secs(2));
+    state.motion.set(motion);
+    state.advance_peek(hwnd, false, at(9_999))?;
+    if !visible() {
+        return Err(Error::new(
+            E_FAIL,
+            "Maximized app hid a notice before ten seconds",
+        ));
+    }
+    state.advance_peek(hwnd, false, at(10_000))?;
+    state.advance_peek(hwnd, false, at(10_400))?;
+    if !visible() || !state.motion.get().moving() {
+        return Err(Error::new(
+            E_FAIL,
+            "Automatic notice skipped the closing spring",
+        ));
+    }
+    let settle = || {
+        let mut motion = state.motion.get();
+        motion.advance(Duration::from_secs(2));
+        state.motion.set(motion);
+        state.finish_idle_hide(hwnd)
+    };
+    settle()?;
+    if !visible() || !state.motion.get().tucking() {
+        return Err(Error::new(E_FAIL, "Notch vanished without sliding away"));
+    }
+    settle()?;
+    if visible() {
+        return Err(Error::new(E_FAIL, "Unattended notice did not hide again"));
+    }
+
+    state.peek_notice(hwnd, 2, at(10_401))?;
+    if !visible() {
+        return Err(Error::new(E_FAIL, "A second notice did not reveal"));
+    }
+    state.apply_suppression(hwnd, Coverage::Fullscreen)?;
+    state.watch_top_edge(hwnd, true)?;
+    state.peek_notice(hwnd, 3, at(10_402))?;
+    if visible() {
+        return Err(Error::new(E_FAIL, "A notice covered a fullscreen app"));
+    }
+    state.set_notice(hwnd, DemoSession::Claude, false)?;
+    state.set_animations(hwnd, animations)?;
+    state.apply_suppression(hwnd, Coverage::Clear)
 }
 
 fn test_shapes(hwnd: HWND, state: &Notch) -> Result<()> {
@@ -2649,9 +2764,13 @@ fn test_shapes(hwnd: HWND, state: &Notch) -> Result<()> {
     test_suspend_resume(hwnd, state)?;
     state.change_mode(hwnd, NotchMode::Compact)?;
     // Exercise changes of reason while still hidden without turning a monitor off.
-    for (fullscreen, off, expected) in [(true, false, 1), (true, true, 3), (false, true, 2)] {
+    for (coverage, off, expected) in [
+        (Coverage::Fullscreen, false, 1),
+        (Coverage::Fullscreen, true, 3),
+        (Coverage::Clear, true, 2),
+    ] {
         state.display_off.set(off);
-        state.apply_suppression(hwnd, fullscreen)?;
+        state.apply_suppression(hwnd, coverage)?;
         // SAFETY: The fixture reads an integer property from its own live window.
         if unsafe { GetPropW(hwnd, IDLE_HIDDEN) }.0 as usize != expected {
             return Err(Error::new(E_FAIL, "Incorrect preview suppression flags"));
@@ -2666,7 +2785,7 @@ fn test_shapes(hwnd: HWND, state: &Notch) -> Result<()> {
         ));
     }
     state.display_off.set(false);
-    state.apply_suppression(hwnd, false)?;
+    state.apply_suppression(hwnd, Coverage::Clear)?;
     // SAFETY: The fixture checks its own live HWND.
     let restored = unsafe {
         IsWindowVisible(hwnd).as_bool()

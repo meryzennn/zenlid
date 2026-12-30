@@ -44,6 +44,9 @@ const MUSIC: u32 = 0xff6b8a;
 const CODEX: u32 = 0x89c7ff;
 const ANTIGRAVITY: u32 = 0xc29dff;
 const OMP: u32 = 0xf0d060;
+const OPENCODE: u32 = 0xdcdce2;
+const CURSOR: u32 = 0xedecec;
+const PI: u32 = 0xb9c4ff;
 const AUDIO_BUTTON: [f32; 4] = [490.0, 12.0, 522.0, 44.0];
 const NOTICE_BANNER: [f32; 4] = [18.0, 52.0, 522.0, 88.0];
 const SESSION_TOP: f32 = 96.0;
@@ -607,6 +610,7 @@ impl Renderer {
                 bind_back_buffer(&self.target, &self.swap_chain)?;
                 self.dpi = view.dpi;
             }
+            self.fonts.fit(view.dpi);
             self.target.SetDpi(view.dpi as f32, view.dpi as f32);
             self.target.BeginDraw();
             self.target.Clear(None);

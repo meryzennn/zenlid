@@ -36,7 +36,7 @@ pub use limits::{
     Reading, parse_status_line, parse_usage_line,
 };
 pub use motion::NotchMotion;
-pub use notices::{Notice, NoticeQueue};
+pub use notices::{LIFETIME as NOTICE_LIFETIME, Notice, NoticeQueue};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotchMode {

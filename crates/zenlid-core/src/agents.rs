@@ -14,12 +14,30 @@ pub enum Host {
     Codex,
     Antigravity,
     Omp,
+    OpenCode,
+    Cursor,
+    Pi,
 }
 
 impl Host {
     /// Agents sharing Claude Code's session model, in Settings order.
-    pub const ALL: [Self; 4] = [Self::Claude, Self::Codex, Self::Antigravity, Self::Omp];
-    pub const OTHERS: [Self; 3] = [Self::Codex, Self::Antigravity, Self::Omp];
+    pub const ALL: [Self; 7] = [
+        Self::Claude,
+        Self::Codex,
+        Self::Antigravity,
+        Self::Omp,
+        Self::OpenCode,
+        Self::Cursor,
+        Self::Pi,
+    ];
+    pub const OTHERS: [Self; 6] = [
+        Self::Codex,
+        Self::Antigravity,
+        Self::Omp,
+        Self::OpenCode,
+        Self::Cursor,
+        Self::Pi,
+    ];
 
     #[must_use]
     pub fn id(self) -> &'static str {
@@ -28,6 +46,9 @@ impl Host {
             Self::Codex => "codex",
             Self::Antigravity => "antigravity",
             Self::Omp => "omp",
+            Self::OpenCode => "opencode",
+            Self::Cursor => "cursor",
+            Self::Pi => "pi",
         }
     }
 
@@ -43,7 +64,22 @@ impl Host {
             Self::Codex => "Codex",
             Self::Antigravity => "Antigravity",
             Self::Omp => "Oh My Pi",
+            Self::OpenCode => "OpenCode",
+            Self::Cursor => "Cursor",
+            Self::Pi => "Pi",
         }
+    }
+
+    /// Whether this agent loads a script of ours instead of running hooks from its settings.
+    #[must_use]
+    pub fn scripted(self) -> bool {
+        matches!(self, Self::Omp | Self::OpenCode | Self::Pi)
+    }
+
+    /// Whether this agent has a command that tells the limits of its account.
+    #[must_use]
+    pub fn reports_limits(self) -> bool {
+        !matches!(self, Self::OpenCode | Self::Cursor | Self::Pi)
     }
 
     /// For places without room for the full name.
@@ -63,6 +99,9 @@ pub struct Links {
     pub codex: bool,
     pub antigravity: bool,
     pub omp: bool,
+    pub opencode: bool,
+    pub cursor: bool,
+    pub pi: bool,
 }
 
 impl Links {
@@ -73,6 +112,9 @@ impl Links {
             Host::Codex => self.codex,
             Host::Antigravity => self.antigravity,
             Host::Omp => self.omp,
+            Host::OpenCode => self.opencode,
+            Host::Cursor => self.cursor,
+            Host::Pi => self.pi,
         }
     }
 
@@ -82,17 +124,10 @@ impl Links {
             Host::Codex => &mut self.codex,
             Host::Antigravity => &mut self.antigravity,
             Host::Omp => &mut self.omp,
+            Host::OpenCode => &mut self.opencode,
+            Host::Cursor => &mut self.cursor,
+            Host::Pi => &mut self.pi,
         } = on;
-    }
-
-    /// The agent to name while none works.
-    #[must_use]
-    pub fn first(self) -> Host {
-        let linked = |host: &Host| self.has(*host);
-        Host::OTHERS
-            .into_iter()
-            .find(|host| !self.claude && linked(host))
-            .unwrap_or_default()
     }
 
     #[must_use]
@@ -163,6 +198,39 @@ impl Antigravity {
     }
 }
 
+/// What Zenlid needs from a Cursor event. The prompt that comes along is never read.
+#[derive(Deserialize)]
+pub(crate) struct Cursor {
+    hook_event_name: String,
+    conversation_id: String,
+    /// The older name of a model stays when there is no new one.
+    model_id: Option<String>,
+    model: Option<String>,
+    #[serde(default)]
+    workspace_roots: Vec<String>,
+    status: Option<String>,
+}
+
+impl Cursor {
+    /// Returns a payload in the format of a Claude Code hook.
+    pub(crate) fn translate(self) -> Option<Value> {
+        let event = match (self.hook_event_name.as_str(), self.status.as_deref()) {
+            ("beforeSubmitPrompt", _) => "UserPromptSubmit",
+            ("stop", Some("aborted")) => "Interrupt",
+            ("stop", Some("error")) => "StopFailure",
+            ("stop", _) => "Stop",
+            ("sessionEnd", _) => "SessionEnd",
+            _ => return None,
+        };
+        Some(json!({
+            "hook_event_name": event,
+            "session_id": self.conversation_id,
+            "cwd": self.workspace_roots.into_iter().next(),
+            "model": self.model_id.or(self.model),
+        }))
+    }
+}
+
 /// The settings file of one agent, edited without touching anything else in it.
 pub struct Hooks {
     host: Host,
@@ -189,7 +257,9 @@ impl Hooks {
     fn command(&self) -> String {
         let helper = self.helper.replace('/', "\\");
         if helper.contains([' ', '(', ')']) {
-            format!("\"{helper}\" {}", self.host.id())
+            // Cursor always uses PowerShell, where a quoted path needs the call operator.
+            let call = if self.host == Host::Cursor { "& " } else { "" };
+            format!("{call}\"{helper}\" {}", self.host.id())
         } else {
             format!("{helper} {}", self.host.id())
         }
@@ -217,6 +287,13 @@ impl Hooks {
         ]
     }
 
+    /// The hooks that Cursor runs for each event. Its tools are left out, because those of
+    /// a subagent would look like another session.
+    fn cursor(&self) -> [(&'static str, Value); 3] {
+        let hook = json!({ "command": self.command(), "timeout": 5 });
+        ["beforeSubmitPrompt", "stop", "sessionEnd"].map(|event| (event, hook.clone()))
+    }
+
     /// The one entry that Antigravity keeps under Zenlid's name.
     fn antigravity(&self) -> Value {
         let handler = json!({ "type": "command", "command": self.command(), "timeout": 5 });
@@ -228,10 +305,15 @@ impl Hooks {
         })
     }
 
-    /// The whole extension file for Oh My Pi.
+    /// The whole script for an agent that loads one.
     #[must_use]
     pub fn extension(&self) -> String {
-        include_str!("omp.js").replace("ZENLID_HOOK", &self.helper)
+        let script = match self.host {
+            Host::OpenCode => include_str!("opencode.js"),
+            Host::Pi => include_str!("pi.js"),
+            _ => include_str!("omp.js"),
+        };
+        script.replace("ZENLID_HOOK", &self.helper)
     }
 
     #[must_use]
@@ -243,14 +325,23 @@ impl Hooks {
     pub fn edit(&self, input: &[u8], connect: bool) -> io::Result<Option<Vec<u8>>> {
         let mut settings = document(input)?;
         let mut changed = false;
-        if self.host == Host::Codex {
+        if matches!(self.host, Host::Codex | Host::Cursor) {
             let mut hooks = settings.hooks()?;
-            for (event, group) in &self.codex() {
+            let own = if self.host == Host::Codex {
+                self.codex().to_vec()
+            } else {
+                self.cursor().to_vec()
+            };
+            for (event, group) in &own {
                 changed |= place(&mut hooks, event, group, connect)?;
             }
             if changed {
                 let value = (!hooks.is_empty()).then(|| to_raw_value(&hooks));
                 settings.put("hooks", value.transpose()?);
+                // Cursor ignores a file without its version.
+                if self.host == Host::Cursor && settings.value("version")?.is_none() {
+                    settings.put("version", Some(to_raw_value(&1)?));
+                }
             }
         } else {
             let entry = self.antigravity();
@@ -314,13 +405,52 @@ mod tests {
     }
 
     #[test]
+    fn cursor_events_follow_the_turn_and_keep_no_prompt() {
+        let read = |event: &str, status: Option<&str>| {
+            serde_json::from_value::<Cursor>(json!({
+                "hook_event_name": event, "conversation_id": "c-1", "status": status,
+                "model": "old-name", "model_id": "claude-opus-4-7", "prompt": "secret",
+                "workspace_roots": ["C:/work/demo"], "user_email": "a@example.com"
+            }))
+            .unwrap()
+            .translate()
+        };
+        let event = |name, status| read(name, status).unwrap()["hook_event_name"].clone();
+        assert_eq!(
+            read("beforeSubmitPrompt", None).unwrap(),
+            json!({
+                "hook_event_name": "UserPromptSubmit", "session_id": "c-1",
+                "cwd": "C:/work/demo", "model": "claude-opus-4-7"
+            })
+        );
+        assert_eq!(event("stop", Some("completed")), "Stop");
+        assert_eq!(event("stop", Some("aborted")), "Interrupt");
+        assert_eq!(event("stop", Some("error")), "StopFailure");
+        assert_eq!(event("sessionEnd", None), "SessionEnd");
+        assert!(read("workspaceOpen", None).is_none());
+    }
+
+    #[test]
+    fn cursor_hooks_get_a_version_and_a_command_for_powershell() {
+        let hooks = Hooks::new(Host::Cursor, r"C:\My Apps\zenlid-hook.exe").unwrap();
+        let installed = hooks.edit(b"{}", true).unwrap().unwrap();
+        let value: Value = serde_json::from_slice(&installed).unwrap();
+        assert_eq!(value["version"], 1);
+        assert_eq!(
+            value["hooks"]["stop"][0]["command"],
+            r#"& "C:\My Apps\zenlid-hook.exe" cursor"#
+        );
+        assert!(hooks.is_connected(&installed));
+    }
+
+    #[test]
     fn other_hooks_survive_connecting_and_disconnecting() {
         let foreign = json!({
             "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "other" }] }] },
-            "orca": { "Stop": [] }
+            "orca": { "Stop": [] }, "version": 1
         });
         let input = serde_json::to_vec(&foreign).unwrap();
-        for host in [Host::Codex, Host::Antigravity] {
+        for host in [Host::Codex, Host::Antigravity, Host::Cursor] {
             let hooks = Hooks::new(host, r"C:\My Apps\zenlid-hook.exe").unwrap();
             assert!(!hooks.is_connected(&input) && !hooks.is_connected(b"{}"));
             let installed = hooks.edit(&input, true).unwrap().unwrap();

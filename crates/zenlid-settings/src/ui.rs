@@ -9,7 +9,6 @@ use std::{
     io,
     sync::mpsc::{self, Receiver},
     thread,
-    time::{Duration, Instant},
 };
 use windows::{
     Win32::{
@@ -17,13 +16,20 @@ use windows::{
         Graphics::Gdi::HDC,
         System::LibraryLoader::GetModuleHandleW,
         UI::{
-            Controls::DRAWITEMSTRUCT,
+            Controls::{
+                DRAWITEMSTRUCT,
+                Dialogs::{
+                    GetOpenFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY,
+                    OFN_NOCHANGEDIR, OPENFILENAMEW,
+                },
+                ICC_BAR_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx,
+            },
             HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext},
             Input::KeyboardAndMouse::{GetFocus, SetFocus, VK_RETURN},
             WindowsAndMessaging::*,
         },
     },
-    core::{Error, HSTRING, PCWSTR, Result, w},
+    core::{Error, HSTRING, PCWSTR, PWSTR, Result, w},
 };
 use zenlid_core::{
     config::Config,
@@ -32,6 +38,7 @@ use zenlid_core::{
 use zenlid_hook::{
     http,
     links::{Setup, SetupState},
+    sound::{self, Sound},
 };
 
 const CLASS: PCWSTR = w!("Zenlid.Settings");
@@ -39,16 +46,17 @@ const TITLE: PCWSTR = w!("Zenlid Settings");
 const COMPLETED: u32 = WM_APP + 1;
 const LAYOUT: u32 = WM_APP + 2;
 const FOUND: u32 = WM_APP + 3;
+/// A tab row moves. The low word is its ID, the high word is one of the following.
+const MOVE_TAB: u32 = WM_APP + 4;
+const TAB_DRAGGED: usize = 0;
+const TAB_DROPPED: usize = 1;
+const TAB_UP: usize = 2;
+const TAB_DOWN: usize = 3;
 const SEARCH_TIMER: usize = 1;
 const PAGE_TIMER: usize = 2;
+const TAB_TIMER: usize = 3;
+const FRAME_MS: u32 = 10;
 const SEARCH_DELAY_MS: u32 = 300;
-const PAGE_SLIDE_DIP: i32 = 18;
-const PAGE_SLIDE_MS: u64 = 180;
-
-fn page_slide_offset(elapsed: Duration) -> i32 {
-    let progress = (elapsed.as_secs_f32() * 1000.0 / PAGE_SLIDE_MS as f32).clamp(0.0, 1.0);
-    (PAGE_SLIDE_DIP as f32 * (1.0 - progress).powi(3)).round() as i32
-}
 
 // State never leaves the owning GUI thread. Native control callbacks can be reentrant.
 thread_local! { static UI: RefCell<Option<Settings>> = const { RefCell::new(None) }; }
@@ -58,7 +66,8 @@ struct Settings {
     form: Form,
     fonts: skin::Fonts,
     page: i32,
-    page_motion: Option<(i32, Instant)>,
+    /// The tab row under the pointer while it is dragged.
+    held: Option<i32>,
     current: Option<Box<Config>>,
     startup: Option<bool>,
     pending: Option<Receiver<io::Result<Outcome>>>,
@@ -72,39 +81,81 @@ impl Settings {
         self.current.as_ref().is_some_and(|cfg| !cfg.read_only())
     }
 
-    fn navigate(&mut self, page: i32) {
-        if let Some((previous, _)) = self.page_motion.take() {
-            // SAFETY: This timer belongs to the live Settings window on this thread.
-            unsafe {
-                let _ = KillTimer(Some(self.hwnd), PAGE_TIMER);
-            }
-            self.form.page_offset(previous, 0);
+    /// Returns whether frames will come, which they do not without Windows animations.
+    fn animate(&self, timer: usize) -> bool {
+        if !skin::animations_enabled() {
+            return false;
         }
-        let animate = skin::animations_enabled();
-        self.form
-            .page_at(page, if animate { PAGE_SLIDE_DIP } else { 0 });
-        if animate {
-            // SAFETY: This timer posts to our live window and has no callback.
-            if unsafe { SetTimer(Some(self.hwnd), PAGE_TIMER, 16, None) } != 0 {
-                self.page_motion = Some((page, Instant::now()));
-            } else {
-                self.form.page_offset(page, 0);
-            }
+        // SAFETY: This timer posts to our live window and has no callback.
+        unsafe { SetTimer(Some(self.hwnd), timer, FRAME_MS, None) != 0 }
+    }
+
+    fn navigate(&mut self, page: i32) {
+        self.form.page(page);
+        if self.animate(PAGE_TIMER) {
+            skin::rise(self.hwnd, &self.form, page);
         }
     }
 
     fn page_frame(&mut self) {
-        let Some((page, started)) = self.page_motion else {
+        if skin::rising(self.hwnd) {
             return;
-        };
-        let offset = page_slide_offset(started.elapsed());
-        self.form.page_offset(page, offset);
-        if offset == 0 {
-            self.page_motion = None;
+        }
+        // SAFETY: This timer belongs to the live Settings window on this thread.
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), PAGE_TIMER);
+        }
+        self.form.page(self.page);
+    }
+
+    fn move_tab(&mut self, id: i32, how: usize, top: i32) {
+        match how {
+            TAB_DRAGGED => {
+                if self.held.replace(id) != Some(id) {
+                    self.form.stack_tabs(self.held);
+                }
+                self.form.drag_tab(id, top);
+            }
+            TAB_DROPPED => self.held = None,
+            _ => self.form.step_tab(id, how == TAB_DOWN),
+        }
+        if self.held.is_none() {
+            self.form.stack_tabs(None);
+        }
+        if !self.animate(TAB_TIMER) {
+            self.form.settle_tabs(self.held, true);
+        }
+    }
+
+    fn tab_frame(&self) {
+        if !self.form.settle_tabs(self.held, false) {
             // SAFETY: This timer belongs to the live Settings window on this thread.
             unsafe {
-                let _ = KillTimer(Some(self.hwnd), PAGE_TIMER);
+                let _ = KillTimer(Some(self.hwnd), TAB_TIMER);
             }
+        }
+    }
+
+    fn choose_sound(&self) {
+        let mut path = [0u16; 1024];
+        let mut dialog = OPENFILENAMEW {
+            lStructSize: size_of::<OPENFILENAMEW>() as u32,
+            hwndOwner: self.hwnd,
+            lpstrFilter: w!("Audio files\0*.mp3;*.wav;*.wma\0\0"),
+            lpstrFile: PWSTR(path.as_mut_ptr()),
+            nMaxFile: path.len() as u32,
+            lpstrTitle: w!("Choose an alert sound"),
+            Flags: OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR,
+            ..Default::default()
+        };
+        // SAFETY: The sized structure, its static strings and the path buffer live through
+        // the modal dialog, which terminates the path.
+        if unsafe { GetOpenFileNameW(&mut dialog) }.as_bool() {
+            let len = path.iter().position(|unit| *unit == 0).unwrap_or_default();
+            self.form
+                .set_sound(Some(String::from_utf16_lossy(&path[..len])));
+            self.form
+                .set(form::MESSAGE, "Alerts play up to 10 seconds of this file.");
         }
     }
 
@@ -383,7 +434,11 @@ impl Settings {
                     self.start(Action::Setup(cfg.clone(), Setup::Enable), "Setting up agents…");
                 }
             }
-            form::UP..=form::LAST_DOWN => self.form.move_tab(id),
+            form::SOUND_CHOOSE if self.writable() => self.choose_sound(),
+            form::SOUND_DEFAULT => self.form.set_sound(None),
+            form::SOUND_PLAY => {
+                sound::play(Sound::Alert(self.form.sound()), self.form.volume());
+            }
             form::RELOAD if self.discard() => self.start(Action::Load, "Reloading settings…"),
             form::LOGS => self.start(Action::OpenLogs, "Opening logs…"),
             form::RELEASES => self.start(Action::Releases, "Opening GitHub…"),
@@ -433,13 +488,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
     unsafe {
         match msg {
             WM_ERASEBKGND => {
-                let outline = UI.with(|slot| {
-                    slot.try_borrow()
-                        .ok()
-                        .and_then(|state| state.as_ref().map(|ui| ui.form.outline()))
-                        .unwrap_or(true)
-                });
-                skin::background(HDC(w.0 as _), outline);
+                skin::background(hwnd, HDC(w.0 as _));
                 return LRESULT(1);
             }
             WM_CTLCOLORSTATIC | WM_CTLCOLORBTN | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
@@ -478,7 +527,8 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                 SetTimer(Some(hwnd), SEARCH_TIMER, SEARCH_DELAY_MS, None);
             }
             WM_COMMAND if w.0 >> 16 != BN_CLICKED as usize => return LRESULT(0),
-            WM_COMMAND | WM_CLOSE | WM_TIMER | COMPLETED | LAYOUT | FOUND => {
+            WM_COMMAND | WM_CLOSE | WM_TIMER | WM_HSCROLL | COMPLETED | LAYOUT | FOUND
+            | MOVE_TAB => {
                 if msg == WM_TIMER && w.0 == SEARCH_TIMER {
                     let _ = KillTimer(Some(hwnd), SEARCH_TIMER);
                 }
@@ -490,8 +540,11 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                     match msg {
                         COMPLETED => ui.completed(),
                         WM_TIMER if w.0 == PAGE_TIMER => ui.page_frame(),
+                        WM_TIMER if w.0 == TAB_TIMER => ui.tab_frame(),
                         WM_TIMER => ui.find_city(),
                         FOUND => ui.found_city(),
+                        WM_HSCROLL => ui.form.show_volume(),
+                        MOVE_TAB => ui.move_tab((w.0 & 0xffff) as i32, w.0 >> 16, l.0 as i32),
                         LAYOUT => {
                             if let Err(error) = ui.fonts.layout(hwnd, &ui.form, false) {
                                 ui.form.set(form::MESSAGE, &error.to_string());
@@ -522,6 +575,11 @@ pub fn run() -> Result<()> {
             return Ok(());
         }
         let _graphics = canvas::Session::start()?;
+        InitCommonControlsEx(&INITCOMMONCONTROLSEX {
+            dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
+            dwICC: ICC_BAR_CLASSES,
+        })
+        .ok()?;
         let instance = HINSTANCE(GetModuleHandleW(None)?.0);
         let class = WNDCLASSW {
             hInstance: instance,
@@ -566,7 +624,7 @@ pub fn run() -> Result<()> {
             startup: None,
             pending: None,
             search: None,
-            page_motion: None,
+            held: None,
             places: Vec::new(),
         };
         ui.start(Action::Load, "Loading settings…");
@@ -597,7 +655,7 @@ pub fn run() -> Result<()> {
                     id,
                     form::MORE
                         ..=form::ABOUT
-                            | form::UP..=form::LAST_DOWN
+                            | form::SOUND_PLAY..=form::SOUND_DEFAULT
                             | form::SAVE
                             | form::RELOAD
                             | form::SETUP_AGENTS
@@ -620,19 +678,4 @@ pub fn run() -> Result<()> {
         UI.with(|slot| slot.take());
     }
     Ok(())
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn settings_page_slide_starts_offset_and_settles() {
-        assert_eq!(page_slide_offset(Duration::ZERO), PAGE_SLIDE_DIP);
-        assert!(page_slide_offset(Duration::from_millis(60)) < PAGE_SLIDE_DIP);
-        assert!(
-            page_slide_offset(Duration::from_millis(60))
-                > page_slide_offset(Duration::from_millis(120))
-        );
-        assert_eq!(page_slide_offset(Duration::from_millis(PAGE_SLIDE_MS)), 0);
-    }
 }

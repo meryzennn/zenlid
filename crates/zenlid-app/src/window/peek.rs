@@ -1,19 +1,33 @@
 use super::*;
+use zenlid_core::NOTICE_LIFETIME;
 
 pub(super) const PEEK_TIMER: usize = usize::MAX - 3;
 pub(super) const IDLE_TIMER: usize = usize::MAX - 5;
 const SAMPLE_MS: u32 = 50;
+/// How long the notch stays after an app covers the screen, before it slides away.
+pub(super) const LINGER: Duration = Duration::from_millis(1200);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Peek {
     Off,
     Hidden(Option<Instant>),
     Showing(Option<Instant>),
+    Auto(Instant),
+    AutoClosing(Instant),
+    /// Still on screen after an app covered it or it went idle, until this moment.
+    Leaving(Instant),
 }
 
 impl Peek {
     pub(super) fn showing(self) -> bool {
-        matches!(self, Self::Showing(_))
+        matches!(
+            self,
+            Self::Showing(_) | Self::Auto(_) | Self::AutoClosing(_) | Self::Leaving(_)
+        )
+    }
+
+    pub(super) fn automatic(self) -> bool {
+        matches!(self, Self::Auto(_) | Self::AutoClosing(_))
     }
 
     fn sample(self, inside: bool, now: Instant) -> Self {
@@ -32,8 +46,28 @@ impl Peek {
                 Self::Hidden(None)
             }
             (Self::Showing(since), false) => Self::Showing(since.or(Some(now))),
+            (Self::Auto(_) | Self::AutoClosing(_) | Self::Leaving(_), true) => Self::Showing(None),
+            (Self::Leaving(until), false) if now >= until => Self::Hidden(None),
+            (Self::Leaving(until), false) => Self::Leaving(until),
+            (Self::Auto(until), false) if now >= until => Self::AutoClosing(now),
+            (Self::Auto(until), false) => Self::Auto(until),
+            (Self::AutoClosing(since), false) if elapsed(since, HoverAction::Close) => {
+                Self::Hidden(None)
+            }
+            (Self::AutoClosing(since), false) => Self::AutoClosing(since),
         }
     }
+}
+
+/// Where the pointer is, unless a game has hidden it to steer with the mouse.
+fn visible_pointer() -> Option<POINT> {
+    let mut info = CURSORINFO {
+        cbSize: size_of::<CURSORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: The structure states its own size and outlives the call.
+    unsafe { GetCursorInfo(&mut info) }.ok()?;
+    (info.flags == CURSOR_SHOWING).then_some(info.ptScreenPos)
 }
 
 fn at_top_edge(bounds: RECT, point: POINT, width: i32, depth: i32) -> bool {
@@ -68,15 +102,17 @@ impl Notch {
         }
         let (width, ..) = notch_dimensions(NotchMode::CompactIdle, self.dpi.get());
         let depth = ((4 * self.display_dpi.get() + 48) / 96) as i32;
-        let mut point = POINT::default();
-        // SAFETY: The stack point is valid and the HWND returned by WindowFromPoint is only compared.
-        let inside = unsafe {
-            GetCursorPos(&mut point).is_ok()
-                && (at_top_edge(self.monitor_bounds.get(), point, width, depth)
-                    || (peek.showing() && WindowFromPoint(point) == hwnd))
-        };
+        let inside = visible_pointer().is_some_and(|point| {
+            at_top_edge(self.monitor_bounds.get(), point, width, depth)
+                // SAFETY: The returned window is only compared.
+                || (peek.showing() && unsafe { WindowFromPoint(point) } == hwnd)
+        });
         let occupied = peek.showing()
-            && (self.seeking() || self.menu_open.get() || self.dragging.get() || self.holding());
+            && (self.seeking()
+                || self.volume_adjusting()
+                || self.menu_open.get()
+                || self.dragging.get()
+                || self.holding());
         self.advance_peek(hwnd, inside || occupied, Instant::now())
     }
 
@@ -87,29 +123,25 @@ impl Notch {
         match (previous.showing(), next.showing()) {
             (false, true) => {
                 self.idle_hide_pending.set(false);
-                self.change_mode(hwnd, self.panel_mode())?;
-                // A topmost fullscreen window may have moved above us while we were hidden.
-                self.place(hwnd)?;
-                self.apply_visibility(hwnd, false)
+                self.reveal(hwnd, self.panel_mode())
             }
             (true, false) => {
-                let resting = self.resting_mode();
-                // Idle peeks can shrink safely; fullscreen peeks must disappear immediately.
-                if should_animate_idle_close(
+                let resting = if matches!(previous, Peek::AutoClosing(_) | Peek::Leaving(_)) {
+                    self.concealed_mode()
+                } else {
+                    self.resting_mode()
+                };
+                // Keep an idle or covered notch visible through its closing spring.
+                if should_animate_hidden_close(
                     self.idle.get(),
-                    self.covered.get(),
+                    self.coverage.get() != Coverage::Clear,
                     self.animate.get(),
                 ) {
                     self.idle_hide_pending.set(true);
                     let same_mode = self.mode.get() == resting;
                     self.change_mode(hwnd, resting)?;
                     if same_mode {
-                        let now = Instant::now();
-                        let mut motion = self.motion.get();
-                        motion
-                            .advance(now.saturating_duration_since(self.motion_time.replace(now)));
-                        motion.retarget(resting);
-                        self.motion.set(motion);
+                        self.steer(|motion| motion.retarget(resting));
                     }
                     self.finish_idle_hide(hwnd)
                 } else {
@@ -121,18 +153,61 @@ impl Notch {
             _ => Ok(()),
         }
     }
+
+    fn reveal(&self, hwnd: HWND, mode: NotchMode) -> Result<()> {
+        self.change_mode(hwnd, mode)?;
+        if self.animate.get() {
+            if self.hidden.get() {
+                self.motion.set(NotchMotion::new(self.concealed_mode()));
+                self.motion_time.set(Instant::now());
+            }
+            self.steer(|motion| motion.retarget(mode));
+        }
+        // A topmost fullscreen window may have moved above us while we were hidden.
+        self.place(hwnd)?;
+        self.apply_visibility(hwnd, false)
+    }
+
+    fn concealed_mode(&self) -> NotchMode {
+        self.dashboard
+            .as_ref()
+            .map_or(NotchMode::Compact, |cell| cell.borrow().compact_mode())
+    }
+
+    pub(super) fn peek_notice(&self, hwnd: HWND, id: u64, now: Instant) -> Result<()> {
+        let peek = self.peek.get();
+        if self.notices_blocked()
+            || peek == Peek::Off
+            || self.auto_notice.get() == Some(id)
+            || !(self.hidden.get() || peek.automatic() || matches!(peek, Peek::Leaving(_)))
+        {
+            return Ok(());
+        }
+        self.auto_notice.set(Some(id));
+        self.peek.set(Peek::Auto(now + NOTICE_LIFETIME));
+        if self.hidden.get() {
+            self.reveal(hwnd, self.resting_mode())?;
+        }
+        Ok(())
+    }
 }
 
-fn should_animate_idle_close(idle: bool, covered: bool, animations: bool) -> bool {
-    idle && !covered && animations
+fn should_animate_hidden_close(idle: bool, covered: bool, animations: bool) -> bool {
+    animations && (idle || covered)
 }
 
 impl Notch {
-    /// Hide an idle peek after its closing spring reaches rest.
+    /// Once the closed notch is at rest, slide it into the screen edge and then hide it.
     pub(super) fn finish_idle_hide(&self, hwnd: HWND) -> Result<()> {
-        if self.idle_hide_pending.get() && !self.motion.get().moving() {
+        if !self.idle_hide_pending.get() {
+            return Ok(());
+        }
+        let motion = self.motion.get();
+        if motion.tucked() {
             self.idle_hide_pending.set(false);
             self.apply_visibility(hwnd, true)?;
+        } else if !motion.moving() {
+            self.steer(NotchMotion::tuck);
         }
         Ok(())
     }
@@ -144,11 +219,18 @@ impl Notch {
         }
         let delay = self.idle_delay();
         if self.idle.get() {
-            return if delay.is_none() {
-                self.wake(hwnd)
-            } else {
-                Ok(())
-            };
+            if delay.is_none() {
+                if self.peek.get().showing()
+                    || self.dashboard.as_ref().is_some_and(|cell| {
+                        let d = cell.borrow();
+                        d.notice.is_some() && d.paused.is_none()
+                    })
+                {
+                    return Ok(());
+                }
+                return self.wake(hwnd);
+            }
+            return Ok(());
         }
         let delay = delay.filter(|_| !self.in_use());
         if self.idle_wait.replace(delay) == delay {
@@ -218,11 +300,39 @@ mod tests {
     }
 
     #[test]
-    fn idle_peek_close_animates_only_when_safe() {
-        assert!(should_animate_idle_close(true, false, true));
-        assert!(!should_animate_idle_close(true, true, true));
-        assert!(!should_animate_idle_close(true, false, false));
-        assert!(!should_animate_idle_close(false, false, true));
+    fn temporary_notice_peek_hands_off_to_hover_then_closes() {
+        let now = Instant::now();
+        let at = |ms| now + Duration::from_millis(ms);
+        let auto = Peek::Auto(at(10_000));
+
+        assert!(auto.showing());
+        assert_eq!(auto.sample(false, at(9_999)), auto);
+        let closing = auto.sample(false, at(10_000));
+        assert_eq!(closing, Peek::AutoClosing(at(10_000)));
+        assert!(closing.showing());
+        assert_eq!(closing.sample(true, at(10_100)), Peek::Showing(None));
+        assert_eq!(closing.sample(false, at(10_399)), closing);
+        assert_eq!(closing.sample(false, at(10_400)), Peek::Hidden(None));
+    }
+
+    #[test]
+    fn covered_notch_lingers_then_leaves_unless_it_is_hovered() {
+        let now = Instant::now();
+        let at = |ms| now + Duration::from_millis(ms);
+        let leaving = Peek::Leaving(at(1_200));
+
+        assert!(leaving.showing() && !leaving.automatic());
+        assert_eq!(leaving.sample(false, at(1_199)), leaving);
+        assert_eq!(leaving.sample(false, at(1_200)), Peek::Hidden(None));
+        assert_eq!(leaving.sample(true, at(1_199)), Peek::Showing(None));
+    }
+
+    #[test]
+    fn concealed_peek_close_animates_for_idle_and_fullscreen() {
+        assert!(should_animate_hidden_close(true, false, true));
+        assert!(should_animate_hidden_close(false, true, true));
+        assert!(!should_animate_hidden_close(true, false, false));
+        assert!(!should_animate_hidden_close(false, false, true));
     }
 
     #[test]

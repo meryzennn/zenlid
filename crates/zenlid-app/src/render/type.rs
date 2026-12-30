@@ -17,6 +17,8 @@ type Key = (f32, u16, Anchor);
 pub(super) struct Type {
     factory: IDWriteFactory6,
     formats: std::cell::RefCell<Vec<(Key, IDWriteTextFormat)>>,
+    /// Pixels per DIP. Small text needs the sturdier letters drawn for its real size.
+    scale: std::cell::Cell<f32>,
 }
 
 impl Type {
@@ -25,7 +27,15 @@ impl Type {
             // SAFETY: Creates a shared factory without borrowed input.
             factory: unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? },
             formats: Default::default(),
+            scale: std::cell::Cell::new(1.0),
         })
+    }
+
+    pub(super) fn fit(&self, dpi: u32) {
+        let scale = (dpi as f32 / 96.0).min(1.0);
+        if self.scale.replace(scale) != scale {
+            self.formats.borrow_mut().clear();
+        }
     }
 
     pub(super) fn format(&self, key: Key) -> Result<IDWriteTextFormat> {
@@ -47,7 +57,7 @@ impl Type {
                     None,
                     &[
                         axis(DWRITE_FONT_AXIS_TAG_WEIGHT, f32::from(weight)),
-                        axis(DWRITE_FONT_AXIS_TAG_OPTICAL_SIZE, size),
+                        axis(DWRITE_FONT_AXIS_TAG_OPTICAL_SIZE, size * self.scale.get()),
                     ],
                     size,
                     w!("en-US"),

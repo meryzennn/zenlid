@@ -4,7 +4,8 @@ use std::time::{Duration, Instant};
 
 use crate::{ClaudeSessions, LimitAlert, LimitAlertKind, SessionNotice, timer::Alarm};
 
-const LIFETIME: Duration = Duration::from_secs(6);
+/// How long a banner stays up before it starts closing.
+pub const LIFETIME: Duration = Duration::from_secs(10);
 const QUEUE_LIMIT: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,6 +72,20 @@ impl NoticeQueue {
         self.entries.truncate(QUEUE_LIMIT);
     }
 
+    /// Acknowledge only the completion currently at the front of the queue.
+    pub fn dismiss_finished(&mut self, notice: &Notice) -> bool {
+        if matches!(notice, Notice::Session(SessionNotice::Done { .. }))
+            && self
+                .entries
+                .first()
+                .is_some_and(|entry| &entry.notice == notice)
+        {
+            self.entries.remove(0);
+            return true;
+        }
+        false
+    }
+
     pub fn deadline(&self) -> Option<Instant> {
         let entry = self.entries.first()?;
         (entry.notice.rank() != 0).then_some(entry.shown? + LIFETIME)
@@ -81,7 +96,7 @@ impl NoticeQueue {
     }
 
     /// Returns the notice to show. Permission requests stay until the host
-    /// resolves them. Others last six seconds, not counting time hovered.
+    /// resolves them. Others last ten seconds, not counting time hovered.
     pub fn current(
         &mut self,
         sessions: &ClaudeSessions,
@@ -158,6 +173,26 @@ mod tests {
     }
 
     #[test]
+    fn viewing_one_completion_keeps_the_next() {
+        let now = Instant::now();
+        let sessions = ClaudeSessions::default();
+        let mut queue = NoticeQueue::default();
+        let completion = |session| {
+            Notice::Session(SessionNotice::Done {
+                session,
+                seconds: 40,
+            })
+        };
+        let first = completion(1);
+        let next = completion(2);
+        queue.push(first.clone());
+        queue.push(next.clone());
+        assert!(queue.dismiss_finished(&first));
+        assert!(!queue.dismiss_finished(&first));
+        assert_eq!(queue.current(&sessions, now, true), Some(&next));
+    }
+
+    #[test]
     fn permission_preempts_and_stays_until_resolved() {
         let mut sessions = ClaudeSessions::default();
         let mut queue = NoticeQueue::default();
@@ -177,6 +212,8 @@ mod tests {
             queue.current(&sessions, start + 60 * second, false),
             Some(&permission)
         );
+        assert!(!queue.dismiss_finished(&done));
+        assert!(!queue.dismiss_finished(&permission));
 
         send(&mut sessions, 2, "PostToolUse", "", start + 61 * second);
         assert_eq!(
@@ -191,7 +228,11 @@ mod tests {
             queue.current(&sessions, start + 71 * second, false),
             Some(&done)
         );
-        assert_eq!(queue.deadline(), Some(start + 77 * second));
-        assert_eq!(queue.current(&sessions, start + 77 * second, false), None);
+        assert_eq!(queue.deadline(), Some(start + 81 * second));
+        assert_eq!(
+            queue.current(&sessions, start + 80 * second, false),
+            Some(&done)
+        );
+        assert_eq!(queue.current(&sessions, start + 81 * second, false), None);
     }
 }

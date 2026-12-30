@@ -47,7 +47,9 @@ fn manage(arg: &std::ffi::OsStr, host: Option<&std::ffi::OsStr>) -> std::io::Res
             .to_str()
             .and_then(Host::from_id)
             .filter(|_| arg != "version")
-            .ok_or_else(|| io::Error::other("Use codex, antigravity or omp."))?;
+            .ok_or_else(|| {
+                io::Error::other("Use codex, antigravity, omp, opencode, cursor or pi.")
+            })?;
         links::set(host, arg == "connect")?;
     } else if arg == "disconnect" {
         connection::disconnect()?;
@@ -101,6 +103,9 @@ fn passive(arg: &std::ffi::OsStr) {
         if matches!(host, Host::Codex | Host::Antigravity) {
             // Both expect an answer. An empty one changes nothing, even if the notch is closed.
             let _ = writeln!(io::stdout(), "{{}}");
+        }
+        if host == Host::Cursor {
+            let _ = writeln!(io::stdout(), r#"{{"continue":true}}"#);
         }
         let mut counter = 0_i64;
         // SAFETY: `counter` is writable for the duration of the Win32 call.

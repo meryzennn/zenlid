@@ -262,7 +262,7 @@ impl Canvas {
                             self.fill(path, COLORREF(0x0057_77d9));
                             return;
                         }
-                        Icon::Codex => {
+                        Icon::Codex | Icon::OpenCode | Icon::Cursor | Icon::Pi => {
                             self.fill(path, COLORREF(0x00ff_ffff));
                             return;
                         }

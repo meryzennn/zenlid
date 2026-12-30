@@ -118,7 +118,7 @@ Kalau CLI tidak tersedia, status sesi lokal tetap boleh tampil bila hook terbukt
 
 ## 4. Tampilan dan perilaku
 
-Tabel memakai DIP pada grid desain. Tampilan live pada setelan ukuran 100% memakai 80% dari grid ini. Skala Windows tetap diterapkan terpisah. Ukuran 125% mengembalikan ukuran grid.
+Tabel memakai DIP pada grid desain. Tampilan live pada setelan ukuran 100% memakai 80% dari grid ini. Ukuran bawaan 125% menampilkan grid penuh. Skala Windows tetap diterapkan terpisah.
 
 ### 4.1 Bentuk
 
@@ -144,14 +144,15 @@ Tabel memakai DIP pada grid desain. Tampilan live pada setelan ukuran 100% memak
 | Tertutup | Terbuka | Kursor di atas notch selama 200 ms, atau klik |
 | Terbuka | Tertutup | Kursor keluar selama 400 ms, klik di luar [UJI], atau Esc jika ada konteks input lokal [UJI] |
 | Tertutup | Kabar | Ada kabar baru |
-| Kabar | Tertutup | 6 detik tanpa kursor di atasnya. Kabar izin bertahan sampai dijawab |
-| Kabar | Terbuka | Klik badan kabar |
-| Apa saja | Tersembunyi | App layar penuh di monitor yang sama jika pengaturannya aktif |
+| Kabar | Tertutup | 10 detik tanpa kursor di atasnya. Kabar izin tetap menunggu jawaban meskipun notch tersembunyi lagi |
+| Kabar | Terbuka | Klik badan kabar. `View` menutup banner selesai sambil membuka sesi di Agents; hasil `Done` tetap tercatat |
+| Apa saja | Tersembunyi | App dimaksimalkan atau layar penuh di monitor yang sama jika pengaturannya aktif. Notch bertahan 1,2 detik, lalu menutup ke tepi atas sebelum hilang |
+| Tersembunyi | Kabar sementara | Kabar membuka notch selama 10 detik saat idle atau app dimaksimalkan, bukan saat layar penuh atau game borderless |
 | Tertutup | Tersembunyi | Tidak ada musik yang diputar, sesi aktif, permintaan atau kabar, dan notch tidak disentuh selama waktu idle pilihan |
 | Tersembunyi | Terbuka sementara | Kursor di tengah tepi atas monitor utama selama 200 ms |
 | Terbuka sementara | Tersembunyi | Kursor di luar panel dan zona tengah atas selama 400 ms, selama alasan sembunyi masih berlaku |
 | Tersembunyi karena idle | Kondisi sesuai aktivitas | Musik diputar, sesi bekerja, atau permintaan dan kabar masuk |
-| Tersembunyi | Kondisi sebelumnya | Layar penuh selesai |
+| Tersembunyi | Kondisi sebelumnya | App tidak lagi dimaksimalkan atau layar penuh |
 
 Reveal tidak mengambil fokus atau menangkap input saat tersembunyi. Overlay belum tentu terlihat di layar penuh eksklusif. Jangan menangkap Esc secara global. Jika jendela pasif tidak menerima input tersebut, pertahankan cara tutup lewat pointer. Perilaku detail ada di [spesifikasi UX](docs/UX.md).
 
@@ -193,7 +194,7 @@ Kabar baru tidak menutup panel yang sedang terbuka. Isinya masuk sebagai baris d
 
 **Halaman Agents**
 
-Header menampilkan jumlah sesi. Kartu terpilih berisi aplikasi, host bila diketahui, alias proyek, status dan waktu. Daftar stabil menyediakan pemilihan dan pin. Sembunyikan statistik yang tidak didukung. Codex menggunakan bucket masing-masing. Antigravity membedakan kelompok model dan nilai tersisa. Saat Music terbuka, tampilkan kabar tanpa memindahkan halaman.
+Header menampilkan jumlah sesi dan tombol `Limits`, yang membuka kuota 5 jam dan mingguan semua agen tersambung, termasuk yang tidak berjalan. Agen tersambung tanpa angka tetap tampil dengan keterangannya. Akun yang dilaporkan Oh My Pi tampil di bawah pemilik kuotanya sebagai `OMP account n`, dan tidak diulang bila agen aslinya sudah menampilkan akun yang sama: reset mingguan berjarak paling jauh 5 menit dan pemakaian paling jauh 5 poin. Lebih dari tujuh baris digulir. Kartu terpilih berisi aplikasi, host bila diketahui, alias proyek, status dan waktu. Daftar stabil menyediakan pemilihan dan pin. Sembunyikan statistik yang tidak didukung. Codex menggunakan bucket masing-masing. Antigravity membedakan kelompok model dan nilai tersisa. Saat Music terbuka, tampilkan kabar tanpa memindahkan halaman.
 
 **Detail untuk kartu Claude Code**
 
@@ -356,6 +357,7 @@ Hooks memanggil `zenlid-hook.exe`, dan helper itu mengirim satu pesan ke app lew
 | `StopFailure` | `failed`, simpan `error` |
 | `Interrupt` | `idle` |
 | `SessionEnd` | Sesi dihapus dari daftar |
+| Proses Codex, Antigravity, Oh My Pi, OpenCode, atau Cursor hilang setelah pernah terlihat | Semua sesi agen itu dihapus dari daftar, walau `SessionEnd` tidak terkirim. Dicek tiap 3 detik hanya selama ada sesi |
 | Lainnya | Abaikan |
 
 - Kunci sesi adalah `session_id`. Folder diambil dari nama terakhir `cwd`.
@@ -503,7 +505,7 @@ Selesai kalau ganti lagu tampil di bawah 1 detik, dan kontrol yang didukung berf
 - **Settings › Music** menyimpan pilihan tiga atau tujuh baris untuk semua lagu. Di panel Music, baris aktif berada di tengah; baris sekitarnya lebih redup. Opsi terpisah menampilkan kata yang sedang dinyanyikan di notch tertutup; baris panjang dibagi per potongan.
 - Perpindahan baris bergeser 250 ms dan pas dengan suara, meleset maksimal 200 ms.
 - Klik satu baris untuk loncat ke bagian itu, kalau app mendukung geser posisi.
-- Kontrol **Earlier** dan **Later** menggeser waktu lirik per lagu sebesar 100 ms, dengan batas ±5 detik. Zenlid menyimpan koreksi dengan fingerprint non-kriptografis di pengaturan lokal, bukan nama lagu atau teks lirik. Fingerprint bukan enkripsi dan tidak menyembunyikan lagu yang bisa ditebak.
+- **Lyrics timing** di Settings menggeser waktu semua lirik, dengan batas ±5 detik. Koreksi per lagu dari versi sebelumnya tetap dipakai. Zenlid menyimpan koreksi per lagu dengan fingerprint non-kriptografis di pengaturan lokal, bukan nama lagu atau teks lirik. Fingerprint bukan enkripsi dan tidak menyembunyikan lagu yang bisa ditebak.
 - Hanya ada lirik biasa: tampilkan sebagai teks yang bisa digulir, tanpa sorotan. Tidak ada: `No lyrics found`. Lagu instrumental: `Instrumental`.
 - Teks lirik hanya disimpan di memori untuk 32 lagu terakhir. Uji M03 untuk 10 lagu masih belum ada.
 - Kirim hanya judul, artis, album dan durasi.
@@ -594,17 +596,18 @@ OCR layar, hitung cepat dan kurs, terjemahan, Google Calendar, pengingat minum, 
 
 ## 7. Pengaturan
 
-`zenlid-settings.exe` dibuka dari ikon gir, ikon tray, atau menu klik kanan. Tata letaknya daftar halaman di kiri dan kartu di kanan. Jendela muncul dari tengah dan isi halaman bergeser masuk dari kanan; keduanya menghormati preferensi animasi Windows. Jam notch tertutup tetap tepat di tengah, dengan bobot lebih tebal; jam pada header hover mengikuti pusat area isi. Perubahan disimpan ke `config.json` dan langsung berlaku di notch tanpa restart.
+`zenlid-settings.exe` dibuka dari ikon gir, ikon tray, atau menu klik kanan. Tata letaknya daftar halaman di kiri dan kartu di kanan. Jendela muncul dari tengah dan isi halaman naik sedikit sambil memudar masuk; keduanya menghormati preferensi animasi Windows. Jam notch tertutup tetap tepat di tengah, dengan bobot lebih tebal; jam pada header hover mengikuti pusat area isi. Perubahan disimpan ke `config.json` dan langsung berlaku di notch tanpa restart.
 
 | Halaman | Isi | Versi |
 | --- | --- | --- |
-| General | Jalan saat Windows nyala, sembunyi saat layar penuh, bunyi, bahasa | v0.1 |
+| General | Jalan saat Windows nyala, sembunyi saat aplikasi dimaksimalkan atau layar penuh, bahasa | v0.1 |
+| Alerts | Kabar yang aktif, ambang limit, bunyi, volume, dan file bunyi sendiri | v0.1 |
 | Agents | Daftar host, status sambungan dan meter per host, pilihan meter ringkas global, pin dan kecepatan rotasi | v0.1 bertahap |
 | Agent setup | Persetujuan setup bersama, pemeriksaan ulang, status per host, hapus hook Zenlid | v0.1 |
 | Claude Code | Status hook, diagnostik, path CLI dan status line cadangan | v0.1 |
 | Display | Monitor, ukuran, jarak dari atas, outline kontras | v0.1 |
 | Appearance | Gaya notch atau pil, tema, warna aksen | v1.0 |
-| Tabs | Urutan dan tab yang disembunyikan | v0.5 |
+| Tabs | Urutan lewat seret atau Alt+Up/Alt+Down, dan tab yang disembunyikan | v0.5 |
 | Music and lyrics | App yang diabaikan (v0.1), jumlah baris lirik, dan lirik di notch tertutup (v0.5) | v0.1 dan v0.5 |
 | Weather | Lokasi, satuan, tampil di notch tertutup | v0.5 |
 | Prayer times | Lokasi, metode, pengingat | v1.0 |
@@ -626,8 +629,8 @@ Contoh `config.json` lintas versi. [USUL] Lirik daring awalnya mati sampai pengg
     "respect_reduced_motion": true, "show_project_names": false,
     "providers": { "codex": false, "antigravity": false, "gemini_cli": false, "copilot_cli": false }
   },
-  "general": { "start_with_windows": true, "hide_in_fullscreen": true, "hide_when_idle_minutes": 5, "sounds": true, "language": "en" },
-  "display": { "monitor": "primary", "scale": 100, "offset_top": 0, "style": "notch", "outline": true },
+  "general": { "start_with_windows": true, "hide_in_fullscreen": true, "hide_when_idle_minutes": 5, "sounds": true, "sound_volume": 100, "sound_file": null, "language": "en" },
+  "display": { "monitor": "primary", "scale": 125, "offset_top": 0, "style": "notch", "outline": true },
   "claude": {
     "enabled": true,
     "cli_path": null,

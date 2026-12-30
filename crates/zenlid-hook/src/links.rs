@@ -35,14 +35,20 @@ fn folder(host: Host) -> Option<PathBuf> {
         Host::Codex => chosen("CODEX_HOME", ".codex"),
         Host::Antigravity => home().map(|home| home.join(r".gemini\config")),
         Host::Omp => chosen("PI_CODING_AGENT_DIR", r".omp\agent"),
+        Host::OpenCode => {
+            chosen("XDG_CONFIG_HOME", ".config").map(|config| config.join("opencode"))
+        }
+        Host::Cursor => home().map(|home| home.join(".cursor")),
+        // Pi and Oh My Pi both read this variable, so only one of them can be moved with it.
+        Host::Pi => home().map(|home| home.join(r".pi\agent")),
     }
 }
 
 fn file(host: Host) -> io::Result<PathBuf> {
-    let name = if host == Host::Omp {
-        r"extensions\zenlid.js"
-    } else {
-        "hooks.json"
+    let name = match host {
+        Host::Omp | Host::Pi => r"extensions\zenlid.js",
+        Host::OpenCode => r"plugins\zenlid.js",
+        _ => "hooks.json",
     };
     folder(host)
         .map(|folder| folder.join(name))
@@ -83,7 +89,7 @@ fn is_connected(host: Host) -> bool {
         let saved = snapshot(&file(host)?)?;
         let hooks = hooks(host)?;
         io::Result::Ok(saved.is_some_and(|saved| {
-            if host == Host::Omp {
+            if host.scripted() {
                 saved.bytes == hooks.extension().as_bytes()
             } else {
                 hooks.is_connected(&saved.bytes)
@@ -230,7 +236,7 @@ pub fn set(host: Host, connect: bool) -> io::Result<()> {
         return Ok(());
     }
     let hooks = hooks(host)?;
-    if host == Host::Omp {
+    if host.scripted() {
         return extension(&path, &hooks, connect);
     }
     edit_hooks(&path, &hooks, connect)

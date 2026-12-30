@@ -2,8 +2,9 @@
 //!
 //! Only percentages and reset times are kept, never a name, an address or an account ID.
 
-use crate::{LimitWindow, Reading, agents::Host, limits::unix_seconds};
+use crate::{LimitWindow, Meter, Reading, agents::Host, limits::unix_seconds};
 use serde_json::Value;
+use std::collections::HashMap;
 
 /// One set of limits. An agent can have several, such as one per model family.
 #[derive(Clone, Debug, PartialEq)]
@@ -89,13 +90,14 @@ pub fn antigravity(answer: &Value) -> Vec<Account> {
         .collect()
 }
 
-/// The answer to `omp usage --json`. The first account of each provider is the one in use.
+/// Every valid account report from `omp usage --json`.
 #[must_use]
 pub fn omp(answer: &Value) -> Vec<Account> {
-    let mut accounts: Vec<Account> = Vec::new();
+    let mut accounts = Vec::new();
+    let mut report_numbers = HashMap::<String, usize>::new();
     for report in answer["reports"].as_array().into_iter().flatten() {
         let provider = report["provider"].as_str().unwrap_or_default();
-        if !valid_provider(provider) || accounts.iter().any(|a| a.provider == provider) {
+        if !valid_provider(provider) {
             continue;
         }
         let mut readings = Vec::new();
@@ -118,15 +120,42 @@ pub fn omp(answer: &Value) -> Vec<Account> {
             }
         }
         let at = report["fetchedAt"].as_i64().map(|ms| ms / 1000);
-        let label = match provider {
-            "anthropic" => "Claude",
-            "openai-codex" => "Codex",
-            "google-antigravity" => "Antigravity",
-            other => other,
+        let Some(mut account) = one(Host::Omp, provider, "", at, readings) else {
+            continue;
         };
-        accounts.extend(one(Host::Omp, provider, label, at, readings));
+        let number = report_numbers.entry(provider.to_owned()).or_default();
+        *number += 1;
+        account.label = format!("OMP account {number}");
+        accounts.push(account);
     }
     accounts
+}
+
+/// The agent that belongs to a provider which Oh My Pi signs in to.
+#[must_use]
+pub fn provider_host(provider: &str) -> Option<Host> {
+    match provider {
+        "anthropic" => Some(Host::Claude),
+        "openai-codex" => Some(Host::Codex),
+        "google-antigravity" => Some(Host::Antigravity),
+        _ => None,
+    }
+}
+
+/// Whether two sources describe one account. Its weekly limit starts with the first use, so
+/// another account hardly ever resets within the same minutes.
+#[must_use]
+pub fn same_account(a: &[Meter], b: &[Meter]) -> bool {
+    let week = |meters: &[Meter]| {
+        let meter = meters.iter().find(|m| m.window == LimitWindow::Weekly)?;
+        Some((meter.resets_at?, meter.used_percent))
+    };
+    week(a)
+        .zip(week(b))
+        .is_some_and(|((at, used), (other_at, other_used))| {
+            // The two readings can be some minutes apart.
+            at.abs_diff(other_at) <= 300 && (used - other_used).abs() <= 5.0
+        })
 }
 
 fn one(
@@ -210,7 +239,7 @@ mod tests {
     }
 
     #[test]
-    fn omp_keeps_shared_limits_of_the_first_account_per_provider() {
+    fn omp_keeps_every_account_report_per_provider() {
         let limit = |ms: i64, used: f64, scope: Value| {
             json!({
                 "scope": scope, "window": {"durationMs": ms, "resetsAt": 1_800_000_000_000_i64},
@@ -228,11 +257,16 @@ mod tests {
         let found = omp(&json!({"reports": [
             report("anthropic", 0.5), report("anthropic", 0.1), report("openai-codex", 1.0), report("Bad Name", 0.2)
         ]}));
-        assert_eq!(found.len(), 2);
+        assert_eq!(found.len(), 3);
         assert_eq!(percents(&found[0]), [(false, 50.0, Some(1_800_000_000))]);
+        assert_eq!(percents(&found[1]), [(false, 10.0, Some(1_800_000_000))]);
         assert_eq!(
-            (found[1].label.as_str(), found[1].at),
-            ("Codex", Some(1_799_999_000))
+            (found[0].label.as_str(), found[1].label.as_str()),
+            ("OMP account 1", "OMP account 2")
+        );
+        assert_eq!(
+            (found[2].label.as_str(), found[2].at),
+            ("OMP account 1", Some(1_799_999_000))
         );
         assert!(!format!("{found:?}").contains("example.com"));
     }

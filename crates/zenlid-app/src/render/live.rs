@@ -9,8 +9,9 @@ use super::{
 };
 use crate::{
     dashboard::{
-        AGENT_LEFT, ASIDE_Y, Action, BANNER, Control, Dashboard, LIST_TOP, LYRIC_ADJUSTMENTS,
-        LYRICS_TOP, ROW, SLIDE, TIMELINE, TRANSPORT, Words,
+        AGENT_LEFT, ASIDE_Y, Action, BANNER, Control, Dashboard, LIMITS_BUTTON, LIMITS_TOP,
+        LIST_TOP, LYRICS_TOP, ROW, SLIDE, TIMELINE, TRANSPORT, TRANSPORT_CENTER_Y, VOLUME_TRACK,
+        Words,
     },
     media::Artwork,
     runtime::unix_now,
@@ -81,6 +82,9 @@ fn agent(host: Host) -> (Icon, u32) {
         Host::Codex => (Icon::Codex, CODEX),
         Host::Antigravity => (Icon::Antigravity, ANTIGRAVITY),
         Host::Omp => (Icon::Omp, OMP),
+        Host::OpenCode => (Icon::OpenCode, OPENCODE),
+        Host::Cursor => (Icon::Cursor, CURSOR),
+        Host::Pi => (Icon::Pi, PI),
     }
 }
 
@@ -342,6 +346,8 @@ impl Renderer {
                 0 => "Shelf".into(),
                 count => format!("Shelf  ·  {count}"),
             }
+        } else if d.overview() {
+            "Limits".into()
         } else {
             format!(
                 "Agents  ·  {}{}",
@@ -360,6 +366,18 @@ impl Renderer {
             (15.0, 700, WHITE),
             Start,
         );
+        if v.page == Page::Agents
+            && d.page_enabled(Page::Agents)
+            && let Some(action) = d.limits_button()
+        {
+            let [left, right] = LIMITS_BUTTON;
+            let hot = d.fx.hover(action, v.now);
+            self.card([left, 12.0, right, 37.0], 12.5, MARK);
+            self.glow([left, 12.0, right, 37.0], hot);
+            let label = if d.overview() { "Sessions" } else { "Limits" };
+            let center = (left + right) / 2.0;
+            self.write([center, 29.0], 76.0, label, (12.0, 600, WHITE), Middle);
+        }
         if d.page_enabled(Page::Music) && !d.audio.app.is_empty() {
             let hot = d.fx.hover(Action::Page(Page::Music), v.now);
             self.glow([485.0, 5.0, 533.0, 43.0], hot);
@@ -376,7 +394,8 @@ impl Renderer {
         let entered = d.fx.entered(1, v.now);
         // SAFETY: The brush belongs to this context, and `live` restores its opacity.
         unsafe { self.brush.SetOpacity(entered) };
-        self.lower_content(d.moving_top(v.now) + 14.0 * (1.0 - entered));
+        let banner_offset = d.moving_top(v.now);
+        self.lower_content(banner_offset + 14.0 * (1.0 - entered));
         if let Some((from, start)) = d.slide {
             let t = (v.now.saturating_duration_since(start).as_secs_f32() / SLIDE.as_secs_f32())
                 .min(1.0);
@@ -398,12 +417,12 @@ impl Renderer {
         unsafe {
             self.target.PopAxisAlignedClip();
         }
-        if d.banner()
-            && let Some(notice) = &d.notice
+        if banner_offset > 0.0
+            && let Some(notice) = d.drawn_banner()
         {
             let a = announcement(d, notice);
             // The page moves out of the way while the banner drops in from the header.
-            let shown = d.moving_top(v.now) / BANNER;
+            let shown = banner_offset / BANNER;
             let y = 46.0 - 8.0 * (1.0 - shown);
             let hot = d.fx.hover(Action::Banner(d.banner_id), v.now);
             self.faded(shown, |s| {
@@ -604,10 +623,6 @@ impl Renderer {
     fn live_compact(&mut self, v: &View<'_>, d: &Dashboard) {
         let (id, frame) = d.frame(v.now);
         let row = id.and_then(|i| d.row(i));
-        let model = row
-            .and_then(|r| d.model(r.number))
-            .filter(|_| d.paused.is_none() && d.page_enabled(Page::Agents) && d.status.is_empty());
-        let mut model_in_left = false;
         let left = d.left().filter(|_| d.paused.is_none());
         let project = id
             .filter(|_| left.is_none() && d.config.agents.show_project_names)
@@ -683,14 +698,7 @@ impl Renderer {
                 self.write([x, 21.0], width, heading, (13.0, weight, color), Start);
                 x += width + 11.0;
             }
-            if let Some(model) =
-                model.filter(|model| self.fonts.measure(model, 13.0, 600).ceil() <= end - x)
-            {
-                self.faded(frame.text_alpha, |s| {
-                    s.write([x, 21.0], end - x, model, (13.0, 600, WHITE), Start);
-                });
-                model_in_left = true;
-            } else if end - x >= 81.0 && d.weather_closed(unix_now()).is_some() {
+            if end - x >= 81.0 && d.weather_closed(unix_now()).is_some() {
                 self.weather_compact(d, x, 81.0);
             } else if let Some(id) = id.filter(|_| heading.is_none()) {
                 let label = d.label(id);
@@ -716,6 +724,16 @@ impl Renderer {
             self.write([484.0, 20.5], 178.0, label, (12.0, 500, MUTED), End);
             return;
         }
+        // An agent only appears here while it has a session. Its limits stay in the panel.
+        let Some(row) = row else {
+            let center = (COMPACT_CENTER + COMPACT_TIME_DIVIDER + 500.0) / 2.0;
+            if d.weather_closed(unix_now()).is_some() {
+                self.weather_compact(d, center - 31.5, IDLE_STATUS_WIDTH);
+            } else {
+                self.write([center, 20.5], 130.0, "Idle", (13.0, 500, MUTED), Middle);
+            }
+            return;
+        };
         let count = d.working_rows().count();
         let ms = d.rotation.map(|(_, start)| {
             v.now.saturating_duration_since(start).as_secs_f32()
@@ -729,16 +747,8 @@ impl Renderer {
         } else {
             2.0
         };
-        // Without a session, the first agent with limits shows how much is left.
-        let resting = d.limit_rows().next();
-        let host = row.map_or_else(
-            || resting.map_or(d.links.first(), |(host, ..)| host),
-            |r| r.host,
-        );
-        let meters = row.map_or_else(
-            || resting.map_or(&[][..], |(_, _, meters)| meters),
-            |r| d.meters(r),
-        );
+        let host = row.host;
+        let meters = d.meters(row);
         let windows = [("5h", LimitWindow::FiveHour), ("Week", LimitWindow::Weekly)];
         let windows = match d.config.claude.right_side.as_str() {
             "weekly" => &windows[1..],
@@ -753,14 +763,13 @@ impl Renderer {
             let color = if color == WHITE { agent(host).1 } else { color };
             Some((text, color, Some(*name)))
         });
-        let (label, ink, window) = match (row, limit) {
-            (Some(r), _) if r.status == ClaudeStatus::Waiting => ("Needs you".into(), ACCENT, None),
+        let (label, ink, window) = match (row.status, limit) {
+            (ClaudeStatus::Waiting, _) => ("Needs you".into(), ACCENT, None),
             (_, Some(limit)) => limit,
-            (Some(r), None) => {
-                let (status, color) = state(r);
-                (elapsed(r).unwrap_or_else(|| status.into()), color, None)
+            (_, None) => {
+                let (status, color) = state(row);
+                (elapsed(row).unwrap_or_else(|| status.into()), color, None)
             }
-            (None, None) => ("Idle".into(), MUTED, None),
         };
         let position = d.working_rows().position(|r| Some(r.number) == id);
         let index = position
@@ -772,9 +781,7 @@ impl Renderer {
         self.faded(frame.text_alpha, |s| {
             s.orbit([325.0, 14.0], 7.0, color, running);
             s.icon(icon, [325.0, 14.0], 11.5, color, 1.0);
-            let name = model
-                .filter(|_| !model_in_left)
-                .unwrap_or_else(|| host.short());
+            let name = host.short();
             let mut end = if index.is_some() { 451.0 } else { 482.0 };
             if let Some(window) = window {
                 s.write([end, 18.0], 40.0, window, (12.0, 500, MUTED), End);
@@ -787,8 +794,9 @@ impl Renderer {
             let available = end - 337.0 - 8.0;
             let label_width = s.fonts.measure(&label, 12.0, 650);
             let name_width = (available - label_width).max(0.0);
-            if name_width > 0.0 {
-                s.write([337.0, 18.0], name_width, name, (12.0, 650, WHITE), Start);
+            let host_width = s.fonts.measure(name, 12.0, 650).ceil().min(name_width);
+            if host_width > 0.0 {
+                s.write([337.0, 18.0], host_width, name, (12.0, 650, WHITE), Start);
             }
             s.write([end, 18.0], available, &label, (12.0, 650, ink), End);
             if let Some(index) = &index {
@@ -937,15 +945,7 @@ impl Renderer {
                 self.write([518.0, y + 5.0], 64.0, &time, (12.0, 500, SOFT), End);
             }
         }
-        let count = d.list_count();
-        if count > rows {
-            let length = ROW * rows as f32 - 12.0;
-            let top = LIST_TOP + 6.0;
-            let thumb = length * rows as f32 / count as f32;
-            let y = top + length * d.offset as f32 / count as f32;
-            self.card([528.0, top, 531.0, top + length], 1.5, CARD);
-            self.card([528.0, y, 531.0, y + thumb], 1.5, MUTED);
-        }
+        self.scrollbar(d, LIST_TOP);
     }
     /// One limit with its bar and the time left, for agents without token counts.
     fn limit(&self, [x, y]: [f32; 2], meter: &Meter, now: i64) {
@@ -973,21 +973,23 @@ impl Renderer {
             self.fill_card([x, y, x + part, y + height], radius, self.ink(ink), 1.0);
         }
     }
-    /// The limits of every agent, while no session runs.
+    /// The limits of every agent, whether it runs or not.
     fn limits(&self, v: &View<'_>, d: &Dashboard) {
         let now = unix_now();
-        for (i, (host, label, meters)) in d.limit_rows().enumerate() {
-            let y = 73.0 + ROW * i as f32;
+        let rows = d.visible_rows();
+        let all = d.limit_rows();
+        for (i, row) in all.iter().skip(d.offset).take(rows).enumerate() {
+            let (host, name, label, meters) = (row.host, row.name, row.label, row.meters);
+            let y = LIMITS_TOP + 22.0 + ROW * i as f32;
             if i > 0 {
                 self.card([24.0, y - 22.0, 516.0, y - 21.0], 0.0, LINE);
             }
-            if host == Host::Claude {
+            if row.opens_usage() && d.rows.is_empty() {
                 let hot = d.fx.hover(Action::Detail(true), v.now);
                 self.glow([18.0, y - 20.0, 522.0, y + 20.0], hot);
             }
             let (icon, tone) = agent(host);
             self.icon(icon, [36.0, y], 17.0, self.ink(tone), 1.0);
-            let name = host.name();
             let find = |window| meters.iter().find(|m| m.window == window);
             let (short, week) = (find(LimitWindow::FiveHour), find(LimitWindow::Weekly));
             // The fullest limit is the one worth waiting for.
@@ -996,7 +998,13 @@ impl Renderer {
                 .chain(week)
                 .max_by(|a, b| a.used_percent.total_cmp(&b.used_percent));
             let next = fullest.and_then(|m| m.resets_at);
-            let mut detail = remaining(next, now);
+            let mut detail = if !meters.is_empty() {
+                remaining(next, now)
+            } else if host == Host::Claude && !d.limits.status.is_empty() {
+                d.limits.status.clone()
+            } else {
+                "No limits reported yet".into()
+            };
             if !label.is_empty() {
                 detail = format!("{label}  ·  {detail}");
             }
@@ -1009,6 +1017,19 @@ impl Renderer {
                 self.write([x + 118.0, y - 1.0], 60.0, &text, (13.0, 650, ink), End);
                 self.gauge([x, y + 8.0], 118.0, meter, now, 4.0);
             }
+        }
+        self.scrollbar(d, LIMITS_TOP);
+    }
+    /// Where the visible rows are in a longer list.
+    fn scrollbar(&self, d: &Dashboard, top: f32) {
+        let (count, rows) = (d.list_count(), d.visible_rows());
+        if count > rows {
+            let length = ROW * rows as f32 - 12.0;
+            let top = top + 6.0;
+            let thumb = length * rows as f32 / count as f32;
+            let y = top + length * d.offset as f32 / count as f32;
+            self.card([528.0, top, 531.0, top + length], 1.5, CARD);
+            self.card([528.0, y, 531.0, y + thumb], 1.5, MUTED);
         }
     }
     fn usage(&self, v: &View<'_>, d: &Dashboard) {
@@ -1054,7 +1075,11 @@ impl Renderer {
             self.card([24.0, 113.0, 516.0, 114.0], 0.0, LINE);
             let meters = row.map_or(&[][..], |row| d.meters(row));
             if meters.is_empty() {
-                let note = "No limits reported yet";
+                let note = if host.reports_limits() {
+                    "No limits reported yet"
+                } else {
+                    "This agent does not report account limits"
+                };
                 self.write([24.0, 141.0], 492.0, note, (12.0, 500, MUTED), Start);
             }
             for (i, meter) in meters.iter().enumerate() {
@@ -1237,22 +1262,31 @@ impl Renderer {
             let y = ASIDE_Y;
             let hot = d.fx.hover(button, v.now);
             self.glow([x - 18.0, y - 18.0, x + 18.0, y + 18.0], hot);
+            self.icon(Icon::Switch, [x, y], 19.0, self.ink(SOFT), 1.0);
+        }
+        let y = TRANSPORT_CENTER_Y;
+        if let Some((volume, volume_hot)) = d.volume_slider(v.now) {
+            self.faded(volume_hot, |s| {
+                let start = VOLUME_TRACK.start;
+                let end = VOLUME_TRACK.end;
+                let x = start + (end - start) * volume;
+                s.card([start, y - 2.5, end, y + 2.5], 2.5, LINE);
+                if volume > 0.0 {
+                    s.card([start, y - 2.5, x, y + 2.5], 2.5, MUSIC);
+                }
+                s.card([x - 4.5, y - 4.5, x + 4.5, y + 4.5], 4.5, WHITE);
+            });
+        }
+        for (button, x) in d.music_buttons() {
+            let hot = d.fx.hover(button, v.now);
+            self.glow([x - 18.0, y - 20.0, x + 18.0, y + 20.0], hot);
             let (icon, ink) = match button {
                 Action::Lyrics if d.config.audio.online_lyrics => (Icon::Lyrics, MUSIC),
                 Action::Lyrics => (Icon::Lyrics, SOFT),
-                Action::Player(_, Control::Cycle) => (Icon::Switch, SOFT),
                 _ if m.muted => (Icon::Muted, MUSIC),
                 _ => (Icon::Speaker, SOFT),
             };
             self.icon(icon, [x, y], 19.0, self.ink(ink), 1.0);
-            if button == Action::Player(m.generation, Control::Mute)
-                && let Some(volume) = m.volume
-            {
-                self.faded(hot, |s| {
-                    let level = format!("{:.0}%", volume * 100.0);
-                    s.write([x, y + 31.0], 40.0, &level, (11.0, 500, SOFT), Middle);
-                });
-            }
         }
         if let Some(end) = m.seek_duration() {
             let pos = d.seek.unwrap_or_else(|| m.position(v.now)).clamp(0.0, end);
@@ -1297,10 +1331,10 @@ impl Renderer {
             if control == Control::Toggle {
                 let r = if down { 20.5 } else { 22.0 + 0.8 * hot };
                 let fill = off.unwrap_or(WHITE);
-                self.card_alpha([x - r, 193.0 - r, x + r, 193.0 + r], r, fill, alpha);
+                self.card_alpha([x - r, y - r, x + r, y + r], r, fill, alpha);
                 let ink = self.contrast.map_or(0, |c| c.background);
                 let icon = if m.playing { Icon::Pause } else { Icon::Play };
-                self.icon(icon, [x, 193.0], 19.0, ink, 1.0);
+                self.icon(icon, [x, y], 19.0, ink, 1.0);
                 continue;
             }
             let (icon, active, size, rest) = match control {
@@ -1312,13 +1346,13 @@ impl Renderer {
                     repeat => (Icon::Repeat, repeat == Some("All"), 18.0, MUTED),
                 },
             };
-            self.glow([x - 20.0, 173.0, x + 20.0, 213.0], hot);
+            self.glow([x - 20.0, y - 20.0, x + 20.0, y + 20.0], hot);
             let ink = self.ink(off.unwrap_or(if active { MUSIC } else { rest }));
             let size = size - if down { 2.0 } else { 0.0 };
-            self.icon(icon, [x, 193.0], size, ink, alpha);
+            self.icon(icon, [x, y], size, ink, alpha);
             if active {
                 // The mode stays readable without its color.
-                self.card([x - 1.5, 207.0, x + 1.5, 210.0], 1.5, MUSIC);
+                self.card([x - 1.5, y + 14.0, x + 1.5, y + 17.0], 1.5, MUSIC);
             }
         }
         if d.config.audio.online_lyrics {
@@ -1326,28 +1360,6 @@ impl Renderer {
         }
     }
     fn words(&self, v: &View<'_>, d: &Dashboard) {
-        if matches!(d.words, Words::Found(Lyrics::Synced(_))) {
-            for (action, bounds @ [left, top, right, _], label) in LYRIC_ADJUSTMENTS {
-                let hot = d.fx.hover(action, v.now);
-                self.glow(bounds, hot);
-                self.write(
-                    [(left + right) / 2.0, top + 15.0],
-                    right - left,
-                    label,
-                    (12.0, 600, mix(SOFT, WHITE, hot)),
-                    Middle,
-                );
-            }
-            let offset = d.lyrics_offset_ms;
-            let label;
-            let text = if offset == 0 {
-                "Offset: 0 ms"
-            } else {
-                label = format!("Offset: {offset:+} ms");
-                &label
-            };
-            self.write([270.0, 129.0], 104.0, text, (12.0, 500, SOFT), Middle);
-        }
         let rows = d.lyric_rows();
         let height = d.lyric_row_height();
         let (size, baseline): (f32, f32) = if d.config.audio.lyrics_expanded {
@@ -1359,11 +1371,24 @@ impl Renderer {
         let note = match (&d.track, &d.words) {
             (None, _) if !d.unknown => "Waiting for the player…",
             (None, _) => "No lyrics for this source",
-            (_, Words::Searching) => "Looking on LRCLIB.net…",
+            (_, Words::Searching) => {
+                let text = "Loading…";
+                // The ring takes 19 DIP in front of the text.
+                let half = (self.fonts.measure(text, 13.0, 600) + 19.0) / 2.0;
+                self.status([270.0 + half, LYRICS_TOP], text, 13.0, SOFT, true);
+                return;
+            }
             (_, Words::Offline) => "Lyrics unavailable. Zenlid will try again.",
             (_, Words::Found(Lyrics::Missing)) => "No lyrics found",
             (_, Words::Found(Lyrics::Instrumental)) => "Instrumental",
             (_, Words::Found(Lyrics::Plain(lines))) => {
+                self.write(
+                    [270.0, 129.0],
+                    190.0,
+                    "Unsynced · scroll manually",
+                    (12.0, 500, MUTED),
+                    Middle,
+                );
                 let visible = lines.iter().skip(d.words_offset).take(rows);
                 for (row, line) in visible.enumerate() {
                     self.write(
@@ -1394,7 +1419,9 @@ impl Renderer {
                     let text = lines[index].text.as_str();
                     let current = active == Some(index);
                     if current && !text.is_empty() {
-                        self.faded(0.8 + 0.2 * d.fx.line(v.now), |s| {
+                        let progress = d.fx.line(v.now);
+                        let at = [at[0], at[1] + 8.0 * (1.0 - progress)];
+                        self.faded(0.35 + 0.65 * progress, |s| {
                             s.sweep(d, v.now, 0..text.len(), at, 480.0, (size, 650), Middle);
                         });
                     } else {
@@ -1409,11 +1436,18 @@ impl Renderer {
                         self.write(at, 480.0, text, (size, weight, ink), Middle);
                     }
                 }
+                if lines.len() > rows {
+                    let track = height * rows as f32 - 8.0;
+                    let thumb = (track * rows as f32 / lines.len() as f32).max(12.0);
+                    let last = lines.len() - rows;
+                    let first = d.synced_index(0, lines.len()).unwrap_or(0).min(last);
+                    let top = LYRICS_TOP + 4.0 + (track - thumb) * first as f32 / last as f32;
+                    self.card([513.0, top, 516.0, top + thumb], 1.5, LINE);
+                }
                 return;
             }
         };
-        let y = if d.wordless() { 244.0 } else { base(rows / 2) };
-        self.write([270.0, y], 480.0, note, (13.0, 500, MUTED), Middle);
+        self.write([270.0, LYRICS_TOP], 480.0, note, (13.0, 500, MUTED), Middle);
     }
     /// Writes the line being sung. The color follows the singer from left to right.
     #[expect(clippy::too_many_arguments, reason = "the same parts as `write`")]

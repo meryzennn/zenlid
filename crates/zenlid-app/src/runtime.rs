@@ -4,6 +4,7 @@ use crate::{
     files::{self, Inspect, Look},
     lyrics,
     media::{Media, MediaCommand, MediaSnapshot},
+    presence::Presence,
     quota::{Quota, QuotaCommand, QuotaUpdate},
     system,
     transcripts::{Transcripts, UsageSnapshot},
@@ -11,25 +12,17 @@ use crate::{
 };
 use std::{
     fs,
-    sync::{
-        LazyLock,
-        mpsc::{self, Receiver, SyncSender},
-    },
+    sync::mpsc::{self, Receiver, SyncSender},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use windows::{
-    Win32::{
-        Foundation::{HWND, LPARAM, WPARAM},
-        Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC, SND_MEMORY, SND_NODEFAULT},
-        UI::WindowsAndMessaging::{PostMessageW, WM_APP},
-    },
-    core::{PCWSTR, w},
+use windows::Win32::{
+    Foundation::{HWND, LPARAM, WPARAM},
+    UI::WindowsAndMessaging::{PostMessageW, WM_APP},
 };
 use zenlid_core::{
     agents::Links,
-    chime,
-    config::{Config, LYRICS_OFFSET_CAPACITY},
+    config::Config,
     lyrics::{Lyrics, Track},
     system::Sample,
     timer::Timer,
@@ -38,6 +31,7 @@ use zenlid_core::{
 use zenlid_hook::{
     config, connection, links,
     pipe::{Listener, LiveChannel, LiveEvent},
+    sound::{self, Sound},
 };
 
 pub const DATA: u32 = WM_APP + 19;
@@ -56,7 +50,6 @@ pub enum Command {
     Media(u64, MediaCommand),
     Lyrics(Track),
     ShowLyrics(bool),
-    LyricsOffset(u64, i16),
     /// The length of a focus session.
     FocusMinutes(u32),
     Diagnostics(Diagnostics),
@@ -67,6 +60,8 @@ pub enum Command {
     Reveal(String),
     /// Read the PC while the System page is visible.
     Watch(bool),
+    /// The agents that have sessions on the notch.
+    Present(Links),
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -99,6 +94,8 @@ pub fn unix_ms() -> i64 {
 pub enum Change {
     Config(Box<Config>, Links, &'static str),
     Hook(LiveEvent, Instant),
+    /// These agents are no longer running.
+    Exited(Links),
     Limits(QuotaUpdate),
     Accounts(Vec<Gauges>),
     Usage(UsageSnapshot),
@@ -208,6 +205,7 @@ fn run(rx: Receiver<Command>, out: Publisher) {
     let mut _monitor = None;
     let mut forecasts = None;
     let mut words = None;
+    let mut presence = Presence::default();
     let mut active = false;
     let mut selection = (None::<String>, None);
     let path = config::path().ok();
@@ -232,6 +230,9 @@ fn run(rx: Receiver<Command>, out: Publisher) {
             let next = stamp();
             reload |= modified != Some(next);
             modified = Some(next);
+            if let Some(gone) = presence.exited() {
+                out.post(Change::Exited(gone));
+            }
             check = Instant::now() + Duration::from_secs(3);
         }
         if reload {
@@ -423,26 +424,14 @@ fn run(rx: Receiver<Command>, out: Publisher) {
                     out.post(Change::Error("Cannot open Zenlid Settings"));
                 }
             }
-            Command::Sound => {
-                // SAFETY: This system sound alias is static and needs no caller-owned audio buffer.
-                unsafe {
-                    let _ = PlaySoundW(
-                        w!("SystemNotification"),
-                        None,
-                        SND_ALIAS | SND_ASYNC | SND_NODEFAULT,
-                    );
-                }
-            }
-            Command::Chime => {
-                // Windows keeps reading this after the call returns, so it is never freed.
-                static SOUND: LazyLock<Vec<u8>> = LazyLock::new(chime::timer);
-                // SAFETY: SND_MEMORY takes a complete WAV file, and this one lives in a static.
-                unsafe {
-                    let _ = PlaySoundW(
-                        PCWSTR(SOUND.as_ptr().cast()),
-                        None,
-                        SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
-                    );
+            Command::Sound | Command::Chime => {
+                if let Some(cfg) = &previous {
+                    let sound = if matches!(cmd, Command::Chime) {
+                        Sound::Timer
+                    } else {
+                        Sound::Alert(cfg.general.sound_file.clone())
+                    };
+                    sound::play(sound, cfg.general.sound_volume);
                 }
             }
             Command::ClockChanged => {
@@ -486,18 +475,6 @@ fn run(rx: Receiver<Command>, out: Publisher) {
             }
             Command::ShowLyrics(on) => {
                 change(|cfg| cfg.audio.online_lyrics = on);
-                reload = true;
-            }
-            Command::LyricsOffset(fingerprint, offset) => {
-                change(|cfg| {
-                    let key = format!("{fingerprint:016x}");
-                    let offsets = &mut cfg.audio.lyrics_offsets;
-                    offsets.retain(|(known, _)| known != &key);
-                    if offset != 0 {
-                        offsets.insert(0, (key, offset));
-                        offsets.truncate(LYRICS_OFFSET_CAPACITY);
-                    }
-                });
                 reload = true;
             }
             Command::FocusMinutes(minutes) => {
@@ -551,6 +528,12 @@ fn run(rx: Receiver<Command>, out: Publisher) {
             Command::Inspect(items) => {
                 let p = out.clone();
                 files::inspect(items, art, move |id, look| p.post(Change::Look(id, look)));
+            }
+            Command::Present(hosts) => {
+                presence.watch(hosts);
+                if let Some(gone) = presence.exited() {
+                    out.post(Change::Exited(gone));
+                }
             }
             Command::Open(path) => files::open(path),
             Command::Reveal(path) => files::reveal(&path),

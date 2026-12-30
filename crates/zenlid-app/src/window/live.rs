@@ -5,7 +5,7 @@ use crate::{
     quota::QuotaCommand,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
-use zenlid_core::timer::{Alarm, Mode};
+use zenlid_core::timer::Mode;
 
 const BENCHMARK: PCWSTR = w!("Zenlid.Benchmark");
 
@@ -17,7 +17,7 @@ impl Preview {
         )
     }
     pub(super) fn fixed(self) -> bool {
-        self == Self::Idle || self.benchmark()
+        matches!(self, Self::Idle | Self::Music) || self.benchmark()
     }
 }
 impl Notch {
@@ -30,7 +30,7 @@ impl Notch {
         let Some(cell) = &self.dashboard else {
             return Ok(());
         };
-        let layout = {
+        let (layout, notice) = {
             let mut d = cell.borrow_mut();
             let old = (
                 d.config.display.scale,
@@ -49,13 +49,22 @@ impl Notch {
                 self.tracking_mouse.get() || !self.listening.get(),
                 self.animate.get() && !self.hidden.get(),
             );
-            old != (
-                d.config.display.scale,
-                d.config.display.offset_top,
-                d.pill(),
-                d.config.general.hide_in_fullscreen,
+            let notice = (d.notice.is_some() && d.paused.is_none()).then_some(d.banner_id);
+            (
+                old != (
+                    d.config.display.scale,
+                    d.config.display.offset_top,
+                    d.pill(),
+                    d.config.general.hide_in_fullscreen,
+                ),
+                notice,
             )
         };
+        if let Some(id) = notice {
+            self.peek_notice(hwnd, id, Instant::now())?;
+        } else {
+            self.auto_notice.set(None);
+        }
         let target = if self.mode.get().is_panel() {
             self.panel_mode()
         } else {
@@ -185,6 +194,7 @@ impl Notch {
         match action {
             Action::Page(page) | Action::Turn(page) => return self.navigate(hwnd, page),
             Action::Detail(detail) => cell.borrow_mut().show_detail(detail, Instant::now()),
+            Action::Limits(all) => cell.borrow_mut().show_limits(all, Instant::now()),
             Action::Open(id) => {
                 if let Some(id) = id {
                     let mut d = cell.borrow_mut();
@@ -196,34 +206,15 @@ impl Notch {
                 return self.navigate(hwnd, Page::Agents);
             }
             Action::Banner(id) => {
-                let page = {
-                    let mut d = cell.borrow_mut();
-                    if id != d.banner_id {
-                        return Ok(());
+                let now = Instant::now();
+                let page = cell.borrow_mut().view_banner(id, now);
+                if let Some(page) = page {
+                    if self.peek.get().automatic() {
+                        self.advance_peek(hwnd, true, now)?;
                     }
-                    d.offset = 0;
-                    d.show_detail(false, Instant::now());
-                    if let Some(zenlid_core::Notice::Session(n)) = d.notice.as_ref() {
-                        let session = match *n {
-                            zenlid_core::SessionNotice::Permission { session, .. }
-                            | zenlid_core::SessionNotice::Done { session, .. }
-                            | zenlid_core::SessionNotice::Failed { session } => session,
-                        };
-                        if d.row(session).is_some() {
-                            d.front = Some(session);
-                        }
-                    }
-                    if let Some(zenlid_core::Notice::Timer(alarm)) = d.notice {
-                        // The button of a finished phase starts the next one.
-                        if !matches!(alarm, Alarm::Countdown(_)) && !d.timer.clock().active() {
-                            d.timer_control(TimerControl::Toggle);
-                        }
-                        Page::Timer
-                    } else {
-                        Page::Agents
-                    }
-                };
-                return self.navigate(hwnd, page);
+                    return self.navigate(hwnd, page);
+                }
+                return Ok(());
             }
             Action::Timer(control) => cell.borrow_mut().timer_control(control),
             Action::Span(span) => cell.borrow_mut().show_span(span, Instant::now()),
@@ -237,10 +228,9 @@ impl Notch {
             Action::Settings => self.send(Command::Settings),
             Action::Lyrics => cell.borrow_mut().toggle_lyrics(),
             Action::Line(g, line) => cell.borrow().sing_from(g, line),
-            Action::LyricsOffset(change_ms) => {
-                cell.borrow_mut().adjust_lyrics_offset(change_ms);
-            }
+
             Action::Player(g, c) => cell.borrow().player(g, c),
+            Action::Volume => {}
         }
         self.update_live(hwnd, false)
     }
@@ -250,8 +240,11 @@ impl Notch {
             Some((Target::Live(Action::Player(_, Control::Seek)), _))
         )
     }
+    pub(super) fn volume_adjusting(&self) -> bool {
+        matches!(self.pressed.get(), Some((Target::Live(Action::Volume), _)))
+    }
     pub(super) fn press_live(&self, hwnd: HWND, l: LPARAM) -> Result<()> {
-        if self.seeking() {
+        if self.seeking() || self.volume_adjusting() {
             // SAFETY: Capture is scoped to a pointer drag on our own live window.
             unsafe {
                 let _ = SetCapture(hwnd);
@@ -276,6 +269,20 @@ impl Notch {
             {
                 d.send(Command::Media(g, MediaCommand::Seek(seconds)));
             }
+        }
+        // SAFETY: The press has ended and no state is borrowed across capture notifications.
+        unsafe {
+            let _ = ReleaseCapture();
+        }
+        self.refresh_hover(hwnd, pointer_inside(hwnd));
+        self.update_live(hwnd, false)
+    }
+
+    pub(super) fn release_volume(&self, hwnd: HWND, l: LPARAM) -> Result<()> {
+        self.live_pointer(hwnd, l)?;
+        self.pressed.set(None);
+        if let Some(cell) = &self.dashboard {
+            cell.borrow_mut().volume_drag = None;
         }
         // SAFETY: The press has ended and no state is borrowed across capture notifications.
         unsafe {
@@ -317,6 +324,9 @@ impl Notch {
                 f64::from(((x - TIMELINE.start) / (TIMELINE.end - TIMELINE.start)).clamp(0.0, 1.0))
                     * end,
             );
+            repaint = true;
+        } else if self.volume_adjusting() && d.audio.volume.is_some() {
+            d.set_volume_from_x(x);
             repaint = true;
         }
         drop(d);
@@ -380,7 +390,7 @@ impl Notch {
             }
             WheelTarget::ClaudePages => cell.borrow_mut().list_step(steps),
             WheelTarget::Timer => cell.borrow_mut().timer_control(TimerControl::Step(-steps)),
-            WheelTarget::Words => cell.borrow_mut().words_scroll(steps),
+            WheelTarget::Words => cell.borrow_mut().words_scroll(steps.saturating_neg(), now),
             WheelTarget::Shelf => cell.borrow_mut().shelf_scroll(steps),
             WheelTarget::Sessions => cell.borrow_mut().step(steps, now, false),
             WheelTarget::Tabs => {

@@ -73,7 +73,7 @@ Contoh uji sintetis, posisi 2,0 detik dilaporkan 0,2 detik lalu dengan kecepatan
 
 ### Presentasi
 
-Pilih tiga atau tujuh baris di **Settings › Music**. Pilihan tetap berlaku saat lagu berubah. Teks aktif tegas dan memakai baris tengah yang stabil. Awal penanda aktif mengikuti timestamp tanpa menunggu animasi selesai. **Earlier** memajukan lirik; **Later** menundanya. Klik baris hanya meminta seek jika pemutar mendukung dan posisi valid. Teks tanpa timestamp dapat digulir, tetapi tidak disorot berdasarkan waktu.
+Pilih tiga atau tujuh baris di **Settings › Music**. Pilihan tetap berlaku saat lagu berubah. Atur **Default offset (ms)** di halaman yang sama: nilai negatif memajukan sorotan, nilai positif menundanya. Koreksi per rekaman yang sudah tersimpan tetap berlaku. Baris tersinkron bergerak dan memudar saat berganti; awal sorotan tetap mengikuti timestamp tanpa menunggu animasi. Klik baris hanya meminta seek jika pemutar mendukung dan posisi valid. Teks tanpa timestamp tidak punya waktu acuan, jadi tidak dapat disorot atau disinkronkan.
 
 ### Perbandingan aplikasi notch · 29 Desember 2026
 

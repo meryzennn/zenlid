@@ -33,15 +33,54 @@ Keep `zenlid.exe`, `zenlid-settings.exe`, and `zenlid-hook.exe` together in `tar
 .\target\x86_64-pc-windows-msvc\release\zenlid.exe
 ```
 
-Click the Zenlid icon in the system tray to open **Settings**. Right-click the tray icon or the notch for **Settings**, **Pause for 1 hour**, or **Quit**. Windows may place the tray icon in the hidden icons menu (`^`). Click the left side for Windows media and the right side for Agents. Under **Tabs** in Settings, change the order of the pages or turn off the ones you do not use, which also stops their background work. The **Timer** tab has three modes. **Focus** alternates focus sessions with breaks and counts what you finish today. Pick 15, 25, 45 or 60 minutes there, or any length in Settings. The arrow repeats the current session, and a second click starts the round over. **Stopwatch** counts up. **Timer** takes 1, 5, 10 or 30 minutes, or any length from the buttons or the wheel. Under **Display**, **Minimal notch** shrinks the closed notch while nothing plays, and **Date & time** hides its clock. With a timer, the closed notch shows the time left, or a thin line at the bottom while a player has the left side. A running timer survives a restart and alerts you when it ends. Turn on **Show lyrics** under **Music** in Settings to follow the words below the player. The color follows each word. This sends the title, artist, album and length of each song to [LRCLIB](https://lrclib.net). Click a line to jump to it. The speech bubble on the Music page turns lyrics on or off too. Drag files or folders to the top center of the screen to keep them on the **Shelf**. Drag an item out to copy it, or hold Shift to move it. Double-click opens it and right-click shows more actions. The shelf only remembers where files are, so removing an item never deletes the file. The **System** tab shows CPU, memory, GPU and disk with a graph of the last minute. It measures only while the page is open. Click a card with the switch icon to see another GPU or drive. **Weather** is off until you turn it on in Settings and pick a city, enter coordinates or allow Windows location. It then asks [Open-Meteo.com](https://open-meteo.com/) for the forecast twice an hour, with the position rounded to about 1 km. The city search uses the same service. Weather data is licensed under CC BY 4.0, and the free service is for non-commercial use. Music uses Windows media controls and local artwork. Click the app name to switch players. Drag the timeline to seek. Click the speaker icon to mute, or roll the wheel over it for per-app volume. Unsupported controls are hidden or dimmed.
+Click the Zenlid icon in the system tray to open **Settings**. Right-click the tray icon or the notch for **Settings**, **Pause for 1 hour**, or **Quit**. Windows may place the tray icon in the hidden icons menu (`^`).
 
-Choose **3 or 7 lyric lines** in **Settings › Music**. On the Music panel, **Earlier** and **Later** adjust the current song’s lyric timing by 0.1 seconds per click. Lyrics without timestamps can be scrolled, but do not follow playback.
+Hover over the notch to open it. Click the left side for Music and the right side for Agents, or use the dots at the bottom to switch pages.
 
-In **Settings › Agent setup**, select **Enable auto setup** once. Zenlid installs passive hooks for detected Claude Code, Codex, Antigravity and Oh My Pi profiles, and checks again at startup. **Scan again** finds newly initialized profiles without restarting Zenlid. Restart agents that were open during setup. In Codex, use `/hooks` to review and trust Zenlid; the app does not grant trust for you.
+| Page | What it does |
+| --- | --- |
+| **Agents** | Shows what each coding agent is doing. **Limits** lists the 5-hour and weekly limits of every account. |
+| **Music** | Controls what Windows is playing, with artwork, seeking, per-app volume and synchronized lyrics. |
+| **Timer** | **Focus** alternates sessions with breaks, **Stopwatch** counts up, and **Timer** counts down. |
+| **Shelf** | Keeps files that you drag to the top center of the screen. |
+| **System** | Shows CPU, memory, GPU and disk with a graph of the last minute. |
+| **Weather** | Shows the forecast for a place that you choose. |
+
+In **Settings › Tabs**, drag the pages into the order you want. With the keyboard, select one and press Alt+Up or Alt+Down. Turning a page off also stops its background work.
+
+### Music and lyrics
+
+Click the app name to switch players and drag the timeline to seek. Click the speaker to mute, or roll the wheel over it for the volume of that app. Unsupported controls are hidden or dimmed.
+
+Turn on **Show lyrics** in **Settings › Music** to follow the words below the player, or click the speech bubble on the Music page. This sends the title, artist, album and length of each song to [LRCLIB](https://lrclib.net). Click a line to jump to it. Choose 3 or 7 lines, and use **Lyrics timing** if the words run early or late. Lyrics without timestamps can be scrolled, but do not follow playback.
+
+### Timer
+
+Pick 15, 25, 45 or 60 minutes for **Focus**, or any length in Settings. The arrow repeats the current session, and a second click starts the round over. **Timer** takes 1, 5, 10 or 30 minutes, or any length from the buttons or the wheel. The closed notch shows the time left, or a thin line at the bottom while a player has the left side. A running timer survives a restart and alerts you when it ends.
+
+### Shelf, System and Weather
+
+Drag an item out of the shelf to copy it, or hold Shift to move it. Double-click opens it and right-click shows more actions. The shelf only remembers where files are, so removing an item never deletes the file.
+
+System measures only while its page is open. Click a card with the switch icon to see another GPU or drive.
+
+Weather needs a city, coordinates or Windows location from Settings. It then asks [Open-Meteo.com](https://open-meteo.com/) for the forecast twice an hour, with the position rounded to about 1 km. The city search uses the same service. Weather data is licensed under CC BY 4.0, and the free service is for non-commercial use.
+
+### Alerts and sounds
+
+**Settings › Alerts** decides what may interrupt you: permission requests, finished or failed work, and usage limits. Set the **Volume** for alerts and the timer there. **Choose…** replaces the Windows alert sound with your own MP3, WAV or WMA file. Alerts play up to 10 seconds of it. The timer keeps its own tone. If the file is moved or cannot be played, you hear the Windows sound again.
+
+### Size and appearance
+
+**Settings › Display** changes the size of the notch and its distance from the top. If the text is hard to read, raise **Size** to 110–125%. **Minimal notch** shrinks the closed notch while nothing plays, and **Date & time** hides its clock.
+
+### Connect your agents
+
+In **Settings › Agent setup**, select **Enable auto setup** once. Zenlid installs passive hooks for detected Claude Code, Codex, Antigravity, Oh My Pi, OpenCode (1 and 2), Cursor and Pi profiles, and checks again at startup. **Scan again** finds newly initialized profiles without restarting Zenlid. Restart agents that were open during setup. In Codex, use `/hooks` to review and trust Zenlid; the app does not grant trust for you.
 
 **Remove Zenlid hooks** turns off automatic setup and removes matching Zenlid handlers. Foreign hooks and third-party status lines are preserved. `zenlid-hook.exe connect` and `disconnect` remain available for isolated testing with `CLAUDE_CONFIG_DIR`. Usage refreshes through each agent’s own command; token totals and API cost are Claude Code only.
 
-Answer requests in the agent itself. With one session, Agents opens its usage. With several, select a session and click the front card for its usage. Hover over a column for details. API-price estimates are not subscription charges; `+` means incomplete pricing. Missing data is not zero. Project names are hidden by default.
+Answer requests in the agent itself. **Limits** in the header of Agents lists the 5-hour and weekly limits of every connected agent, whether it runs or not. Oh My Pi signs in to accounts of other providers, so its accounts appear under their owner as **OMP account 1**, **2** and so on. An account that Claude Code or Codex already shows is not repeated. Scroll when there are more than seven. OpenCode, Cursor and Pi report activity, but have no command for account limits. Cursor does not tell when it waits for an approval. With one session, Agents opens its usage. With several, select a session and click the front card for its usage. Hover over a column for details. API-price estimates are not subscription charges; `+` means incomplete pricing. Missing data is not zero. Project names are hidden by default.
 
 ## Run the native demo
 
@@ -77,7 +116,7 @@ Scroll over the compact demo card or the cards in **Agents** to cycle sessions i
 
 Clicking during a rotation selects the card whose text was visible when you pressed the mouse button. If both labels were hidden, the panel shows **Choose a session** instead. Releasing over a different control cancels the click.
 
-The notch follows the main display selected in Windows and shrinks to a clock and status when idle. With **Hide in full screen** on, the notch hides behind a fullscreen app. Hold the pointer at the top center to reveal it without changing focus; move away to hide it again. The notch also hides after 5 minutes without playing music, active agents or alerts, and returns on new activity. Change the delay or turn it off with **Hide when idle** in Settings. Windows display power-off always hides the notch. Exclusive fullscreen may prevent the overlay from appearing. Pending notices stay queued when hidden.
+The notch follows the main display selected in Windows and shrinks to a clock and status when idle. With **Hide when maximized or full-screen** on, the notch stays for about a second after an app covers the screen, then slides away. Hold the pointer at the top center to reveal it without changing focus; move away to hide it again. The notch also hides after 5 minutes without playing music, active agents or alerts, and returns on new activity. Change the delay or turn it off with **Hide when idle** in Settings. Windows display power-off always hides the notch. Exclusive fullscreen may prevent the overlay from appearing. Pending notices stay queued when hidden.
 
 After the PC wakes, the notch checks the main display again. It stays hidden if the display is still off. When it returns, it shows the oldest pending request or the compact notch; the last tab is still available when you reopen the panel.
 

@@ -18,9 +18,9 @@ fn bell(frequency: f32, t: f32) -> f32 {
     attack * (partial(1.0, 1.0, 0.35) + partial(2.0, 0.35, 0.18) + partial(3.0, 0.12, 0.09))
 }
 
-/// Three rising notes, played twice, as a mono 16-bit WAV file.
+/// Three rising notes, played twice, as a mono 16-bit WAV file. The volume goes up to 1.
 #[must_use]
-pub fn timer() -> Vec<u8> {
+pub fn timer(volume: f32) -> Vec<u8> {
     let count = (SECONDS * RATE as f32) as u32;
     let samples: Vec<f32> = (0..count)
         .map(|i| {
@@ -39,7 +39,7 @@ pub fn timer() -> Vec<u8> {
         })
         .collect();
     let loudest = samples.iter().fold(0.0, |max: f32, s| max.max(s.abs()));
-    let scale = PEAK * f32::from(i16::MAX) / loudest;
+    let scale = volume * PEAK * f32::from(i16::MAX) / loudest;
 
     let bytes = count * 2;
     let mut wav = Vec::with_capacity(44 + bytes as usize);
@@ -67,7 +67,7 @@ mod tests {
 
     #[test]
     fn timer_sound_is_a_complete_file_without_clipping_or_clicks() {
-        let wav = timer();
+        let wav = timer(1.0);
         let size = |at: usize| u32::from_le_bytes(wav[at..at + 4].try_into().unwrap()) as usize;
         assert_eq!((&wav[..4], &wav[8..16]), (&b"RIFF"[..], &b"WAVEfmt "[..]));
         assert_eq!((size(4), size(40)), (wav.len() - 8, wav.len() - 44));

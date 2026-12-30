@@ -18,14 +18,15 @@ use std::{
 use zenlid_core::{
     CARD_TRANSITION_MS, ClaudeRow, ClaudeSessions, ClaudeSnapshot, ClaudeStatus, LimitAlertKind,
     LimitWindow, Meter, NotchMode, Notice, NoticeQueue, SessionNotice,
+    accounts::{provider_host, same_account},
     agents::{Host, Links},
     card_frame,
-    config::{Config, LYRICS_OFFSET_CAPACITY, LYRICS_OFFSET_LIMIT_MS},
+    config::{Config, LYRICS_OFFSET_LIMIT_MS},
     lyrics::{self, Lyrics, Track},
     pomodoro::Phase,
     shelf::Shelf,
     system::{Part, System},
-    timer::{FOCUS_PRESETS, Mode, PRESETS, Timer},
+    timer::{Alarm, FOCUS_PRESETS, Mode, PRESETS, Timer},
     weather::Forecast,
 };
 use zenlid_hook::pipe::LiveEvent;
@@ -37,6 +38,8 @@ pub enum Action {
     Turn(Page),
     Open(Option<u64>),
     Detail(bool),
+    /// Show the limits of every agent, or go back to the sessions.
+    Limits(bool),
     Banner(u64),
     Pin(u64),
     Select(u64),
@@ -46,10 +49,10 @@ pub enum Action {
     Player(u64, Control),
     /// Turn lyrics on or off.
     Lyrics,
+    /// Adjust the current player's volume.
+    Volume,
     /// Play from a line of the lyrics.
     Line(u64, usize),
-    /// Adjust the current recording's lyric timing by 100 ms.
-    LyricsOffset(i16),
     Timer(TimerControl),
     Shelf(ShelfAction),
     /// Show another GPU or drive.
@@ -104,11 +107,11 @@ pub enum Control {
 
 /// Transport buttons with their horizontal centers.
 pub const TRANSPORT: [(Control, f32); 5] = [
-    (Control::Shuffle, 134.0),
-    (Control::Previous, 202.0),
+    (Control::Shuffle, 170.0),
+    (Control::Previous, 220.0),
     (Control::Toggle, 270.0),
-    (Control::Next, 338.0),
-    (Control::Repeat, 406.0),
+    (Control::Next, 320.0),
+    (Control::Repeat, 370.0),
 ];
 /// The modes of the Timer page side by side. They wait while one of them runs.
 pub const MODES: [(Mode, [f32; 4]); 3] = [
@@ -153,20 +156,6 @@ const LYRIC_ROW: f32 = 26.0;
 const EXPANDED_LYRIC_ROW: f32 = 15.0;
 /// Letters that fit beside the cover in the closed notch.
 const CLOSED_COLUMNS: usize = 25;
-/// A small, reversible step when correcting lyrics.
-const LYRICS_OFFSET_STEP_MS: i16 = 100;
-pub const LYRIC_ADJUSTMENTS: [(Action, [f32; 4], &str); 2] = [
-    (
-        Action::LyricsOffset(-LYRICS_OFFSET_STEP_MS),
-        [110.0, 114.0, 218.0, 134.0],
-        "Earlier (100 ms)",
-    ),
-    (
-        Action::LyricsOffset(LYRICS_OFFSET_STEP_MS),
-        [322.0, 114.0, 430.0, 134.0],
-        "Later (100 ms)",
-    ),
-];
 /// Seconds after which a temperature is too old for the closed notch.
 const WEATHER_CLOSED_AGE: i64 = 3 * 3600;
 /// Shelf items that fit side by side.
@@ -184,10 +173,21 @@ pub fn gauge(index: usize) -> [f32; 4] {
 }
 /// Vertical center of the cover and of the buttons beside the title.
 pub const ASIDE_Y: f32 = 85.0;
-const TRANSPORT_Y: std::ops::Range<f32> = 171.0..215.0;
+/// Vertical center shared by the volume slider, transport, and lyrics button.
+pub const TRANSPORT_CENTER_Y: f32 = 193.0;
+const TRANSPORT_Y: std::ops::Range<f32> = TRANSPORT_CENTER_Y - 22.0..TRANSPORT_CENTER_Y + 22.0;
+const VOLUME_CENTER: f32 = 32.0;
 pub const TIMELINE: std::ops::Range<f32> = 74.0..466.0;
+pub const VOLUME_TRACK: std::ops::Range<f32> = 58.0..130.0;
+const VOLUME_SLIDER_X: std::ops::Range<f32> = VOLUME_CENTER + 16.0..142.0;
+const LYRICS_SCROLL_HOLD: Duration = Duration::from_secs(5);
 pub const LIST_TOP: f32 = 154.0;
 pub const ROW: f32 = 43.0;
+/// Top of the first row with limits, and how many rows fit below it.
+pub const LIMITS_TOP: f32 = 51.0;
+const LIMIT_ROWS: usize = 7;
+/// Left and right edge of the button in the header of the Agents page.
+pub const LIMITS_BUTTON: [f32; 2] = [392.0, 472.0];
 pub const BANNER: f32 = 40.0;
 pub const SLIDE: Duration = Duration::from_millis(200);
 const ENTER: Duration = Duration::from_millis(260);
@@ -362,6 +362,8 @@ pub struct Dashboard {
     pub runtime: Option<Runtime>,
     pub config: Config,
     pub links: Links,
+    /// Agents whose processes are watched.
+    present: Links,
     pub status: &'static str,
     pub sessions: ClaudeSessions,
     pub snapshot: ClaudeSnapshot,
@@ -372,12 +374,14 @@ pub struct Dashboard {
     pub hover: Option<usize>,
     pub notice: Option<Notice>,
     pub banner_id: u64,
+    leaving_banner: Option<Notice>,
     pub usage: UsageSnapshot,
     pub limits: QuotaUpdate,
     /// Limits of the other agents.
     pub accounts: Vec<Gauges>,
     pub audio: MediaSnapshot,
     pub seek: Option<f64>,
+    pub volume_drag: Option<(u64, f32)>,
     pub track: Option<Track>,
     pub words: Words,
     /// Positive values delay lyric highlighting relative to playback.
@@ -388,6 +392,8 @@ pub struct Dashboard {
     pub sung: Option<Range<usize>>,
     /// First visible line of lyrics without times.
     pub words_offset: usize,
+    /// First visible line and when to resume following synchronized lyrics.
+    synced_scroll: Option<(usize, Instant)>,
     line_tick: Option<Instant>,
     /// When to stop waiting for a player that names a song without its length.
     patience: Option<Instant>,
@@ -415,6 +421,8 @@ pub struct Dashboard {
     pub readable: Option<u64>,
     /// Show usage instead of the list when there are several sessions.
     detail: bool,
+    /// Show the limits of every agent instead of the sessions.
+    all_limits: bool,
     pub fx: Effects,
     queue: NoticeQueue,
     diagnostics: Diagnostics,
@@ -423,6 +431,23 @@ pub struct Dashboard {
     next_rotation: Option<Instant>,
     next_tick: Option<Instant>,
     heartbeat: Option<Instant>,
+}
+
+/// One account in the list of limits.
+pub struct LimitRow<'a> {
+    /// Whose limits these are, not which agent told about them.
+    pub host: Host,
+    pub name: &'a str,
+    /// What sets it apart from other rows with this name, or empty.
+    pub label: &'a str,
+    pub meters: &'a [Meter],
+}
+
+impl LimitRow<'_> {
+    /// Only the account of Claude Code itself has more to show.
+    pub fn opens_usage(&self) -> bool {
+        self.host == Host::Claude && self.label.is_empty()
+    }
 }
 
 fn enabled(config: &Config, notice: &Notice) -> bool {
@@ -458,6 +483,33 @@ impl Dashboard {
             d.project(now);
             d.next_tick = Some(now + Duration::from_secs(1));
         }
+        d
+    }
+    pub fn music_preview() -> Self {
+        let mut d = Self::default();
+        d.config.general.hide_in_fullscreen = false;
+        d.config.audio.enabled = true;
+        d.config.audio.online_lyrics = true;
+        d.config.audio.lyrics_expanded = true;
+        d.audio.app = "Zenlid preview".into();
+        d.audio.title = "A Quiet Morning".into();
+        d.audio.artist = "Zenlid".into();
+        d.audio.album = "Synthetic".into();
+        d.audio.playing = true;
+        d.audio.duration = Some(180.0);
+        d.audio.volume = Some(0.62);
+        d.audio.can_seek = true;
+        d.audio.can_previous = true;
+        d.audio.can_next = true;
+        d.audio.can_toggle = true;
+        d.look_up();
+        d.words = Words::Found(
+            Lyrics::parse(
+                br#"{"syncedLyrics":"[00:00]Soft sunlight slips across the room\n[00:04]A distant train is waking up\n[00:08]The rooftops catch the amber glow\n[00:12]The day unfolds beyond the glass\n[00:16]Small footsteps cross the avenue\n[00:20]A kettle sings against the hush\n[00:24]The sky turns blue above the wires\n[00:28]And every window comes alive\n[00:32]I take a breath and start again\n[00:36]The streets are bright with open doors"}"#,
+            )
+            .expect("synthetic preview lyrics are valid"),
+        );
+        d.follow(Instant::now(), true, false);
         d
     }
 
@@ -668,10 +720,9 @@ impl Dashboard {
         let small = self.config.display.minimal && self.snapshot.waiting == 0;
         if self.paused.is_none()
             && (self.left().is_some()
-                || (self.page_enabled(Page::Agents)
-                    && self
-                        .working_rows()
-                        .any(|row| !small || self.model(row.number).is_some())))
+                || (!small
+                    && self.page_enabled(Page::Agents)
+                    && self.working_rows().next().is_some()))
         {
             NotchMode::Compact
         } else if small {
@@ -702,7 +753,7 @@ impl Dashboard {
             Page::Agents if !self.links.any() || self.idle() => {
                 return NotchMode::ExpandedEmpty;
             }
-            Page::Agents if self.overview() => 118.0 + self.limit_rows().count() as f32 * ROW,
+            Page::Agents if self.overview() => 118.0 + self.visible_rows() as f32 * ROW,
             Page::Agents if self.plain_detail() => 262.0,
             Page::Agents if self.showing_detail() => 304.0,
             Page::Agents => 218.0 + self.visible_rows() as f32 * ROW,
@@ -710,17 +761,66 @@ impl Dashboard {
             Page::Timer | Page::Shelf | Page::Weather => 262.0,
             Page::System => 282.0,
             Page::Music if self.audio.app.is_empty() => 234.0,
-            Page::Music if self.config.audio.online_lyrics && self.wordless() => 314.0,
-            Page::Music if self.config.audio.online_lyrics && self.config.audio.lyrics_expanded => {
-                MUSIC_EXPANDED_LYRICS_HEIGHT
+            Page::Music
+                if self.config.audio.online_lyrics
+                    && matches!(
+                        self.words,
+                        Words::Found(Lyrics::Plain(_) | Lyrics::Synced(_))
+                    ) =>
+            {
+                if self.config.audio.lyrics_expanded {
+                    MUSIC_EXPANDED_LYRICS_HEIGHT
+                } else {
+                    MUSIC_LYRICS_HEIGHT
+                }
             }
-            Page::Music if self.config.audio.online_lyrics => MUSIC_LYRICS_HEIGHT,
             Page::Music => MUSIC_HEIGHT,
         };
         NotchMode::Panel((height + self.top()) as u16)
     }
     pub fn banner(&self) -> bool {
         self.notice.is_some() && self.paused.is_none()
+    }
+    /// A dismissed banner remains paintable, but not clickable, during its exit.
+    pub fn drawn_banner(&self) -> Option<&Notice> {
+        if self.banner() {
+            self.notice.as_ref()
+        } else if self.fx.banner.is_some() {
+            self.leaving_banner.as_ref()
+        } else {
+            None
+        }
+    }
+    pub fn view_banner(&mut self, id: u64, now: Instant) -> Option<Page> {
+        if id != self.banner_id || self.notice.is_none() {
+            return None;
+        }
+        self.show_limits(false, now);
+        self.show_detail(false, now);
+        self.offset = 0;
+        let notice = self.notice.as_ref()?;
+        if let Notice::Session(event) = notice {
+            let session = match *event {
+                SessionNotice::Permission { session, .. }
+                | SessionNotice::Done { session, .. }
+                | SessionNotice::Failed { session } => session,
+            };
+            if self.row(session).is_some() {
+                self.front = Some(session);
+            }
+            if self.queue.dismiss_finished(notice) {
+                self.leaving_banner = Some(notice.clone());
+            }
+        }
+        if let Notice::Timer(alarm) = notice {
+            // The button of a finished phase starts the next one.
+            if !matches!(alarm, Alarm::Countdown(_)) && !self.timer.clock().active() {
+                self.timer_control(TimerControl::Toggle);
+            }
+            Some(Page::Timer)
+        } else {
+            Some(Page::Agents)
+        }
     }
     /// Space that a waiting notice takes above the page.
     pub fn top(&self) -> f32 {
@@ -732,32 +832,82 @@ impl Dashboard {
     }
     /// Rows that fit below the front card without exceeding the tallest panel.
     pub fn visible_rows(&self) -> usize {
-        self.list_count().min(if self.banner() { 3 } else { 4 })
+        let most = if self.overview() { LIMIT_ROWS } else { 4 };
+        self.list_count().min(most - usize::from(self.banner()))
     }
     /// Nothing to list and no limits to show.
     pub fn idle(&self) -> bool {
         self.rows.is_empty() && self.limits.meters.is_empty() && self.accounts.is_empty()
     }
-    /// Without a session, the limits of all agents take the page.
+    /// The limits of all agents take the page without a session, or when asked for.
     pub fn overview(&self) -> bool {
-        self.rows.is_empty() && !self.accounts.is_empty() && !self.detail
+        !self.detail
+            && if self.rows.is_empty() {
+                !self.accounts.is_empty()
+            } else {
+                self.all_limits
+            }
     }
-    /// The limits of each agent once. Oh My Pi often shares an account with another agent.
-    pub fn limit_rows(&self) -> impl Iterator<Item = (Host, &str, &[Meter])> {
-        let claude = &self.limits.meters;
-        let covered = |provider: &str| match provider {
-            "anthropic" => !claude.is_empty(),
-            "openai-codex" => self.accounts.iter().any(|a| a.host == Host::Codex),
-            "google-antigravity" => self.accounts.iter().any(|a| a.host == Host::Antigravity),
-            _ => false,
+    /// What the button in the header does. Without sessions the limits show anyway.
+    pub fn limits_button(&self) -> Option<Action> {
+        (!self.rows.is_empty() && !self.limit_rows().is_empty())
+            .then_some(Action::Limits(!self.all_limits))
+    }
+    pub fn show_limits(&mut self, all: bool, now: Instant) {
+        if self.all_limits != all {
+            self.all_limits = all;
+            self.detail = false;
+            self.offset = 0;
+            self.fx.view = self.fx.begin(now);
+        }
+    }
+    /// Every account once, sorted by whose limits they are. Oh My Pi signs in to accounts of
+    /// others, so one that its own agent already shows is left out.
+    pub fn limit_rows(&self) -> Vec<LimitRow<'_>> {
+        let mut rows = Vec::new();
+        let through_omp = |owner| {
+            self.accounts
+                .iter()
+                .filter(move |a| a.host == Host::Omp && provider_host(&a.provider) == owner)
         };
-        let others = self.accounts.iter().filter(move |a| !covered(&a.provider));
-        let others = others.map(|a| (a.host, a.label.as_str(), a.meters.as_slice()));
-        (!claude.is_empty())
-            .then_some((Host::Claude, "", claude.as_slice()))
-            .into_iter()
-            .chain(others)
-            .take(6)
+        for host in [Host::Claude, Host::Codex, Host::Antigravity] {
+            let first = rows.len();
+            let own = |label, meters| LimitRow {
+                host,
+                name: host.name(),
+                label,
+                meters,
+            };
+            if host == Host::Claude {
+                if self.links.claude || !self.limits.meters.is_empty() {
+                    rows.push(own("", &self.limits.meters));
+                }
+            } else {
+                let native = self.accounts.iter().filter(|a| a.host == host);
+                rows.extend(native.map(|a| own(&a.label, &a.meters)));
+                // Without numbers it says so, instead of missing without a reason.
+                if rows.len() == first && self.links.has(host) {
+                    rows.push(own("", &[]));
+                }
+            }
+            let native = rows.len();
+            for a in through_omp(Some(host)) {
+                let shown = &rows[first..native];
+                if !shown.iter().any(|row| same_account(row.meters, &a.meters)) {
+                    rows.push(LimitRow {
+                        name: host.short(),
+                        ..own(&a.label, &a.meters)
+                    });
+                }
+            }
+        }
+        rows.extend(through_omp(None).map(|a| LimitRow {
+            host: Host::Omp,
+            name: &a.provider,
+            label: &a.label,
+            meters: &a.meters,
+        }));
+        rows
     }
     /// Whether the usage has a list to go back to.
     pub fn returns(&self) -> bool {
@@ -788,8 +938,11 @@ impl Dashboard {
         (270.0 - width / 2.0, width)
     }
     pub fn over_volume(&self, page: Page, x: f32, y: f32) -> bool {
-        let mute = Action::Player(self.audio.generation, Control::Mute);
-        page == Page::Music && self.aside_at(x, y - self.top()) == Some(mute)
+        let y = y - self.top();
+        page == Page::Music
+            && self.audio.volume.is_some()
+            && TRANSPORT_Y.contains(&y)
+            && ((x - VOLUME_CENTER).abs() < 16.0 || VOLUME_SLIDER_X.contains(&x))
     }
     /// Buttons beside the title with their horizontal centers, from right to left. The row of
     /// transport buttons stays symmetric whatever the player supports.
@@ -798,12 +951,16 @@ impl Dashboard {
             self.control(control)
                 .then_some(Action::Player(self.audio.generation, control))
         };
-        let buttons = [
-            (!self.audio.app.is_empty()).then_some(Action::Lyrics),
-            player(Control::Mute),
-            player(Control::Cycle),
-        ];
-        buttons.into_iter().flatten().zip([510.0, 472.0, 434.0])
+        [player(Control::Cycle)].into_iter().flatten().zip([510.0])
+    }
+    pub fn music_buttons(&self) -> impl Iterator<Item = (Action, f32)> {
+        let mute = self
+            .control(Control::Mute)
+            .then_some(Action::Player(self.audio.generation, Control::Mute));
+        let lyrics = (!self.audio.app.is_empty()).then_some(Action::Lyrics);
+        [(mute, VOLUME_CENTER), (lyrics, 510.0)]
+            .into_iter()
+            .filter_map(|(button, x)| button.map(|button| (button, x)))
     }
     fn aside_at(&self, x: f32, y: f32) -> Option<Action> {
         (ASIDE_Y - 20.0..ASIDE_Y + 20.0)
@@ -833,25 +990,55 @@ impl Dashboard {
     }
     /// Maps a row in the lyric viewport to the recording, for both drawing and seeking.
     pub fn synced_index(&self, row: usize, count: usize) -> Option<usize> {
-        let index = match self.line {
-            Some(line) => (line + row).checked_sub(self.lyric_rows() / 2)?,
-            None => row,
+        let index = if let Some((start, _)) = self.synced_scroll {
+            start.checked_add(row)?
+        } else {
+            match self.line {
+                Some(line) => (line + row).checked_sub(self.lyric_rows() / 2)?,
+                None => row,
+            }
         };
         (row < self.lyric_rows() && index < count).then_some(index)
     }
     pub fn over_words(&self, page: Page, y: f32) -> bool {
         page == Page::Music
-            && matches!(self.words, Words::Found(Lyrics::Plain(_)))
+            && matches!(
+                self.words,
+                Words::Found(Lyrics::Plain(_) | Lyrics::Synced(_))
+            )
             && self.lyric_row_at(y - self.top()).is_some()
     }
-    pub fn words_scroll(&mut self, steps: i32) {
-        if let Words::Found(Lyrics::Plain(lines)) = &self.words {
-            let last = lines.len().saturating_sub(self.lyric_rows());
-            self.words_offset = self
-                .words_offset
-                .min(last)
-                .saturating_add_signed(steps as isize)
-                .min(last);
+    pub fn words_scroll(&mut self, steps: i32, now: Instant) {
+        match &self.words {
+            Words::Found(Lyrics::Plain(lines)) => {
+                let last = lines.len().saturating_sub(self.lyric_rows());
+                self.words_offset = self
+                    .words_offset
+                    .min(last)
+                    .saturating_add_signed(steps as isize)
+                    .min(last);
+            }
+            Words::Found(Lyrics::Synced(lines)) => {
+                let last = lines.len().saturating_sub(self.lyric_rows());
+                if steps == 0 {
+                    if let Some((offset, _)) = &mut self.synced_scroll {
+                        *offset = (*offset).min(last);
+                    }
+                } else {
+                    let start = self.synced_scroll.map_or_else(
+                        || {
+                            self.line
+                                .map_or(0, |line| line.saturating_sub(self.lyric_rows() / 2))
+                        },
+                        |(offset, _)| offset,
+                    );
+                    self.synced_scroll = Some((
+                        start.saturating_add_signed(steps as isize).min(last),
+                        now + LYRICS_SCROLL_HOLD,
+                    ));
+                }
+            }
+            _ => {}
         }
     }
     /// Asks for the lyrics once the player shows another song.
@@ -868,13 +1055,17 @@ impl Dashboard {
         {
             return;
         }
-        if track.is_some() {
+        if !wanted || track.is_some() {
+            self.unknown = false;
+            self.patience = None;
+            self.awaited.clear();
+        } else if self.audio.title.is_empty() || self.audio.artist.is_empty() {
+            self.unknown = true;
             self.patience = None;
             self.awaited.clear();
         } else if known.is_some() || self.awaited != self.audio.title {
-            let named = !self.audio.title.is_empty() && !self.audio.artist.is_empty();
-            self.unknown = !named;
-            self.patience = named.then(|| Instant::now() + PATIENCE);
+            self.unknown = false;
+            self.patience = Some(Instant::now() + PATIENCE);
             self.awaited.clone_from(&self.audio.title);
         }
         if track == self.track {
@@ -894,6 +1085,7 @@ impl Dashboard {
             .unwrap_or_default();
         self.words = Words::Searching;
         self.words_offset = 0;
+        self.synced_scroll = None;
         self.line = None;
         self.sung = None;
         self.line_tick = None;
@@ -903,29 +1095,11 @@ impl Dashboard {
         }
         self.track = track;
     }
-    fn remember_lyrics_offset(&mut self, fingerprint: u64, offset_ms: i16) {
-        let key = format!("{fingerprint:016x}");
-        let offsets = &mut self.config.audio.lyrics_offsets;
-        offsets.retain(|(known, _)| known != &key);
-        if offset_ms != 0 {
-            offsets.insert(0, (key, offset_ms));
-            offsets.truncate(LYRICS_OFFSET_CAPACITY);
-        }
-        self.send(Command::LyricsOffset(fingerprint, offset_ms));
-    }
-    /// Adjusts and stores the current song's timing by its opaque local fingerprint.
-    pub fn adjust_lyrics_offset(&mut self, change_ms: i16) {
-        let Some(fingerprint) = self.track.as_ref().map(Track::fingerprint) else {
-            return;
-        };
-        let offset = self
-            .lyrics_offset_ms
-            .saturating_add(change_ms)
-            .clamp(-LYRICS_OFFSET_LIMIT_MS, LYRICS_OFFSET_LIMIT_MS);
-        if offset != self.lyrics_offset_ms {
-            self.lyrics_offset_ms = offset;
-            self.remember_lyrics_offset(fingerprint, offset);
-        }
+    /// Effective offset combines the Settings default with any saved per-song correction.
+    pub fn lyric_offset_ms(&self) -> i16 {
+        self.lyrics_offset_ms
+            .saturating_add(self.config.audio.lyrics_offset_ms)
+            .clamp(-LYRICS_OFFSET_LIMIT_MS, LYRICS_OFFSET_LIMIT_MS)
     }
     /// A line can stay visible without a timeline, but cannot be synchronized.
     pub fn lyrics_timed(&self) -> bool {
@@ -948,7 +1122,7 @@ impl Dashboard {
         if !(page || closed) {
             return;
         }
-        let offset = f64::from(self.lyrics_offset_ms) / 1000.0;
+        let offset = f64::from(self.lyric_offset_ms()) / 1000.0;
         let at = self.audio.position(now) - offset;
         self.line = lyrics::current(lines, at);
         let (sung, next) = if closed {
@@ -983,7 +1157,7 @@ impl Dashboard {
         if !self.fx.enabled {
             return Some((text, text.len(), text.len(), 1.0));
         }
-        let at = self.audio.position(now) - f64::from(self.lyrics_offset_ms) / 1000.0;
+        let at = self.audio.position(now) - f64::from(self.lyric_offset_ms()) / 1000.0;
         let (start, end, part) = line.progress(at);
         let within = |at: usize| at.clamp(shown.start, shown.end) - shown.start;
         // A word without its own times can span more than the shown part.
@@ -992,16 +1166,6 @@ impl Dashboard {
         let done =
             (start as f32 + whole * part - (shown.start + from) as f32) / (to - from).max(1) as f32;
         Some((text, from, to, done.clamp(0.0, 1.0)))
-    }
-    /// This song will not get any lines, so a short note is enough.
-    pub fn wordless(&self) -> bool {
-        if self.track.is_none() {
-            return self.unknown;
-        }
-        matches!(
-            self.words,
-            Words::Found(Lyrics::Missing | Lyrics::Instrumental)
-        )
     }
     pub fn toggle_lyrics(&mut self) {
         let on = !self.config.audio.online_lyrics;
@@ -1016,14 +1180,20 @@ impl Dashboard {
             && let Words::Found(Lyrics::Synced(lines)) = &self.words
             && let Some(line) = lines.get(line)
         {
-            let at = (line.at + f64::from(self.lyrics_offset_ms) / 1000.0).max(0.0);
+            let at = (line.at + f64::from(self.lyric_offset_ms()) / 1000.0).max(0.0);
             self.send(Command::Media(generation, MediaCommand::Seek(at)));
         }
     }
     pub fn over_list(&self, page: Page, y: f32) -> bool {
+        let top = if self.overview() {
+            LIMITS_TOP
+        } else if self.showing_detail() {
+            return false;
+        } else {
+            LIST_TOP
+        };
         page == Page::Agents
-            && !self.showing_detail()
-            && (LIST_TOP..LIST_TOP + self.visible_rows() as f32 * ROW).contains(&(y - self.top()))
+            && (top..top + self.visible_rows() as f32 * ROW).contains(&(y - self.top()))
     }
     pub fn meter(&self, window: &LimitWindow) -> Option<&Meter> {
         self.limits.meters.iter().find(|m| m.window == *window)
@@ -1086,7 +1256,11 @@ impl Dashboard {
             .filter(|m| matches!(m.window, LimitWindow::WeeklyScoped { .. }))
     }
     pub fn list_count(&self) -> usize {
-        self.others().count()
+        if self.overview() {
+            self.limit_rows().len()
+        } else {
+            self.others().count()
+        }
     }
     pub fn list_step(&mut self, steps: i32) {
         self.offset = self
@@ -1246,7 +1420,7 @@ impl Dashboard {
                         self.outlook = Outlook::Checking;
                     }
                     self.config = *config;
-                    self.words_scroll(0);
+                    self.words_scroll(0, Instant::now());
                     self.links = links;
                     self.status = status;
                     self.sessions
@@ -1281,13 +1455,18 @@ impl Dashboard {
                     {
                         self.send(Command::Quota(QuotaCommand::Finished));
                     }
-                    self.queue.retain(|n|!matches!(n,Notice::Session(SessionNotice::Permission{session,..}) if !self.sessions.is_waiting(*session)));
+                    self.drop_answered();
                     for n in self.sessions.take_notices() {
                         self.notify(Notice::Session(n), visible);
                     }
                     self.diagnostics.last_event_at = Some(unix_now());
                     self.diagnostics.last_event_source = "Connected agent";
                     diagnostics = true;
+                }
+                Change::Exited(hosts) => {
+                    self.sessions.exit(hosts);
+                    self.project(Instant::now());
+                    self.drop_answered();
                 }
                 Change::Hook(LiveEvent::StatusLine(readings), _)
                     if self.links.claude && self.config.claude.statusline_fallback =>
@@ -1334,7 +1513,7 @@ impl Dashboard {
                     self.line = None;
                     self.sung = None;
                     self.words = found.map_or(Words::Offline, Words::Found);
-                    self.words_scroll(0);
+                    self.words_scroll(0, Instant::now());
                 }
                 Change::Timer(timer) if self.config.timer.enabled && !self.timer.active() => {
                     self.timer = timer;
@@ -1372,16 +1551,34 @@ impl Dashboard {
         if diagnostics {
             self.send(Command::Diagnostics(self.diagnostics.clone()));
         }
+        let mut present = Links::default();
+        for row in &self.rows {
+            present.set(row.host, true);
+        }
+        if self.present != present {
+            self.present = present;
+            self.send(Command::Present(present));
+        }
         changed
+    }
+    /// Permission requests end with their answer or their session.
+    fn drop_answered(&mut self) {
+        let sessions = &self.sessions;
+        self.queue.retain(|n| {
+            !matches!(n, Notice::Session(SessionNotice::Permission { session, .. })
+                if !sessions.is_waiting(*session))
+        });
     }
     pub fn cancel_motion(&mut self) {
         self.rotation = None;
         self.slide = None;
         self.next_rotation = None;
+        self.leaving_banner = None;
         self.fx.stop();
     }
     pub fn restore_front(&mut self, now: Instant) {
         self.detail = false;
+        self.all_limits = false;
         self.project(now);
     }
     pub fn discard_transient(&mut self) {
@@ -1390,6 +1587,9 @@ impl Dashboard {
     pub fn update(&mut self, now: Instant, mode: NotchMode, hover: bool, animate: bool) {
         self.fx.enabled = animate;
         let banner = self.banner();
+        if self.synced_scroll.is_some_and(|(_, until)| now >= until) {
+            self.synced_scroll = None;
+        }
         if self.patience.is_some_and(|at| now >= at) {
             self.patience = None;
             self.unknown = self.track.is_none();
@@ -1457,7 +1657,10 @@ impl Dashboard {
             *session = row.number;
             *tool = row.tool;
         }
-        if self.notice != current {
+        if self.notice != current || (current.is_some() && self.leaving_banner.is_some()) {
+            if current.is_some() {
+                self.leaving_banner = None;
+            }
             self.banner_id += 1;
             self.notice = current;
         }
@@ -1517,6 +1720,7 @@ impl Dashboard {
             self.paused,
             self.timer_tick,
             self.line_tick,
+            self.synced_scroll.map(|(_, until)| until),
             self.patience,
             self.next_rotation,
             self.next_tick,
@@ -1557,6 +1761,38 @@ impl Dashboard {
         };
         self.send(Command::Media(g, cmd));
     }
+    /// Slider value and opacity. A captured drag does not depend on the hover hitbox.
+    pub fn volume_slider(&self, now: Instant) -> Option<(f32, f32)> {
+        let generation = self.audio.generation;
+        if let Some((_, volume)) = self.volume_drag.filter(|(g, _)| *g == generation) {
+            return Some((volume, 1.0));
+        }
+        let volume = self.audio.volume?;
+        let mute = Action::Player(generation, Control::Mute);
+        Some((
+            volume,
+            self.fx
+                .hover(mute, now)
+                .max(self.fx.hover(Action::Volume, now)),
+        ))
+    }
+    pub fn set_volume_from_x(&mut self, x: f32) {
+        let Some(volume) = self.audio.volume else {
+            return;
+        };
+        let generation = self.audio.generation;
+        let target =
+            ((x - VOLUME_TRACK.start) / (VOLUME_TRACK.end - VOLUME_TRACK.start)).clamp(0.0, 1.0);
+        let current = self
+            .volume_drag
+            .filter(|(g, _)| *g == generation)
+            .map_or(volume, |(_, value)| value);
+        self.volume_drag = Some((generation, target));
+        let delta = target - current;
+        if delta != 0.0 {
+            self.send(Command::Media(generation, MediaCommand::Volume(delta)));
+        }
+    }
     pub fn target(&self, mode: NotchMode, page: Page, x: f32, y: f32) -> Option<Action> {
         if mode == NotchMode::Notice {
             return Some(Action::Banner(self.banner_id));
@@ -1596,6 +1832,13 @@ impl Dashboard {
         if y < 47.0 && x >= 478.0 && self.page_enabled(Page::Music) && !self.audio.app.is_empty() {
             return Some(Action::Page(Page::Music));
         }
+        if page == Page::Agents
+            && (8.0..44.0).contains(&y)
+            && (LIMITS_BUTTON[0]..LIMITS_BUTTON[1]).contains(&x)
+            && mode != NotchMode::ExpandedEmpty
+        {
+            return self.limits_button();
+        }
         if (46.0..78.0).contains(&y) && self.banner() {
             return Some(Action::Banner(self.banner_id));
         }
@@ -1603,12 +1846,25 @@ impl Dashboard {
             return (!self.links.any() && (60.0..165.0).contains(&y)).then_some(Action::Settings);
         }
         let y = y - self.top();
+        if page == Page::Music && TRANSPORT_Y.contains(&y) {
+            if self.audio.volume.is_some() && VOLUME_SLIDER_X.contains(&x) {
+                return Some(Action::Volume);
+            }
+            if let Some((action, _)) = self
+                .music_buttons()
+                .find(|(_, center)| (x - center).abs() < 16.0)
+            {
+                return Some(action);
+            }
+        }
         if page == Page::Agents {
             if self.overview() {
-                // Only Claude Code has more to show than its limits.
-                let first = self.limit_rows().next()?.0;
-                return (first == Host::Claude && (52.0..52.0 + ROW).contains(&y))
-                    .then_some(Action::Detail(true));
+                // Only Claude Code has more to show than its limits. A session has its own page.
+                return (self.limit_rows().first()?.opens_usage()
+                    && self.rows.is_empty()
+                    && self.offset == 0
+                    && (LIMITS_TOP..LIMITS_TOP + ROW).contains(&y))
+                .then_some(Action::Detail(true));
             }
             if self.showing_detail() {
                 if x < 200.0 && (212.0..240.0).contains(&y) && !self.plain_detail() {
@@ -1679,15 +1935,6 @@ impl Dashboard {
                 .timer_buttons()
                 .find(|(_, [l, t, r, b])| (*l..*r).contains(&x) && (*t..*b).contains(&y))
                 .map(|(control, _)| Action::Timer(control));
-        } else if page == Page::Music
-            && self.config.audio.online_lyrics
-            && self.track.is_some()
-            && matches!(self.words, Words::Found(Lyrics::Synced(_)))
-            && let Some((action, _, _)) = LYRIC_ADJUSTMENTS
-                .into_iter()
-                .find(|(_, [l, t, r, b], _)| (*l..*r).contains(&x) && (*t..*b).contains(&y))
-        {
-            return Some(action);
         } else if let Some(action) = self.aside_at(x, y) {
             return Some(action);
         } else {
@@ -1698,7 +1945,7 @@ impl Dashboard {
             } else if TRANSPORT_Y.contains(&y) {
                 TRANSPORT
                     .into_iter()
-                    .find(|(_, center)| (x - center).abs() < 26.0)?
+                    .find(|(_, center)| (x - center).abs() < 24.0)?
                     .0
             } else if (87.0..113.0).contains(&y) && (106.0..415.0).contains(&x) {
                 Control::Cycle
@@ -1735,6 +1982,98 @@ mod tests {
             d.notify(Notice::Session(n), true);
         }
         d.update(now, NotchMode::Compact, false, true);
+    }
+
+    #[test]
+    fn limits_list_each_account_once_under_its_owner() {
+        let week = |used, reset| {
+            let reading = zenlid_core::Reading {
+                window: LimitWindow::Weekly,
+                used_percent: used,
+                resets_at: Some(reset),
+            };
+            let mut limits = zenlid_core::Limits::default();
+            limits.observe(zenlid_core::LimitSource::Usage, &[reading], 1, 0);
+            limits.meters()[0].clone()
+        };
+        let account = |host, provider: &str, label: &str, meter| Gauges {
+            host,
+            provider: provider.into(),
+            label: label.into(),
+            meters: vec![meter],
+        };
+        let mut d = Dashboard::default();
+        d.limits.meters = vec![week(0.0, 90_000)];
+        d.accounts = vec![
+            account(Host::Codex, "", "", week(17.0, 50_000)),
+            account(
+                Host::Omp,
+                "openai-codex",
+                "OMP account 1",
+                week(18.0, 50_120),
+            ),
+            account(Host::Omp, "anthropic", "OMP account 1", week(0.0, 90_000)),
+            account(Host::Omp, "anthropic", "OMP account 2", week(48.0, 20_000)),
+            account(Host::Omp, "zai", "OMP account 1", week(5.0, 50_000)),
+        ];
+        let rows: Vec<_> = d.limit_rows().iter().map(|r| (r.name, r.label)).collect();
+        assert_eq!(
+            rows,
+            [
+                ("Claude Code", ""),
+                ("Claude", "OMP account 2"),
+                ("Codex", ""),
+                ("zai", "OMP account 1"),
+            ]
+        );
+        // The same moment with another use is another account.
+        d.accounts[1].meters[0].used_percent = 60.0;
+        assert_eq!(d.limit_rows().len(), 5);
+        // Without its own agent, an account of Oh My Pi still shows.
+        d.limits.meters.clear();
+        assert!(!d.limit_rows()[0].opens_usage());
+        assert_eq!(d.limit_rows().len(), 5);
+    }
+
+    #[test]
+    fn limits_of_every_agent_are_one_click_away_while_one_works() {
+        let now = Instant::now();
+        let mut d = Dashboard::default();
+        d.links.claude = true;
+        d.links.codex = true;
+        hook(&mut d, now, "UserPromptSubmit", "a");
+        let sessions = d.panel(Page::Agents);
+        let button = |d: &Dashboard| d.target(d.panel(Page::Agents), Page::Agents, 430.0, 24.0);
+        assert!(!d.overview());
+        assert!(button(&d) == Some(Action::Limits(true)));
+
+        d.show_limits(true, now);
+        assert!(d.overview() && d.panel(Page::Agents) != sessions);
+        // Codex is connected but has not answered yet.
+        let hosts: Vec<_> = d.limit_rows().iter().map(|r| r.host).collect();
+        assert_eq!(hosts, [Host::Claude, Host::Codex]);
+        assert!(button(&d) == Some(Action::Limits(false)));
+
+        // More accounts than fit are scrolled, never cut off.
+        for number in 0..9 {
+            d.accounts.push(Gauges {
+                host: Host::Omp,
+                provider: "openai-codex".into(),
+                label: format!("OMP account {number}"),
+                meters: Vec::new(),
+            });
+        }
+        assert_eq!(d.list_count(), 11);
+        let NotchMode::Panel(height) = d.panel(Page::Agents) else {
+            panic!("limits need a panel");
+        };
+        assert!(height <= zenlid_core::MAX_PANEL_HEIGHT);
+        assert!(d.over_list(Page::Agents, 100.0));
+        d.list_step(100);
+        assert_eq!(d.offset, 11 - LIMIT_ROWS);
+
+        d.restore_front(now);
+        assert!(!d.overview() && d.offset == 0);
     }
 
     #[test]
@@ -1799,6 +2138,53 @@ mod tests {
             }))
         ));
         assert_eq!(d.banner_id, 2);
+    }
+
+    #[test]
+    fn viewing_omp_completion_clears_the_banner_but_keeps_the_session() {
+        let start = Instant::now();
+        let now = start + Duration::from_secs(40);
+        let mut d = Dashboard::default();
+        d.links.omp = true;
+        for (index, (event, at)) in [("Invocation", start), ("Stop", now)]
+            .into_iter()
+            .enumerate()
+        {
+            let input = format!(r#"{{"hook_event_name":"{event}","session_id":"test-omp"}}"#);
+            let bytes = zenlid_core::encode_hook(Host::Omp, input.as_bytes(), index as u64 + 1)
+                .expect("valid OMP event");
+            d.sessions.receive(&bytes, at);
+            d.project(at);
+        }
+        for notice in d.sessions.take_notices() {
+            d.notify(Notice::Session(notice), true);
+        }
+        let mode = d.panel(Page::Agents);
+        d.update(now, mode, true, true);
+        let with_banner = d.panel(Page::Agents);
+        let id = d.banner_id;
+        assert!(d.banner());
+        assert!(d.view_banner(id + 1, now).is_none());
+        assert!(d.view_banner(id, now) == Some(Page::Agents));
+        d.update(now, with_banner, true, true);
+        assert!(d.notice.is_none());
+        assert_ne!(d.panel(Page::Agents), with_banner);
+        assert!(!matches!(
+            d.target(d.panel(Page::Agents), Page::Agents, 270.0, 62.0),
+            Some(Action::Banner(_))
+        ));
+        assert!(matches!(
+            d.drawn_banner(),
+            Some(Notice::Session(SessionNotice::Done { .. }))
+        ));
+        let midway = d.moving_top(now + SLIDE / 2);
+        assert!(midway > 0.0 && midway < BANNER);
+        assert!(
+            d.selected()
+                .is_some_and(|row| row.host == Host::Omp && row.status == ClaudeStatus::Done)
+        );
+        d.fx.settle(now + SLIDE);
+        assert!(d.drawn_banner().is_none());
     }
 
     #[test]
@@ -1920,7 +2306,7 @@ mod tests {
     }
 
     #[test]
-    fn reported_model_has_room_even_with_minimal_notch_enabled() {
+    fn minimal_notch_stays_small_and_the_panel_names_the_model() {
         let mut d = Dashboard::default();
         d.config.display.minimal = true;
         let now = Instant::now();
@@ -1932,7 +2318,7 @@ mod tests {
         assert_eq!(d.compact_mode(), NotchMode::CompactMinimal);
         assert!(!d.session_caption(id).contains("claude-opus-5"));
         d.usage.session_id = Some("demo".into());
-        assert_eq!(d.compact_mode(), NotchMode::Compact);
+        assert_eq!(d.compact_mode(), NotchMode::CompactMinimal);
         assert!(d.session_caption(id).starts_with("claude-opus-5 · "));
     }
 
@@ -2036,7 +2422,14 @@ mod tests {
         let alarm = zenlid_core::timer::Alarm::Countdown(5);
         assert!(d.banner() && d.notice == Some(Notice::Timer(alarm)));
         d.update(
-            now + Duration::from_secs(68),
+            now + Duration::from_secs(70),
+            NotchMode::Notice,
+            false,
+            true,
+        );
+        assert_eq!(d.notice, Some(Notice::Timer(alarm)));
+        d.update(
+            now + Duration::from_secs(71),
             NotchMode::Notice,
             false,
             true,
@@ -2202,25 +2595,69 @@ mod tests {
         let at = |d: &Dashboard, x, y| d.target(d.panel(Page::Music), Page::Music, x, y);
         d.audio.sources = 1;
         assert!(at(&d, 180.0, 99.0).is_none());
-        assert!(at(&d, 472.0, 85.0).is_none());
+        assert!(at(&d, 510.0, 85.0).is_none());
         d.audio.sources = 2;
-        for (x, y) in [(180.0, 99.0), (472.0, 85.0)] {
+        for (x, y) in [(180.0, 99.0), (510.0, 85.0)] {
             assert!(matches!(
                 at(&d, x, y),
                 Some(Action::Player(_, Control::Cycle))
             ));
         }
-        d.audio.volume = Some(0.5);
-        let beside: Vec<_> = d.aside().map(|(_, x)| x).collect();
-        assert_eq!(beside, [510.0, 472.0, 434.0]);
-        assert!(matches!(
-            at(&d, 434.0, 85.0),
-            Some(Action::Player(_, Control::Cycle))
-        ));
-        assert!(d.over_volume(Page::Music, 472.0, 85.0));
-        assert!(!d.over_volume(Page::Music, 492.0, 193.0));
         assert!(at(&d, 180.0, 77.0).is_none());
         assert!(at(&d, 60.0, 99.0).is_none());
+    }
+
+    #[test]
+    fn inline_volume_keeps_its_clicks_separate_from_transport() {
+        let mut d = Dashboard::default();
+        d.audio.app = "Player".into();
+        d.audio.volume = Some(0.5);
+        d.audio.shuffle = Some(false);
+        d.audio.can_previous = true;
+        d.audio.can_toggle = true;
+        d.audio.can_next = true;
+        d.audio.repeat = Some("Off".into());
+        let at = |x, y| d.target(d.panel(Page::Music), Page::Music, x, y);
+        let y = TRANSPORT_CENTER_Y;
+        let player = |control| Some(Action::Player(d.audio.generation, control));
+        assert!(at(32.0, y) == player(Control::Mute));
+        for x in [48.0, VOLUME_TRACK.start, VOLUME_TRACK.end, 137.0] {
+            assert!(at(x, y) == Some(Action::Volume), "slider at {x}");
+            assert!(d.over_volume(Page::Music, x, y));
+        }
+        assert!(at(100.0, y - 24.0).is_none());
+        assert!(!d.over_volume(Page::Music, 100.0, y - 24.0));
+        for (x, control) in [
+            (170.0, Control::Shuffle),
+            (220.0, Control::Previous),
+            (270.0, Control::Toggle),
+            (320.0, Control::Next),
+            (370.0, Control::Repeat),
+        ] {
+            assert!(at(x, y) == player(control), "transport at {x}");
+            assert!(!d.over_volume(Page::Music, x, y));
+        }
+        assert!(at(510.0, y) == Some(Action::Lyrics));
+    }
+
+    #[test]
+    fn volume_drag_clamps_and_tracks_the_last_pointer_value() {
+        let mut d = Dashboard::default();
+        d.audio.volume = Some(0.3);
+
+        let now = Instant::now();
+        d.set_volume_from_x(VOLUME_TRACK.start - 1.0);
+        assert_eq!(d.volume_slider(now), Some((0.0, 1.0)));
+        d.set_volume_from_x(VOLUME_TRACK.end + 12.0);
+        assert_eq!(
+            d.volume_slider(now + Duration::from_secs(1)),
+            Some((1.0, 1.0))
+        );
+        d.volume_drag = None;
+        assert_eq!(
+            d.volume_slider(now + Duration::from_secs(1)),
+            Some((0.3, 0.0))
+        );
     }
 
     #[test]
@@ -2269,7 +2706,7 @@ mod tests {
     }
 
     #[test]
-    fn lyric_offsets_are_bounded_and_follow_the_recording() {
+    fn lyric_default_offset_is_bounded_and_follows_playback() {
         let mut d = Dashboard::default();
         d.config.audio.online_lyrics = true;
         d.audio.app = "Player".into();
@@ -2278,31 +2715,20 @@ mod tests {
         d.audio.duration = Some(180.0);
         d.audio.can_seek = true;
         d.look_up();
-        assert_eq!(d.lyrics_offset_ms, 0);
+        assert_eq!(d.lyric_offset_ms(), 0);
         d.words = Words::Found(
             Lyrics::parse(br#"{"syncedLyrics":"[00:00.20]first"}"#)
                 .expect("synthetic synchronized lyrics are valid"),
         );
-        d.adjust_lyrics_offset(300);
-        assert_eq!(d.lyrics_offset_ms, 300);
-        assert_eq!(
-            d.config.audio.lyrics_offsets,
-            vec![(
-                format!(
-                    "{:016x}",
-                    d.track.as_ref().expect("track is set").fingerprint()
-                ),
-                300
-            )]
-        );
+        d.config.audio.lyrics_offset_ms = 300;
+        assert_eq!(d.lyric_offset_ms(), 300);
         d.follow(Instant::now(), true, false);
         assert_eq!(d.line, None, "positive correction delays the first line");
 
         d.audio.title = "Song B".into();
         d.look_up();
-        assert_eq!(d.lyrics_offset_ms, 0, "a new recording starts at zero");
-        d.adjust_lyrics_offset(-200);
-        assert_eq!(d.lyrics_offset_ms, -200);
+        d.config.audio.lyrics_offset_ms = -200;
+        assert_eq!(d.lyric_offset_ms(), -200);
         d.words = Words::Found(
             Lyrics::parse(br#"{"syncedLyrics":"[00:00.20]second"}"#)
                 .expect("synthetic synchronized lyrics are valid"),
@@ -2310,20 +2736,12 @@ mod tests {
         d.follow(Instant::now(), true, false);
         assert_eq!(d.line, Some(0), "negative correction advances the line");
 
-        d.audio.title = "Song A".into();
-        d.look_up();
+        d.config.audio.lyrics_offset_ms = 5_000;
         assert_eq!(
-            d.lyrics_offset_ms, 300,
-            "the previous song keeps its correction"
+            d.lyric_offset_ms(),
+            5_000,
+            "the effective correction is capped at five seconds"
         );
-        assert_eq!(d.config.audio.lyrics_offsets.len(), 2);
-        d.adjust_lyrics_offset(10_000);
-        assert_eq!(
-            d.lyrics_offset_ms, 5_000,
-            "corrections are capped at five seconds"
-        );
-        d.adjust_lyrics_offset(100);
-        assert_eq!(d.lyrics_offset_ms, 5_000);
 
         let panel = d.panel(Page::Music);
         d.line = Some(1);
@@ -2333,16 +2751,7 @@ mod tests {
             )
                 .expect("synthetic synchronized lyrics are valid"),
         );
-        assert!(
-            d.target(panel, Page::Music, 164.0, 124.0)
-                == Some(Action::LyricsOffset(-LYRICS_OFFSET_STEP_MS)),
-            "Earlier reduces the timing correction"
-        );
-        assert!(
-            d.target(panel, Page::Music, 376.0, 124.0)
-                == Some(Action::LyricsOffset(LYRICS_OFFSET_STEP_MS)),
-            "Later increases the timing correction"
-        );
+
         assert!(
             d.target(panel, Page::Music, 270.0, LYRICS_TOP + 1.5 * LYRIC_ROW)
                 == Some(Action::Line(d.audio.generation, 1)),
@@ -2391,6 +2800,14 @@ mod tests {
     }
 
     #[test]
+    fn music_preview_stays_visible_over_fullscreen() {
+        let d = Dashboard::music_preview();
+        assert!(!d.config.general.hide_in_fullscreen);
+        assert!(d.runtime.is_none());
+        assert_eq!(d.audio.app, "Zenlid preview");
+    }
+
+    #[test]
     fn visible_lyric_rows_match_clicks_and_the_current_sweep() {
         let mut d = Dashboard::default();
         d.config.audio.online_lyrics = true;
@@ -2407,7 +2824,7 @@ mod tests {
             .expect("synthetic synchronized lyrics are valid"),
         );
         let now = Instant::now();
-        d.adjust_lyrics_offset(100);
+        d.config.audio.lyrics_offset_ms = 100;
         d.follow(now, true, false);
         assert!(d.line.is_none() && d.sweep(0..3, now).is_none());
 
@@ -2424,7 +2841,7 @@ mod tests {
             assert!(at(&d, row) == Some(Action::Line(0, row)));
         }
 
-        d.adjust_lyrics_offset(-3_100);
+        d.config.audio.lyrics_offset_ms = -3_100;
         d.follow(now, true, false);
         assert_eq!(d.line, Some(3));
         for (expanded, expected_start, height) in [(false, 2, 366), (true, 0, 380)] {
@@ -2467,11 +2884,56 @@ mod tests {
             Page::Music,
             d.top() + LYRICS_TOP + 6.5 * d.lyric_row_height()
         ));
-        d.words_scroll(20);
+        d.words_scroll(20, now);
         assert_eq!(
             d.words_offset, 2,
             "the plain viewport also shows seven lines"
         );
+
+        d.words = Words::Found(
+            Lyrics::parse(
+                br#"{"syncedLyrics":"[00:00]one\n[00:01]two\n[00:02]three\n[00:03]four\n[00:04]five\n[00:05]six\n[00:06]seven\n[00:07]eight\n[00:08]nine"}"#,
+            )
+            .expect("synthetic synchronized lyrics are valid"),
+        );
+        d.line = Some(5);
+        d.synced_scroll = None;
+        assert_eq!(d.synced_index(0, 9), Some(2));
+        d.words_scroll(-20, now);
+        assert_eq!(d.synced_index(0, 9), Some(0));
+        d.words_scroll(1, now + Duration::from_secs(4));
+        d.update(now + Duration::from_secs(5), panel, true, true);
+        assert_eq!(d.synced_index(0, 9), Some(1));
+        d.line = Some(6);
+        assert_eq!(d.deadline(true), Some(now + Duration::from_secs(9)));
+        d.update(now + Duration::from_secs(9), panel, true, true);
+        assert_eq!(d.synced_index(0, 9), Some(3));
+        assert!(d.over_words(
+            Page::Music,
+            d.top() + LYRICS_TOP + 0.5 * d.lyric_row_height()
+        ));
+    }
+
+    #[test]
+    fn music_hover_reserves_rows_only_when_lyrics_are_available() {
+        let mut d = Dashboard::default();
+        d.config.audio.online_lyrics = true;
+        d.config.audio.lyrics_expanded = true;
+        d.audio.app = "Player".into();
+        d.look_up();
+        assert!(d.unknown && d.patience.is_none());
+        assert_eq!(d.panel(Page::Music), NotchMode::Panel(280));
+
+        d.audio.title = "Song".into();
+        d.audio.artist = "Band".into();
+        d.audio.duration = Some(180.0);
+        d.look_up();
+        assert!(!d.unknown && d.track.is_some());
+        assert_eq!(d.panel(Page::Music), NotchMode::Panel(280));
+        d.words = Words::Offline;
+        assert_eq!(d.panel(Page::Music), NotchMode::Panel(280));
+        d.words = Words::Found(Lyrics::Plain(vec!["sample".into()]));
+        assert_eq!(d.panel(Page::Music), NotchMode::Panel(380));
     }
 
     #[test]
@@ -2488,7 +2950,7 @@ mod tests {
             "names stay on this PC until lyrics are on"
         );
         d.config.audio.online_lyrics = true;
-        assert_eq!(d.panel(Page::Music), NotchMode::Panel(366));
+        assert_eq!(d.panel(Page::Music), NotchMode::Panel(280));
         d.look_up();
         assert!(d.track.is_some());
 
@@ -2501,7 +2963,7 @@ mod tests {
         let at = |d: &Dashboard, row: f32| {
             d.target(panel, Page::Music, 270.0, LYRICS_TOP + LYRIC_ROW * row)
         };
-        assert!(d.target(panel, Page::Music, 510.0, 85.0) == Some(Action::Lyrics));
+        assert!(d.target(panel, Page::Music, 510.0, 193.0) == Some(Action::Lyrics));
         // Nothing comes before the first line, and the sung line is in the middle.
         assert!(at(&d, 0.5).is_none());
         assert!(at(&d, 1.5) == Some(Action::Line(0, 0)) && at(&d, 2.5) == Some(Action::Line(0, 1)));
@@ -2542,24 +3004,24 @@ mod tests {
         assert!(d.track.is_none() && matches!(d.words, Words::Searching));
         assert!(d.line.is_none(), "the same title is not a recording match");
         // A stream never gets a length, so the wait for it ends.
-        assert!(d.deadline(true).is_some() && !d.wordless());
+        assert!(d.deadline(true).is_some() && !d.unknown);
         let later = Instant::now() + PATIENCE;
         d.update(later, panel, true, true);
-        assert!(d.wordless());
+        assert!(d.unknown);
         d.audio.duration = Some(60.0);
         d.look_up();
-        assert!(d.track.is_some() && !d.wordless());
+        assert!(d.track.is_some() && !d.unknown);
 
         d.words = Words::Found(Lyrics::Missing);
-        assert_eq!(d.panel(Page::Music), NotchMode::Panel(314));
+        assert_eq!(d.panel(Page::Music), NotchMode::Panel(280));
         d.toggle_lyrics();
         assert_eq!(d.panel(Page::Music), NotchMode::Panel(280));
         d.toggle_lyrics();
 
         d.words = Words::Found(Lyrics::Plain(vec![String::new(); 5]));
-        d.words_scroll(9);
+        d.words_scroll(9, now);
         assert_eq!(d.words_offset, 2);
-        d.words_scroll(-9);
+        d.words_scroll(-9, now);
         assert_eq!(d.words_offset, 0);
     }
 }

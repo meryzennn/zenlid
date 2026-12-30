@@ -102,13 +102,16 @@ fn run(links: Links, stop: &AtomicBool, rx: &Receiver<Check>, publish: impl Fn(V
         if due <= now {
             schedule.begin(now);
             let mut answered = false;
-            for host in Host::OTHERS.into_iter().filter(|host| links.has(*host)) {
+            let hosts = Host::OTHERS.into_iter();
+            for host in hosts.filter(|host| links.has(*host) && host.reports_limits()) {
                 // Without an answer the last numbers stay, and age visibly.
-                if let Some(accounts) = read(host, stop).filter(|found| !found.is_empty()) {
-                    answered = true;
-                    known.retain(|old| old.host != host);
-                    known.extend(accounts.into_iter().map(|account| gauges(account, now)));
-                }
+                let accounts = read(host, stop).map(|accounts| {
+                    accounts
+                        .into_iter()
+                        .map(|account| gauges(account, now))
+                        .collect()
+                });
+                answered |= replace_host(&mut known, host, accounts);
             }
             schedule.complete(unix_now(), answered);
             if stop.load(Ordering::Acquire) {
@@ -136,6 +139,15 @@ fn gauges(account: Account, now: i64) -> Gauges {
         label: account.label,
         meters: limits.meters().to_vec(),
     }
+}
+
+fn replace_host(known: &mut Vec<Gauges>, host: Host, accounts: Option<Vec<Gauges>>) -> bool {
+    let Some(accounts) = accounts else {
+        return false;
+    };
+    known.retain(|old| old.host != host);
+    known.extend(accounts);
+    true
 }
 
 /// Searches only absolute folders on PATH, never the current one, and then where the agent
@@ -168,7 +180,7 @@ fn read(host: Host, stop: &AtomicBool) -> Option<Vec<Account>> {
             find(&["omp.exe"], r"omp\omp.exe")?,
             &["usage", "--json", "--no-extensions"],
         ),
-        Host::Claude => return None,
+        Host::Claude | Host::OpenCode | Host::Cursor | Host::Pi => return None,
     };
     let mut command = Command::new(&cli);
     command
@@ -201,5 +213,37 @@ fn read(host: Host, stop: &AtomicBool) -> Option<Vec<Account>> {
         _ if done != Ok(true) => None,
         Host::Omp => Some(omp(&answer)),
         _ => Some(antigravity(&answer)),
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn gauge(host: Host) -> Gauges {
+        Gauges {
+            host,
+            provider: String::new(),
+            label: String::new(),
+            meters: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn successful_empty_read_clears_only_that_host() {
+        let mut known = vec![gauge(Host::Omp), gauge(Host::Antigravity)];
+
+        assert!(replace_host(&mut known, Host::Omp, Some(Vec::new())));
+
+        assert_eq!(known.len(), 1);
+        assert_eq!(known[0].host, Host::Antigravity);
+    }
+
+    #[test]
+    fn failed_read_keeps_last_host_reading() {
+        let mut known = vec![gauge(Host::Omp)];
+
+        assert!(!replace_host(&mut known, Host::Omp, None));
+
+        assert!(known == vec![gauge(Host::Omp)]);
     }
 }

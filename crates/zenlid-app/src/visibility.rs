@@ -4,26 +4,36 @@ use std::{
     ptr,
 };
 
-use windows::Win32::{
-    Foundation::{HANDLE, HWND, LPARAM, POINT, RECT, WPARAM},
-    Graphics::{
-        Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
-        Gdi::{ClientToScreen, MONITOR_DEFAULTTONULL, MonitorFromWindow},
-    },
-    System::{
-        Power::{
-            HPOWERNOTIFY, POWERBROADCAST_SETTING, RegisterPowerSettingNotification,
-            UnregisterPowerSettingNotification,
+use windows::{
+    Win32::{
+        Foundation::{HANDLE, HWND, LPARAM, POINT, RECT, WPARAM},
+        Graphics::{
+            Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
+            Gdi::{ClientToScreen, MONITOR_DEFAULTTONULL, MonitorFromWindow},
         },
-        SystemServices::GUID_SESSION_DISPLAY_STATUS,
+        System::{
+            Power::{
+                HPOWERNOTIFY, POWERBROADCAST_SETTING, RegisterPowerSettingNotification,
+                UnregisterPowerSettingNotification,
+            },
+            SystemServices::GUID_SESSION_DISPLAY_STATUS,
+        },
+        UI::{
+            Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
+            WindowsAndMessaging::*,
+        },
     },
-    UI::{
-        Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
-        WindowsAndMessaging::*,
-    },
+    core::BOOL,
 };
 
 pub const REFRESH_VISIBILITY: u32 = WM_APP + 1;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Coverage {
+    Clear,
+    Maximized,
+    Fullscreen,
+}
 
 thread_local! {
     static RECEIVER: Cell<HWND> = const { Cell::new(HWND(ptr::null_mut())) };
@@ -32,8 +42,7 @@ thread_local! {
 
 pub struct Watcher {
     foreground_hook: HWINEVENTHOOK,
-    geometry_hook: Cell<HWINEVENTHOOK>,
-    foreground_thread: Cell<u32>,
+    geometry_hook: HWINEVENTHOOK,
     power: Option<HPOWERNOTIFY>,
 }
 
@@ -42,10 +51,19 @@ impl Watcher {
         RECEIVER.set(hwnd);
         // SAFETY: Register only out-of-context events for the current desktop.
         // The recipient HWND is live on this thread until the watcher is dropped.
-        let (foreground_hook, power) = unsafe {
+        let (foreground_hook, geometry_hook, power) = unsafe {
             let foreground = SetWinEventHook(
                 EVENT_SYSTEM_FOREGROUND,
                 EVENT_SYSTEM_FOREGROUND,
+                None,
+                Some(window_event),
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+            );
+            let geometry = SetWinEventHook(
+                EVENT_OBJECT_DESTROY,
+                EVENT_OBJECT_LOCATIONCHANGE,
                 None,
                 Some(window_event),
                 0,
@@ -58,50 +76,38 @@ impl Watcher {
                 DEVICE_NOTIFY_WINDOW_HANDLE,
             )
             .ok();
-            (foreground, power)
+            (foreground, geometry, power)
         };
         Self {
             foreground_hook,
-            geometry_hook: Cell::new(HWINEVENTHOOK::default()),
-            foreground_thread: Cell::new(0),
+            geometry_hook,
             power,
         }
     }
 
-    pub fn fullscreen_on_monitor(&self, hwnd: HWND, bounds: RECT) -> bool {
+    pub fn coverage(&self, hwnd: HWND, bounds: RECT) -> Coverage {
         PENDING.set(false);
-        // SAFETY: The foreground HWND and these query buffers are used only for
-        // this observation. A window that disappears makes the queries fail safe.
-        unsafe {
-            let active = GetForegroundWindow();
-            let thread = if active.is_invalid() {
-                0
-            } else {
-                GetWindowThreadProcessId(active, None)
-            };
-            self.watch_geometry(thread);
-            thread != 0 && Self::is_fullscreen(active, hwnd, bounds)
-        }
+        monitor_coverage(hwnd, bounds)
     }
 
-    fn is_fullscreen(active: HWND, hwnd: HWND, bounds: RECT) -> bool {
-        // SAFETY: Both HWNDs are queried, not retained. All output buffers are
-        // local and a disappearing foreground window fails the visibility checks.
+    fn window_coverage(window: HWND, hwnd: HWND, bounds: RECT) -> Coverage {
+        // SAFETY: Both HWNDs are queried, not retained. A window that disappears
+        // makes the visibility checks fail closed.
         unsafe {
-            if active == hwnd
-                || active == GetDesktopWindow()
-                || active == GetShellWindow()
-                || is_desktop_worker(active)
-                || !IsWindowVisible(active).as_bool()
-                || IsIconic(active).as_bool()
-                || MonitorFromWindow(active, MONITOR_DEFAULTTONULL)
+            if window == hwnd
+                || window == GetDesktopWindow()
+                || window == GetShellWindow()
+                || is_desktop_worker(window)
+                || !IsWindowVisible(window).as_bool()
+                || IsIconic(window).as_bool()
+                || MonitorFromWindow(window, MONITOR_DEFAULTTONULL)
                     != MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL)
             {
-                return false;
+                return Coverage::Clear;
             }
             let mut cloaked = 0u32;
             if DwmGetWindowAttribute(
-                active,
+                window,
                 DWMWA_CLOAKED,
                 (&raw mut cloaked).cast(),
                 size_of::<u32>() as u32,
@@ -109,36 +115,47 @@ impl Watcher {
             .is_ok()
                 && cloaked != 0
             {
-                return false;
+                return Coverage::Clear;
             }
-            client_covers_monitor(active, bounds)
+            if client_covers_monitor(window, bounds) {
+                Coverage::Fullscreen
+            } else if IsZoomed(window).as_bool() {
+                Coverage::Maximized
+            } else {
+                Coverage::Clear
+            }
         }
     }
+}
 
-    fn watch_geometry(&self, thread: u32) {
-        if self.foreground_thread.replace(thread) == thread {
-            return;
-        }
-        let old = self.geometry_hook.take();
-        // SAFETY: Change the subscription on the registering thread. Filter by
-        // the foreground thread so other applications do not wake the UI.
-        unsafe {
-            if !old.is_invalid() {
-                let _ = UnhookWinEvent(old);
-            }
-            if thread != 0 {
-                self.geometry_hook.set(SetWinEventHook(
-                    EVENT_OBJECT_STATECHANGE,
-                    EVENT_OBJECT_LOCATIONCHANGE,
-                    None,
-                    Some(window_event),
-                    0,
-                    thread,
-                    WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
-                ));
-            }
-        }
+struct FullscreenSearch {
+    notch: HWND,
+    bounds: RECT,
+    coverage: Coverage,
+}
+
+unsafe extern "system" fn find_fullscreen(window: HWND, data: LPARAM) -> BOOL {
+    // SAFETY: `EnumWindows` calls synchronously with the live search state below.
+    let search = unsafe { &mut *(data.0 as *mut FullscreenSearch) };
+    search.coverage = search.coverage.max(Watcher::window_coverage(
+        window,
+        search.notch,
+        search.bounds,
+    ));
+    BOOL::from(search.coverage != Coverage::Fullscreen)
+}
+
+fn monitor_coverage(notch: HWND, bounds: RECT) -> Coverage {
+    let mut search = FullscreenSearch {
+        notch,
+        bounds,
+        coverage: Coverage::Clear,
+    };
+    // SAFETY: The callback's data points to `search`, which stays live through EnumWindows.
+    unsafe {
+        let _ = EnumWindows(Some(find_fullscreen), LPARAM((&raw mut search) as isize));
     }
+    search.coverage
 }
 
 impl Drop for Watcher {
@@ -147,7 +164,7 @@ impl Drop for Watcher {
         PENDING.set(false);
         // SAFETY: The registrations belong to this thread and are released once.
         unsafe {
-            for hook in [self.geometry_hook.get(), self.foreground_hook] {
+            for hook in [self.geometry_hook, self.foreground_hook] {
                 if !hook.is_invalid() {
                     let _ = UnhookWinEvent(hook);
                 }
@@ -171,16 +188,26 @@ unsafe extern "system" fn window_event(
     if event != EVENT_SYSTEM_FOREGROUND {
         if !matches!(
             event,
-            EVENT_OBJECT_STATECHANGE | EVENT_OBJECT_LOCATIONCHANGE
+            EVENT_OBJECT_DESTROY
+                | EVENT_OBJECT_HIDE
+                | EVENT_OBJECT_SHOW
+                | EVENT_OBJECT_STATECHANGE
+                | EVENT_OBJECT_LOCATIONCHANGE
         ) || object != OBJID_WINDOW.0
             || child != 0
         {
             return;
         }
-        // SAFETY: The returned handle is only compared, never dereferenced.
-        let foreground = unsafe { GetForegroundWindow() };
-        if hwnd != foreground {
-            return;
+        let recipient = RECEIVER.get();
+        if recipient.is_invalid() || event != EVENT_OBJECT_DESTROY {
+            // SAFETY: The event HWND is queried only to compare its monitor with the live notch.
+            let same_monitor = unsafe {
+                MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL)
+                    == MonitorFromWindow(recipient, MONITOR_DEFAULTTONULL)
+            };
+            if !same_monitor {
+                return;
+            }
         }
     }
     let recipient = RECEIVER.get();
@@ -304,7 +331,7 @@ mod tests {
     }
 
     #[test]
-    fn borderless_window_only_suppresses_the_notch_on_its_own_monitor() {
+    fn maximized_and_borderless_windows_suppress_on_their_monitor() {
         use windows::{
             Win32::Foundation::LRESULT,
             Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR},
@@ -383,20 +410,27 @@ mod tests {
                 )
                 .unwrap();
                 assert_eq!(
-                    Watcher::is_fullscreen(app, notch, primary),
+                    Watcher::window_coverage(app, notch, primary),
                     expected,
                     "{screen:?}"
                 );
             };
             for monitor in monitors {
-                check(monitor, monitor == primary);
+                check(
+                    monitor,
+                    if monitor == primary {
+                        Coverage::Fullscreen
+                    } else {
+                        Coverage::Clear
+                    },
+                );
             }
             check(
                 RECT {
                     bottom: primary.bottom - 1,
                     ..primary
                 },
-                false,
+                Coverage::Clear,
             );
             SetWindowPos(
                 captioned,
@@ -408,7 +442,23 @@ mod tests {
                 SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW,
             )
             .unwrap();
-            assert!(!Watcher::is_fullscreen(captioned, notch, primary));
+            assert_eq!(
+                Watcher::window_coverage(captioned, notch, primary),
+                Coverage::Clear
+            );
+            let _ = ShowWindow(captioned, SW_MAXIMIZE);
+            assert_eq!(
+                Watcher::window_coverage(captioned, notch, primary),
+                Coverage::Maximized
+            );
+            assert_ne!(
+                monitor_coverage(notch, primary),
+                Coverage::Clear,
+                "a maximized non-foreground window must suppress the notch"
+            );
+            check(primary, Coverage::Fullscreen);
+            assert_eq!(monitor_coverage(notch, primary), Coverage::Fullscreen);
+            let _ = ShowWindow(captioned, SW_RESTORE);
             let mut client = RECT {
                 right: primary.right - primary.left,
                 bottom: primary.bottom - primary.top,
@@ -425,7 +475,10 @@ mod tests {
                 SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW,
             )
             .unwrap();
-            assert!(Watcher::is_fullscreen(captioned, notch, primary));
+            assert_eq!(
+                Watcher::window_coverage(captioned, notch, primary),
+                Coverage::Fullscreen
+            );
 
             unsafe extern "system" fn plain(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 // SAFETY: Forwards the arguments Windows supplied, unchanged.
@@ -451,7 +504,10 @@ mod tests {
                 None,
             )
             .unwrap();
-            assert!(!Watcher::is_fullscreen(desktop, notch, primary));
+            assert_eq!(
+                Watcher::window_coverage(desktop, notch, primary),
+                Coverage::Clear
+            );
             DestroyWindow(desktop).unwrap();
             DestroyWindow(captioned).unwrap();
             DestroyWindow(app).unwrap();

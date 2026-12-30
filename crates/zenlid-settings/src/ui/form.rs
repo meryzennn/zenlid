@@ -1,11 +1,15 @@
 //! Native controls retain Windows keyboard navigation, focus indicators and accessibility roles.
 
-use std::{cell::RefCell, path::Path};
+use super::skin::px;
+use std::{
+    cell::{Cell, RefCell},
+    path::Path,
+};
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, WPARAM},
         UI::{
-            Controls::EM_SETLIMITTEXT,
+            Controls::{EM_SETLIMITTEXT, TBM_SETPAGESIZE, TBM_SETPOS, TBM_SETRANGE},
             Input::KeyboardAndMouse::{EnableWindow, SetFocus},
             WindowsAndMessaging::*,
         },
@@ -92,21 +96,25 @@ const LONGITUDE: i32 = 82;
 /// The first of three buttons with search results.
 pub const RESULT: i32 = 83;
 pub const LAST_RESULT: i32 = 85;
-/// One row per tab: a switch, then buttons that move it.
-const TAB: i32 = 86;
-pub const UP: i32 = 92;
-const LAST_UP: i32 = UP + 5;
-pub const DOWN: i32 = 98;
-pub const LAST_DOWN: i32 = DOWN + 5;
+/// One row per tab in `PAGES`. Its place on the page follows the chosen order.
+pub const TAB: i32 = 86;
+pub const LAST_TAB: i32 = TAB + 5;
+const SOUND_NAME: i32 = 92;
+pub const SOUND_PLAY: i32 = 93;
+pub const SOUND_CHOOSE: i32 = 94;
+pub const SOUND_DEFAULT: i32 = 95;
+const VOLUME: i32 = 96;
+const VOLUME_VALUE: i32 = 97;
 const LYRICS: i32 = 104;
 const CLOSED_LYRICS: i32 = 105;
 /// One status row per supported agent.
-const LINK_STATE: i32 = 106;
-const SETUP_STATE: i32 = 110;
+const LINK_STATE: i32 = 120;
+const SETUP_STATE: i32 = 117;
 const MINIMAL: i32 = 112;
 const CLOCK: i32 = 113;
 pub const OUTLINE: i32 = 114;
 const EXPANDED_LYRICS: i32 = 115;
+const LYRICS_OFFSET: i32 = 116;
 
 /// Tabs with a page, and the switch that turns each feature on.
 const PAGES: [(&str, &str, i32); 6] = [
@@ -117,6 +125,9 @@ const PAGES: [(&str, &str, i32); 6] = [
     ("system", "System", SHOW_SYSTEM),
     ("weather", "Weather", SHOW_WEATHER),
 ];
+
+/// Missing from the Windows metadata.
+pub const TBM_GETPOS: u32 = WM_USER;
 
 /// Supporting text inside a card, and its label above the card.
 pub const HINT: i32 = -1;
@@ -152,6 +163,7 @@ pub enum Kind {
     Toggle,
     /// One option of a radio group.
     Segment,
+    Slider,
     Edit,
     List,
     Readout,
@@ -164,13 +176,10 @@ const fn row(y: i32, height: i32) -> [i32; 4] {
     [PANE[0] + 6, y + 3, PANE[1] - 12, height - 6]
 }
 
-const fn tab(index: i32) -> [i32; 4] {
-    let [x, y, _, height] = row(82 + 44 * index, 44);
-    [x, y, 290, height]
-}
+const TAB_PITCH: i32 = 44;
 
-const fn mover(index: i32, x: i32) -> [i32; 4] {
-    [x, 90 + 44 * index, 50, 28]
+const fn tab(index: i32) -> [i32; 4] {
+    row(82 + TAB_PITCH * index, TAB_PITCH)
 }
 
 const fn section(y: i32) -> [i32; 4] {
@@ -197,40 +206,27 @@ const CONTROLS: &[Spec] = &[
 
     (GENERAL, SECTION, Label, section(64), "Startup"),
     (GENERAL, STARTUP, Toggle, row(82, 42), "Start with Windows"),
-    (GENERAL, SECTION, Label, section(136), "Sounds"),
-    (GENERAL, SOUNDS, Toggle, row(154, 48), "Notification sounds\nPlays with each alert that is turned on"),
-    (GENERAL, SECTION, Label, section(214), "Auto-hide"),
-    (GENERAL, FULLSCREEN, Toggle, row(232, 48), "Hide in full screen\nHover at the top center to reveal the notch"),
-    (GENERAL, 0, Label, [228, 286, 156, 18], "Hide when idle"),
-    (GENERAL, HINT, Label, [228, 304, 156, 18], "No music or active agents"),
-    (GENERAL, IDLE, Segment, [391, 291, 56, 26], "Off"),
-    (GENERAL, IDLE + 100, Segment, [447, 291, 56, 26], "1 min"),
-    (GENERAL, IDLE + 101, Segment, [503, 291, 56, 26], "5 min"),
-    (GENERAL, IDLE + 102, Segment, [559, 291, 56, 26], "10 min"),
-    (GENERAL, SECTION, Label, section(340), "Interface"),
-    (GENERAL, 0, Label, [228, 370, 190, 20], "Language"),
-    (GENERAL, 0, Value, [428, 370, 190, 20], "English"),
+    (GENERAL, SECTION, Label, section(136), "Auto-hide"),
+    (GENERAL, FULLSCREEN, Toggle, row(154, 48), "Hide when maximized or full-screen\nHover at the top center to reveal the notch"),
+    (GENERAL, 0, Label, [228, 208, 156, 18], "Hide when idle"),
+    (GENERAL, HINT, Label, [228, 226, 156, 18], "No music or active agents"),
+    (GENERAL, IDLE, Segment, [391, 213, 56, 26], "Off"),
+    (GENERAL, IDLE + 100, Segment, [447, 213, 56, 26], "1 min"),
+    (GENERAL, IDLE + 101, Segment, [503, 213, 56, 26], "5 min"),
+    (GENERAL, IDLE + 102, Segment, [559, 213, 56, 26], "10 min"),
+    (GENERAL, SECTION, Label, section(262), "Interface"),
+    (GENERAL, 0, Label, [228, 292, 190, 20], "Language"),
+    (GENERAL, 0, Value, [428, 292, 190, 20], "English"),
 
     (TABS, SECTION, Label, section(64), "Order and visibility"),
-    (TABS, TAB, Toggle, tab(0), ""),
-    (TABS, UP, Button, mover(0, 520), "Up"),
-    (TABS, DOWN, Button, mover(0, 574), "Down"),
-    (TABS, TAB + 1, Toggle, tab(1), ""),
-    (TABS, UP + 1, Button, mover(1, 520), "Up"),
-    (TABS, DOWN + 1, Button, mover(1, 574), "Down"),
-    (TABS, TAB + 2, Toggle, tab(2), ""),
-    (TABS, UP + 2, Button, mover(2, 520), "Up"),
-    (TABS, DOWN + 2, Button, mover(2, 574), "Down"),
-    (TABS, TAB + 3, Toggle, tab(3), ""),
-    (TABS, UP + 3, Button, mover(3, 520), "Up"),
-    (TABS, DOWN + 3, Button, mover(3, 574), "Down"),
-    (TABS, TAB + 4, Toggle, tab(4), ""),
-    (TABS, UP + 4, Button, mover(4, 520), "Up"),
-    (TABS, DOWN + 4, Button, mover(4, 574), "Down"),
-    (TABS, TAB + 5, Toggle, tab(5), ""),
-    (TABS, UP + 5, Button, mover(5, 520), "Up"),
-    (TABS, DOWN + 5, Button, mover(5, 574), "Down"),
-    (TABS, SECTION, Label, section(356), "Turning a tab off also stops its alerts and background work."),
+    (TABS, TAB, Toggle, tab(0), "Agents"),
+    (TABS, TAB + 1, Toggle, tab(1), "Music"),
+    (TABS, TAB + 2, Toggle, tab(2), "Timer"),
+    (TABS, TAB + 3, Toggle, tab(3), "Shelf"),
+    (TABS, TAB + 4, Toggle, tab(4), "System"),
+    (TABS, TAB + 5, Toggle, tab(5), "Weather"),
+    (TABS, SECTION, Label, section(356), "Drag a tab to move it, or select it and press Alt+Up or Alt+Down."),
+    (TABS, SECTION, Label, section(376), "Turning a tab off also stops its alerts and background work."),
 
     (AGENTS, SECTION, Label, section(64), "Visibility"),
     (AGENTS, SHOW_AGENTS, Toggle, row(82, 38), "Show Agents in the notch"),
@@ -266,32 +262,48 @@ const CONTROLS: &[Spec] = &[
     (CLAUDE, FALLBACK, Toggle, row(409, 48), "Status line fallback\nOn agent setup, only if no status line is installed"),
 
     (MORE, SECTION, Label, section(64), "Supported agents"),
-    (MORE, 0, Label, [252, 94, 188, 20], "Claude Code"),
-    (MORE, LINK_STATE, Value, [438, 94, 180, 20], ""),
-    (MORE, 0, Label, [252, 138, 188, 20], "Codex"),
-    (MORE, LINK_STATE + 1, Value, [438, 138, 180, 20], ""),
-    (MORE, 0, Label, [252, 182, 188, 20], "Antigravity"),
-    (MORE, LINK_STATE + 2, Value, [438, 182, 180, 20], ""),
-    (MORE, 0, Label, [252, 226, 188, 20], "Oh My Pi (omp)"),
-    (MORE, LINK_STATE + 3, Value, [438, 226, 180, 20], ""),
-    (MORE, SECTION, Label, section(276), "Automatic setup"),
-    (MORE, SETUP_STATE, Label, [228, 308, 390, 20], "Checking setup…"),
-    (MORE, HINT, Label, [228, 334, 390, 42], "New activity appears after restarting the relevant agent. In Codex, review Zenlid’s hooks with /hooks."),
-    (MORE, SETUP_AGENTS, Button, [228, 381, 172, 36], "Enable auto setup"),
-    (MORE, REMOVE_AGENT_HOOKS, Button, [412, 381, 182, 36], "Remove Zenlid hooks"),
-    (MORE, SECTION, Label, section(438), "Prompts, answers and permission decisions stay in the agent."),
+    (MORE, 0, Label, [252, 88, 188, 20], "Claude Code"),
+    (MORE, LINK_STATE, Value, [438, 88, 180, 20], ""),
+    (MORE, 0, Label, [252, 118, 188, 20], "Codex"),
+    (MORE, LINK_STATE + 1, Value, [438, 118, 180, 20], ""),
+    (MORE, 0, Label, [252, 148, 188, 20], "Antigravity"),
+    (MORE, LINK_STATE + 2, Value, [438, 148, 180, 20], ""),
+    (MORE, 0, Label, [252, 178, 188, 20], "Oh My Pi (omp)"),
+    (MORE, LINK_STATE + 3, Value, [438, 178, 180, 20], ""),
+    (MORE, 0, Label, [252, 208, 188, 20], "OpenCode"),
+    (MORE, LINK_STATE + 4, Value, [438, 208, 180, 20], ""),
+    (MORE, 0, Label, [252, 238, 188, 20], "Cursor"),
+    (MORE, LINK_STATE + 5, Value, [438, 238, 180, 20], ""),
+    (MORE, 0, Label, [252, 268, 188, 20], "Pi"),
+    (MORE, LINK_STATE + 6, Value, [438, 268, 180, 20], ""),
+    (MORE, SECTION, Label, section(308), "Automatic setup"),
+    (MORE, SETUP_STATE, Label, [228, 338, 390, 20], "Checking setup…"),
+    (MORE, HINT, Label, [228, 362, 390, 38], "New activity appears after restarting the relevant agent. In Codex, review Zenlid’s hooks with /hooks."),
+    (MORE, SETUP_AGENTS, Button, [228, 407, 172, 34], "Enable auto setup"),
+    (MORE, REMOVE_AGENT_HOOKS, Button, [412, 407, 182, 34], "Remove Zenlid hooks"),
+    (MORE, SECTION, Label, section(462), "Prompts, answers and permission decisions stay in the agent."),
 
     (ALERTS, SECTION, Label, section(64), "Agent activity"),
-    (ALERTS, PERMISSION, Toggle, row(82, 48), "Permission requested\nAnswer in the agent itself"),
-    (ALERTS, DONE, Toggle, row(130, 38), "Work completed"),
-    (ALERTS, 0, Label, [228, 178, 280, 20], "Minimum work time (seconds)"),
-    (ALERTS, MINIMUM, Edit, [530, 173, 88, 30], ""),
-    (ALERTS, FAILED, Toggle, row(208, 40), "Work failed"),
-    (ALERTS, SECTION, Label, section(260), "Usage limits"),
-    (ALERTS, LIMIT, Toggle, row(278, 40), "Limit threshold reached"),
-    (ALERTS, 0, Label, [228, 328, 250, 20], "Thresholds (% used, e.g. 70, 90)"),
-    (ALERTS, THRESHOLDS, Edit, [490, 323, 128, 30], ""),
-    (ALERTS, RESET, Toggle, row(358, 40), "Limit reset confirmed"),
+    (ALERTS, PERMISSION, Toggle, row(82, 44), "Permission requested\nAnswer in the agent itself"),
+    (ALERTS, DONE, Toggle, row(126, 34), "Work completed"),
+    (ALERTS, 0, Label, [228, 168, 280, 20], "Minimum work time (seconds)"),
+    (ALERTS, MINIMUM, Edit, [530, 163, 88, 30], ""),
+    (ALERTS, FAILED, Toggle, row(196, 34), "Work failed"),
+    (ALERTS, SECTION, Label, section(236), "Usage limits"),
+    (ALERTS, LIMIT, Toggle, row(254, 34), "Limit threshold reached"),
+    (ALERTS, 0, Label, [228, 296, 250, 20], "Thresholds (% used, e.g. 70, 90)"),
+    (ALERTS, THRESHOLDS, Edit, [490, 291, 128, 30], ""),
+    (ALERTS, RESET, Toggle, row(324, 34), "Limit reset confirmed"),
+    (ALERTS, SECTION, Label, section(364), "Sound"),
+    (ALERTS, SOUNDS, Toggle, row(382, 34), "Play a sound with alerts and the timer"),
+    (ALERTS, 0, Label, [228, 422, 90, 20], "Volume"),
+    (ALERTS, VOLUME, Slider, [330, 420, 236, 24], "Volume"),
+    (ALERTS, VOLUME_VALUE, Value, [572, 422, 46, 20], ""),
+    (ALERTS, 0, Label, [228, 457, 84, 20], "Alert sound"),
+    (ALERTS, SOUND_NAME, Value, [314, 457, 110, 20], ""),
+    (ALERTS, SOUND_PLAY, Button, [434, 453, 48, 28], "Play"),
+    (ALERTS, SOUND_CHOOSE, Button, [486, 453, 70, 28], "Choose…"),
+    (ALERTS, SOUND_DEFAULT, Button, [560, 453, 58, 28], "Default"),
 
     (DISPLAY, SECTION, Label, section(64), "Notch"),
     (DISPLAY, 0, Label, [228, 94, 280, 20], "Size (100–150%)"),
@@ -306,16 +318,19 @@ const CONTROLS: &[Spec] = &[
     (DISPLAY, HINT, Label, [228, 374, 244, 64], "Centered on the primary display.\nPreview compares dark and light wallpapers."),
 
     (MUSIC, SECTION, Label, section(64), "Playback"),
-    (MUSIC, AUDIO, Toggle, row(82, 48), "Show Music\nSee and control what Windows is playing"),
-    (MUSIC, ARTWORK, Toggle, row(130, 48), "Album artwork\nUses the cover from the current player"),
-    (MUSIC, SECTION, Label, section(190), "Lyrics"),
-    (MUSIC, LYRICS, Toggle, row(208, 48), "Show lyrics\nSends the title, artist, album and length to LRCLIB.net"),
-    (MUSIC, CLOSED_LYRICS, Toggle, row(256, 48), "Lyrics in the closed notch\nShows the words being sung in place of the title"),
-    (MUSIC, EXPANDED_LYRICS, Toggle, row(304, 44), "Show 7 lyric lines\nOff shows 3 lines"),
-    (MUSIC, SECTION, Label, section(360), "Sources"),
-    (MUSIC, 0, Label, [228, 391, 124, 20], "Ignored apps"),
-    (MUSIC, HINT, Value, [362, 391, 256, 20], "One app name or ID per line"),
-    (MUSIC, IGNORE, List, [228, 416, 390, 62], ""),
+    (MUSIC, AUDIO, Toggle, row(82, 42), "Show Music\nSee and control what Windows is playing"),
+    (MUSIC, ARTWORK, Toggle, row(124, 42), "Album artwork\nUses the cover from the current player"),
+    (MUSIC, SECTION, Label, section(174), "Lyrics"),
+    (MUSIC, LYRICS, Toggle, row(192, 42), "Show lyrics\nSends the title, artist, album and length to LRCLIB.net"),
+    (MUSIC, CLOSED_LYRICS, Toggle, row(234, 42), "Lyrics in the closed notch\nShows the words being sung in place of the title"),
+    (MUSIC, EXPANDED_LYRICS, Toggle, row(276, 38), "Show 7 lyric lines\nOff shows 3 lines"),
+    (MUSIC, 0, Label, [228, 319, 290, 19], "Lyrics timing (ms)"),
+    (MUSIC, HINT, Label, [228, 338, 290, 18], "Negative is earlier, positive is later, up to 5000"),
+    (MUSIC, LYRICS_OFFSET, Edit, [530, 323, 88, 30], ""),
+    (MUSIC, SECTION, Label, section(370), "Sources"),
+    (MUSIC, 0, Label, [228, 396, 124, 20], "Ignored apps"),
+    (MUSIC, HINT, Value, [362, 397, 256, 18], "One app name or ID per line"),
+    (MUSIC, IGNORE, List, [228, 420, 390, 56], ""),
 
     (TIMER, SECTION, Label, section(64), "Focus and countdown"),
     (TIMER, COUNTDOWN, Toggle, row(82, 48), "Show Timer\nTurning this off also stops a running timer"),
@@ -378,25 +393,25 @@ type Group = (i32, i32, i32, &'static [i32]);
 /// Page, top, bottom and boundaries between rows.
 const GROUPS: &[Group] = &[
     (GENERAL, 82, 124, &[]),
-    (GENERAL, 154, 202, &[]),
-    (GENERAL, 232, 328, &[280]),
-    (GENERAL, 358, 402, &[]),
+    (GENERAL, 154, 250, &[202]),
+    (GENERAL, 280, 324, &[]),
     (TABS, 82, 346, &[126, 170, 214, 258, 302]),
     (AGENTS, 82, 234, &[120, 158, 196]),
     (AGENTS, 264, 382, &[302, 342]),
-    (AGENTS, 412, 455, &[]),
+    (AGENTS, 412, 476, &[]),
     (CLAUDE, 82, 198, &[]),
     (CLAUDE, 228, 379, &[]),
     (CLAUDE, 409, 457, &[]),
-    (MORE, 82, 258, &[126, 170, 214]),
-    (MORE, 296, 427, &[]),
-    (ALERTS, 82, 248, &[130, 168, 208]),
-    (ALERTS, 278, 398, &[318, 358]),
+    (MORE, 82, 294, &[113, 143, 173, 203, 233, 263]),
+    (MORE, 326, 451, &[]),
+    (ALERTS, 82, 230, &[126, 160, 196]),
+    (ALERTS, 254, 358, &[288, 324]),
+    (ALERTS, 382, 486, &[416, 448]),
     (DISPLAY, 82, 314, &[126, 170, 218, 266]),
     (DISPLAY, 342, 460, &[]),
-    (MUSIC, 82, 178, &[130]),
-    (MUSIC, 208, 348, &[256, 304]),
-    (MUSIC, 378, 486, &[]),
+    (MUSIC, 82, 166, &[124]),
+    (MUSIC, 192, 362, &[234, 276, 314]),
+    (MUSIC, 388, 486, &[]),
     (TIMER, 82, 130, &[]),
     (TIMER, 160, 368, &[200, 240, 280, 320]),
     (SHELF, 82, 218, &[130, 170]),
@@ -408,7 +423,7 @@ const GROUPS: &[Group] = &[
 ];
 const SEGMENTS: [(i32, [i32; 4]); 3] = [
     (WEATHER, [388, 171, 230, 32]),
-    (GENERAL, [388, 288, 230, 32]),
+    (GENERAL, [388, 210, 230, 32]),
     (AGENTS, [388, 417, 230, 32]),
 ];
 
@@ -439,9 +454,30 @@ pub struct Form {
     chosen: RefCell<Option<Place>>,
     /// Every tab ID, including tabs without a page yet.
     order: RefCell<Vec<String>>,
+    /// Where each tab row is now, in pixels. It glides to its place in the order.
+    tops: Cell<[i32; PAGES.len()]>,
+    sound: RefCell<Option<String>>,
 }
 
 pub type Invalid = (i32, String);
+
+/// Moves one tab to a place among the tabs with a page. The others keep their order.
+fn reordered(order: &[String], tab: &str, to: usize) -> Vec<String> {
+    let has_page = |id: &String| PAGES.iter().any(|page| page.0 == id);
+    let mut shown: Vec<_> = order.iter().filter(|id| has_page(id)).cloned().collect();
+    if let Some(from) = shown.iter().position(|id| id == tab) {
+        let tab = shown.remove(from);
+        shown.insert(to.min(shown.len()), tab);
+    }
+    let mut shown = shown.into_iter();
+    order
+        .iter()
+        .map(|id| {
+            let next = has_page(id).then(|| shown.next()).flatten();
+            next.unwrap_or_else(|| id.clone())
+        })
+        .collect()
+}
 
 impl Form {
     pub fn new(parent: HWND) -> Result<Self> {
@@ -450,7 +486,13 @@ impl Form {
             let (class, flags) = match kind {
                 // SS_NOPREFIX keeps ampersands in diagnostic strings literal.
                 Label => (w!("STATIC"), WINDOW_STYLE(0x80)),
-                Value => (w!("STATIC"), WINDOW_STYLE(0x82)),
+                // SS_ENDELLIPSIS shortens long file names.
+                Value => (w!("STATIC"), WINDOW_STYLE(0x4082)),
+                // TBS_NOTICKS
+                Slider => (
+                    w!("msctls_trackbar32"),
+                    WS_TABSTOP | WS_GROUP | WINDOW_STYLE(0x10),
+                ),
                 Button => (
                     w!("BUTTON"),
                     WS_TABSTOP | WS_GROUP | WINDOW_STYLE(BS_OWNERDRAW as u32),
@@ -502,6 +544,10 @@ impl Form {
             };
             if matches!(kind, Button | Toggle | Segment) {
                 super::skin::adopt(hwnd)?;
+            } else if kind == Slider {
+                send(hwnd, TBM_SETRANGE, 0, 100 << 16);
+                send(hwnd, TBM_SETPAGESIZE, 0, 10);
+                super::skin::adopt_slider(hwnd)?;
             } else if kind == List {
                 send(hwnd, EM_SETLIMITTEXT, 2 * 1024 * 1024, 0);
             }
@@ -511,6 +557,8 @@ impl Form {
             controls,
             chosen: RefCell::default(),
             order: RefCell::default(),
+            tops: Cell::default(),
+            sound: RefCell::default(),
         })
     }
 
@@ -529,18 +577,16 @@ impl Form {
     }
 
     pub fn page(&self, selected: i32) {
-        self.page_at(selected, 0);
+        super::skin::show_page(self.controls[0], selected, || self.show(selected));
     }
 
-    pub fn page_at(&self, selected: i32, offset: i32) {
-        super::skin::show_page(self.controls[0], selected, offset, || {
-            self.show(selected);
-            super::skin::page_offset(self, selected, offset);
-        });
-    }
-
-    pub fn page_offset(&self, page: i32, offset: i32) {
-        super::skin::page_offset(self, page, offset);
+    pub fn hide(&self, page: i32) {
+        for (hwnd, ..) in self.widgets().filter(|widget| widget.1 == page) {
+            // SAFETY: Each control belongs to this UI thread.
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+        }
     }
 
     fn show(&self, selected: i32) {
@@ -570,7 +616,6 @@ impl Form {
             let enabled = match kind {
                 Label | Value | Readout => continue,
                 Button if (MORE..=ABOUT).contains(&id) => true,
-                Button if matches!(id, UP | LAST_DOWN) => false,
                 Button if matches!(id, LOGS | RELEASES | GUIDE | RELOAD) => !busy,
                 _ => !busy && writable && (id != STARTUP || startup_known),
             };
@@ -637,40 +682,117 @@ impl Form {
             .collect()
     }
 
-    fn show_tabs(&self) {
-        for ((_, name, switch), id) in self.tabs().into_iter().zip(TAB..) {
-            self.set(id, name);
-            self.check(id, self.checked(switch));
+    fn slot(&self, id: i32) -> Option<usize> {
+        self.tabs().iter().position(|&(tab, ..)| {
+            PAGES
+                .get((id - TAB) as usize)
+                .is_some_and(|page| page.0 == tab)
+        })
+    }
+
+    fn reorder(&self, id: i32, to: usize) {
+        let order = reordered(&self.order.borrow(), PAGES[(id - TAB) as usize].0, to);
+        self.order.replace(order);
+    }
+
+    /// Keeps a dragged row under the pointer and gives it the place that it covers.
+    pub fn drag_tab(&self, id: i32, top: i32) {
+        let Some(slot) = self.slot(id) else { return };
+        let (first, last) = (px(tab(0)[1]), px(tab(PAGES.len() as i32 - 1)[1]));
+        let top = top.clamp(first, last);
+        self.put_tab(id, top);
+        let pitch = px(TAB_PITCH).max(1);
+        let to = ((top - first + pitch / 2) / pitch) as usize;
+        if to != slot {
+            self.reorder(id, to);
         }
     }
 
-    /// Swaps a tab with its neighbor and keeps the focus on it.
-    pub fn move_tab(&self, button: i32) {
-        let down = button >= DOWN;
-        let from = (button - if down { DOWN } else { UP }) as usize;
-        let tabs = self.tabs();
-        let to = if down { from + 1 } else { from.wrapping_sub(1) };
-        let (Some(moved), Some(other)) = (tabs.get(from), tabs.get(to)) else {
-            return;
-        };
-        {
-            let mut order = self.order.borrow_mut();
-            let at = |id: &str| order.iter().position(|known| known == id);
-            if let (Some(a), Some(b)) = (at(moved.0), at(other.0)) {
-                order.swap(a, b);
-            }
+    pub fn step_tab(&self, id: i32, down: bool) {
+        if let Some(slot) = self.slot(id) {
+            let to = if down {
+                slot + 1
+            } else {
+                slot.saturating_sub(1)
+            };
+            self.reorder(id, to);
         }
-        self.show_tabs();
-        // The outermost buttons lead nowhere, so use the one next to them there.
-        let next = match button + if down { 1 } else { -1 } {
-            LAST_DOWN => LAST_UP,
-            UP => DOWN,
-            id => id,
-        };
-        // SAFETY: The enabled button is visible and owned by this window.
+    }
+
+    fn put_tab(&self, id: i32, top: i32) {
+        let [x, _, w, h] = tab(0);
+        let mut tops = self.tops.get();
+        tops[(id - TAB) as usize] = top;
+        self.tops.set(tops);
+        // SAFETY: The row is owned by this window on the current thread.
         unsafe {
-            let _ = SetFocus(Some(self.handle(next)));
+            let _ = MoveWindow(self.handle(id), px(x), top, px(w), px(h), true);
         }
+    }
+
+    /// Moves the rows toward their places, except the one that is held. Returns whether any
+    /// of them has farther to go.
+    pub fn settle_tabs(&self, held: Option<i32>, at_once: bool) -> bool {
+        let mut moving = false;
+        for id in TAB..=LAST_TAB {
+            let Some(slot) = self.slot(id).filter(|_| held != Some(id)) else {
+                continue;
+            };
+            let goal = px(tab(slot as i32)[1]);
+            let left = goal - self.tops.get()[(id - TAB) as usize];
+            let step = if at_once || left.abs() < 3 {
+                left
+            } else {
+                left * 2 / 5 + left.signum()
+            };
+            if step != 0 || at_once {
+                self.put_tab(id, goal - left + step);
+            }
+            moving |= step != left;
+        }
+        moving
+    }
+
+    /// The Tab key visits controls in window order, so that follows the visible order. A
+    /// dragged row goes on top of the rows that it passes.
+    pub fn stack_tabs(&self, held: Option<i32>) {
+        let first = CONTROLS
+            .iter()
+            .position(|c| c.1 == TAB)
+            .expect("tab rows belong to the settings form");
+        let mut above = self.controls[first - 1];
+        let mut rows: Vec<_> = (TAB..=LAST_TAB).collect();
+        rows.sort_by_key(|&id| (held != Some(id), self.slot(id)));
+        for id in rows {
+            let row = self.handle(id);
+            // SAFETY: Both controls are children of this window on the current thread.
+            unsafe {
+                let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+                let _ = SetWindowPos(row, Some(above), 0, 0, 0, 0, flags);
+            }
+            above = row;
+        }
+    }
+
+    pub fn volume(&self) -> u32 {
+        send(self.handle(VOLUME), TBM_GETPOS, 0, 0).clamp(0, 100) as u32
+    }
+
+    pub fn show_volume(&self) {
+        self.set(VOLUME_VALUE, &format!("{}%", self.volume()));
+    }
+
+    pub fn sound(&self) -> Option<String> {
+        self.sound.borrow().clone()
+    }
+
+    pub fn set_sound(&self, file: Option<String>) {
+        let name = file.as_deref().map(|file| {
+            let name = Path::new(file).file_name();
+            name.map_or(file.into(), |name| name.to_string_lossy())
+        });
+        self.set(SOUND_NAME, name.as_deref().unwrap_or("Windows"));
+        self.sound.replace(file);
     }
 
     /// Each feature has a switch on its own page and one on the Tabs page. Asking for the
@@ -679,7 +801,7 @@ impl Form {
         if clicked == WINDOWS_PLACE && self.checked(WINDOWS_PLACE) {
             return self.show_weather();
         }
-        for ((_, _, switch), id) in self.tabs().into_iter().zip(TAB..) {
+        for ((_, _, switch), id) in PAGES.into_iter().zip(TAB..) {
             if clicked == id {
                 self.check(switch, self.checked(id));
             } else if clicked == switch {
@@ -785,10 +907,6 @@ impl Form {
         send(self.handle(id), BM_GETCHECK, 0, 0) == 1
     }
 
-    pub fn outline(&self) -> bool {
-        self.checked(OUTLINE)
-    }
-
     pub fn invalid(&self, (id, reason): Invalid) -> i32 {
         let page = CONTROLS.iter().find(|c| c.1 == id).map_or(GENERAL, |c| c.0);
         self.page(page);
@@ -838,7 +956,19 @@ impl Form {
             self.check(id, checked);
         }
         self.order.replace(cfg.tabs.complete());
-        self.show_tabs();
+        for ((_, _, switch), id) in PAGES.into_iter().zip(TAB..) {
+            self.check(id, self.checked(switch));
+        }
+        self.settle_tabs(None, true);
+        self.stack_tabs(None);
+        send(
+            self.handle(VOLUME),
+            TBM_SETPOS,
+            1,
+            cfg.general.sound_volume as isize,
+        );
+        self.show_volume();
+        self.set_sound(cfg.general.sound_file.clone());
         for (id, value) in [
             (DWELL, cfg.agents.dwell_ms),
             (TRANSITION, cfg.agents.transition_ms),
@@ -877,6 +1007,7 @@ impl Form {
                 .join(", "),
         );
         self.set(IGNORE, &cfg.audio.ignored_apps.join("\r\n"));
+        self.set(LYRICS_OFFSET, &cfg.audio.lyrics_offset_ms.to_string());
         self.set(CLI, cfg.claude.cli_path.as_deref().unwrap_or_default());
         for (minutes, id) in IDLE_DELAYS {
             let checked = usize::from(minutes == cfg.general.hide_when_idle_minutes);
@@ -932,6 +1063,8 @@ impl Form {
             .ok_or_else(|| (IDLE, "Choose when to hide the idle notch.".into()))?
             .0;
         cfg.general.sounds = self.checked(SOUNDS);
+        cfg.general.sound_volume = self.volume();
+        cfg.general.sound_file = self.sound();
         // A tab can also be hidden by hand in the file. Leave that alone until it is turned on.
         let hidden = &original.tabs.hidden;
         let on = |id: &str, switch, before: bool| {
@@ -997,6 +1130,18 @@ impl Form {
         cfg.audio.online_lyrics = self.checked(LYRICS);
         cfg.audio.lyrics_closed = self.checked(CLOSED_LYRICS);
         cfg.audio.lyrics_expanded = self.checked(EXPANDED_LYRICS);
+        cfg.audio.lyrics_offset_ms = self
+            .text(LYRICS_OFFSET)
+            .trim()
+            .parse::<i16>()
+            .ok()
+            .filter(|offset| (-5_000..=5_000).contains(offset))
+            .ok_or_else(|| {
+                (
+                    LYRICS_OFFSET,
+                    "Enter a whole number from −5000 to 5000.".into(),
+                )
+            })?;
         cfg.timer.enabled = on("timer", COUNTDOWN, original.timer.enabled);
         cfg.timer.focus_min = number(FOCUS, "Focus", 5, 120)?;
         cfg.timer.short_break_min = number(SHORT_BREAK, "Short break", 1, 30)?;
@@ -1035,4 +1180,40 @@ impl Form {
 fn send(hwnd: HWND, message: u32, w: usize, l: isize) -> isize {
     // SAFETY: Private callers use native messages with scalar arguments or synchronous, live text.
     unsafe { SendMessageW(hwnd, message, Some(WPARAM(w)), Some(LPARAM(l))).0 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_and_controls_never_straddle_a_card() {
+        for &(page, id, _, [x, y, w, h], title) in CONTROLS.iter().filter(|c| c.0 != 0) {
+            assert!(
+                x >= PANE[0] && x + w <= PANE[0] + PANE[1] && y + h <= FOOTER,
+                "{title:?} ({id}) leaves the page"
+            );
+            let inside = groups(page).any(|([_, top, _, height], _)| {
+                assert!(
+                    y + h <= top || y >= top + height || (y >= top && y + h <= top + height),
+                    "{title:?} ({id}) crosses the edge of a card on page {page}"
+                );
+                y >= top && y + h <= top + height
+            });
+            let bare = id == SECTION || (RESULT..=LAST_RESULT).contains(&id);
+            assert_eq!(inside, !bare, "{title:?} ({id}) has the wrong background");
+        }
+    }
+
+    #[test]
+    fn a_dragged_tab_keeps_the_other_tabs_in_order() {
+        let order: Vec<_> = ["agents", "music", "tasks", "timer", "shelf"]
+            .map(String::from)
+            .into();
+        let moved = |tab, to| reordered(&order, tab, to).join(" ");
+        assert_eq!(moved("agents", 2), "music timer tasks agents shelf");
+        assert_eq!(moved("shelf", 0), "shelf agents tasks music timer");
+        assert_eq!(moved("music", 9), "agents timer tasks shelf music");
+        assert_eq!(moved("tasks", 0), order.join(" "));
+    }
 }

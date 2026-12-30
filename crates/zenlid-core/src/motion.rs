@@ -7,6 +7,9 @@ const GROW: [f64; 2] = [0.42, 0.74];
 const SHRINK: [f64; 2] = [0.42, 0.88];
 /// How much the closed notch grows under the pointer, before it opens.
 const SWELL: [f64; 3] = [14.0, 5.0, 2.0];
+/// Height left when the notch has slid into the screen edge. Zero would leave no outline.
+const TUCKED_HEIGHT: f64 = 1.0;
+const TUCKED_WIDTH: f64 = 0.7;
 const REST_DISTANCE: f64 = 0.1;
 const REST_SPEED: f64 = 0.5;
 
@@ -40,6 +43,21 @@ impl NotchMotion {
             *size += more;
         }
         self.aim(shape);
+    }
+
+    /// Slide into the screen edge, as the last step before the notch hides.
+    pub fn tuck(&mut self) {
+        let [width, _, radius] = self.position;
+        self.aim([width * TUCKED_WIDTH, TUCKED_HEIGHT, radius]);
+    }
+
+    pub fn tucking(&self) -> bool {
+        self.target[1] == TUCKED_HEIGHT
+    }
+
+    /// Whether what is left is too thin to see, so nobody has to wait for the spring to rest.
+    pub fn tucked(&self) -> bool {
+        self.tucking() && self.position[1] < TUCKED_HEIGHT + 1.0
     }
 
     fn aim(&mut self, target: [f64; 3]) {
@@ -160,6 +178,24 @@ mod tests {
         assert!(motion.moving(), "closing continues beyond 600 ms");
         motion.advance(Duration::from_millis(200));
         assert!(!motion.moving(), "closing settles within 800 ms");
+    }
+
+    #[test]
+    fn hiding_notch_slides_away_and_can_turn_back() {
+        let mut motion = NotchMotion::new(NotchMode::Compact);
+        motion.tuck();
+        motion.advance(Duration::from_millis(80));
+        assert!(!motion.tucked(), "the slide is visible");
+        let mut back = motion;
+        back.retarget(NotchMode::Compact);
+        back.advance(Duration::from_secs(1));
+        assert!(!back.tucking() && back.dimensions(96) == (500, 32, 14));
+
+        for _ in 0..40 {
+            motion.advance(Duration::from_millis(8));
+            assert!(motion.dimensions_dip().into_iter().all(|size| size > 0.0));
+        }
+        assert!(motion.tucked(), "gone within 400 ms");
     }
 
     #[test]

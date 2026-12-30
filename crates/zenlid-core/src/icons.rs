@@ -41,12 +41,15 @@ pub enum Icon {
     Codex,
     Antigravity,
     Omp,
+    OpenCode,
+    Cursor,
+    Pi,
     Restart,
     Bolt,
 }
 
 /// Every icon, in the order of its discriminant.
-pub const ALL: [Icon; 39] = [
+pub const ALL: [Icon; 42] = [
     Icon::Agents,
     Icon::Music,
     Icon::Settings,
@@ -84,6 +87,9 @@ pub const ALL: [Icon; 39] = [
     Icon::Codex,
     Icon::Antigravity,
     Icon::Omp,
+    Icon::OpenCode,
+    Icon::Cursor,
+    Icon::Pi,
     Icon::Restart,
     Icon::Bolt,
 ];
@@ -112,6 +118,9 @@ impl Icon {
                 | Self::Codex
                 | Self::Antigravity
                 | Self::Omp
+                | Self::OpenCode
+                | Self::Cursor
+                | Self::Pi
         )
     }
 
@@ -119,7 +128,13 @@ impl Icon {
     pub fn stroked(self) -> bool {
         !matches!(
             self,
-            Self::Claude | Self::Codex | Self::Antigravity | Self::Omp
+            Self::Claude
+                | Self::Codex
+                | Self::Antigravity
+                | Self::Omp
+                | Self::OpenCode
+                | Self::Cursor
+                | Self::Pi
         )
     }
 
@@ -719,6 +734,59 @@ impl Icon {
                 Line(9.5, 21.0),
                 Line(17.5, 9.8),
                 Line(12.3, 9.8),
+                Close,
+            ]],
+            Self::Cursor => &[&[
+                Move(21.26, 6.21),
+                Line(12.46, 1.12),
+                Cubic(12.15, 0.96, 11.85, 0.96, 11.54, 1.12),
+                Line(2.74, 6.21),
+                Cubic(2.5, 6.34, 2.35, 6.6, 2.35, 6.87),
+                Line(2.35, 17.13),
+                Cubic(2.35, 17.4, 2.5, 17.66, 2.74, 17.79),
+                Line(11.54, 22.88),
+                Cubic(11.85, 23.04, 12.15, 23.04, 12.46, 22.88),
+                Line(21.26, 17.79),
+                Cubic(21.5, 17.66, 21.65, 17.4, 21.65, 17.13),
+                Line(21.65, 6.87),
+                Cubic(21.65, 6.6, 21.5, 6.34, 21.26, 6.21),
+                Close,
+                Move(20.71, 7.28),
+                Line(12.21, 22.01),
+                Cubic(12.15, 22.11, 12.0, 22.07, 12.0, 21.95),
+                Line(12.0, 12.31),
+                Cubic(12.0, 12.12, 11.9, 11.94, 11.73, 11.84),
+                Line(3.38, 7.02),
+                Cubic(3.28, 6.97, 3.32, 6.81, 3.44, 6.81),
+                Line(20.44, 6.81),
+                Cubic(20.68, 6.81, 20.83, 7.08, 20.71, 7.28),
+                Close,
+            ]],
+            Self::Pi => &[&[
+                Move(3.0, 5.0),
+                Line(21.0, 5.0),
+                Line(21.0, 9.0),
+                Line(18.0, 9.0),
+                Line(18.0, 20.0),
+                Line(14.0, 20.0),
+                Line(14.0, 9.0),
+                Line(10.0, 9.0),
+                Line(10.0, 20.0),
+                Line(6.0, 20.0),
+                Line(6.0, 9.0),
+                Line(3.0, 9.0),
+                Close,
+            ]],
+            Self::OpenCode => &[&[
+                Move(16.0, 6.0),
+                Line(8.0, 6.0),
+                Line(8.0, 18.0),
+                Line(16.0, 18.0),
+                Close,
+                Move(20.0, 22.0),
+                Line(4.0, 22.0),
+                Line(4.0, 2.0),
+                Line(20.0, 2.0),
                 Close,
             ]],
             Self::Restart => &[&[

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     MAX_EVENT_BYTES,
     accounts::valid_provider,
-    agents::{Antigravity, Host, Links},
+    agents::{Antigravity, Cursor, Host, Links},
 };
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -54,6 +54,8 @@ struct Hook<'a> {
     provider: Option<&'a str>,
     model: Option<&'a str>,
     error: Option<serde_json::Value>,
+    /// Cursor can run the hooks of Claude Code too, but it reports through its own.
+    cursor_version: Option<serde::de::IgnoredAny>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -190,8 +192,15 @@ pub fn encode_hook(host: Host, input: &[u8], event_counter: u64) -> Option<Vec<u
         let event: Antigravity = serde_json::from_str(input).ok()?;
         translated = event.translate()?.to_string();
         input = &translated;
+    } else if host == Host::Cursor {
+        let event: Cursor = serde_json::from_str(input).ok()?;
+        translated = event.translate()?.to_string();
+        input = &translated;
     }
     let hook: Hook<'_> = serde_json::from_str(input).ok()?;
+    if hook.cursor_version.is_some() {
+        return None;
+    }
     let event = hook.hook_event_name;
     if !valid_id(hook.session_id) || !valid_source(event, hook.agent_id) {
         return None;
@@ -525,6 +534,16 @@ impl ClaudeSessions {
         self.sessions.retain(|s| links.has(s.host));
         self.ended.retain(|s| links.has(s.host));
         self.overflow = false;
+    }
+
+    /// Ends the sessions of agents that closed without reporting it.
+    pub fn exit(&mut self, hosts: Links) {
+        while let Some(index) = self.sessions.iter().position(|s| hosts.has(s.host)) {
+            let session = &self.sessions[index];
+            let (host, id) = (session.host, session.id.clone());
+            let at = session.helper_at.max(session.turn_at);
+            self.end(Some(index), (host, &id), at);
+        }
     }
 
     pub fn project(&self, number: u64) -> Option<&str> {
@@ -1200,6 +1219,42 @@ mod tests {
         assert_eq!(reopened.rows[1].unwrap().elapsed_seconds, Some(0));
         assert!(!sessions.receive(&timed_event("SessionEnd", "a", 30), now));
         assert_eq!(sessions.snapshot(now, 0), reopened);
+    }
+
+    #[test]
+    fn cursor_is_never_mistaken_for_claude_code() {
+        let input = br#"{"hook_event_name":"UserPromptSubmit","session_id":"a","conversation_id":"a","cursor_version":"3.1"}"#;
+        assert!(encode_hook(Host::Claude, input, 1).is_none());
+        let input = br#"{"hook_event_name":"beforeSubmitPrompt","conversation_id":"a","cursor_version":"3.1","prompt":"secret"}"#;
+        let bytes = encode_hook(Host::Cursor, input, 1).unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("secret"));
+        let mut sessions = ClaudeSessions::default();
+        assert!(sessions.receive(&bytes, Instant::now()));
+        assert_eq!(sessions.host(1), Host::Cursor);
+    }
+
+    #[test]
+    fn an_exited_agent_leaves_until_its_next_prompt() {
+        let now = Instant::now();
+        let mut sessions = ClaudeSessions::default();
+        let send = |sessions: &mut ClaudeSessions, host, event: &str, at| {
+            let input = format!(r#"{{"hook_event_name":"{event}","session_id":"a"}}"#);
+            sessions.receive(&encode_hook(host, input.as_bytes(), at).unwrap(), now)
+        };
+        send(&mut sessions, Host::Codex, "UserPromptSubmit", 10);
+        send(&mut sessions, Host::Codex, "Interrupt", 20);
+        send(&mut sessions, Host::Omp, "Invocation", 15);
+        sessions.exit(Links {
+            codex: true,
+            ..Links::default()
+        });
+        let left = sessions.snapshot(now, 0);
+        assert_eq!(left.total, 1);
+        assert_eq!(left.compact.unwrap().host, Host::Omp);
+        // A hook that was still on its way does not bring the session back.
+        assert!(!send(&mut sessions, Host::Codex, "PostToolUse", 21));
+        assert!(send(&mut sessions, Host::Codex, "UserPromptSubmit", 30));
+        assert_eq!(sessions.snapshot(now, 0).total, 2);
     }
 
     #[test]

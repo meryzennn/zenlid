@@ -10,6 +10,8 @@ serde.workspace = true
 serde_json.workspace = true
 zenlid-core.workspace = true
 windows = { workspace = true, features = [
+    "Win32_Media_Audio",
+    "Win32_Media_Multimedia",
     "Win32_Networking_WinHttp",
     "Win32_Security",
     "Win32_Security_Authorization",
@@ -17,6 +19,7 @@ windows = { workspace = true, features = [
     "Win32_System_IO",
     "Win32_System_Pipes",
     "Win32_System_Performance",
+    "Win32_System_Registry",
     "Win32_System_RemoteDesktop",
     "Win32_System_Threading",
     "Win32_UI_WindowsAndMessaging",

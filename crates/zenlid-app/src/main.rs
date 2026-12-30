@@ -15,6 +15,8 @@ mod lyrics;
 #[cfg(windows)]
 mod media;
 #[cfg(windows)]
+mod presence;
+#[cfg(windows)]
 mod quota;
 #[cfg(windows)]
 mod render;
@@ -49,6 +51,7 @@ fn main() -> std::process::ExitCode {
             Some("--idle-preview") => Preview::Idle,
             Some("--empty-preview") => Preview::EmptyPanel,
             Some("--claude-preview") => Preview::Claude,
+            Some("--music-preview") => Preview::Music,
             None => Preview::Live,
             _ => return std::process::ExitCode::FAILURE,
         };
