@@ -52,7 +52,7 @@ In **Settings › Tabs**, drag the pages into the order you want. With the keybo
 
 ### Music and lyrics
 
-Click the app name to switch players and drag the timeline to seek. Click the speaker to mute, or drag its slider for the volume of that app. In a browser this covers every tab, and the slider inside the player itself does not move. Unsupported controls are hidden or dimmed.
+Click the app name to switch players and drag the timeline to seek. Click the speaker to mute, or drag its slider for the volume. If the player shows its own volume slider to Windows accessibility, as Rustify does, the two move together. In a browser and in other players the slider sets the volume of that app in Windows, which covers every tab and leaves the slider inside the app where it is. Unsupported controls are hidden or dimmed.
 
 Turn on **Show lyrics** in **Settings › Music** to follow the words below the player, or click the speech bubble on the Music page. This sends the title, artist, album and length of each song to [LRCLIB](https://lrclib.net). Click a line to jump to it. Choose 3 or 7 lines, and use **Lyrics timing** if the words run early or late. Lyrics without timestamps can be scrolled, but do not follow playback.
 

@@ -1,6 +1,6 @@
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::ptr;
 
 use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, S_FALSE, S_OK};
@@ -31,45 +31,31 @@ pub(super) struct Stream {
 
 impl Stream {
     pub fn name(&self) -> &str {
-        self.path.file_stem().and_then(|s| s.to_str()).unwrap_or("")
+        file_name(&self.path)
     }
 
     /// Audio alone identifies a source only for known browsers and media players.
     pub fn media_fallback(&self) -> bool {
         let name = self.name();
-        [
-            "Spotify",
-            "AppleMusic",
-            "iTunes",
-            "Rustify",
-            "vlc",
-            "mpv",
-            "foobar2000",
-            "MusicBee",
-            "wmplayer",
-            "Music.UI",
-            "chrome",
-            "msedge",
-            "firefox",
-            "brave",
-            "opera",
-            "vivaldi",
-            "chromium",
-            "arc",
-            "zen",
-        ]
-        .iter()
-        .any(|app| name.eq_ignore_ascii_case(app))
+        is_browser(name)
+            || [
+                "Spotify",
+                "AppleMusic",
+                "iTunes",
+                "Rustify",
+                "vlc",
+                "mpv",
+                "foobar2000",
+                "MusicBee",
+                "wmplayer",
+                "Music.UI",
+            ]
+            .iter()
+            .any(|app| name.eq_ignore_ascii_case(app))
     }
 
     pub fn matches(&self, source: &str) -> bool {
-        !source.is_empty()
-            && (source.eq_ignore_ascii_case(&self.app_id)
-                || self
-                    .path
-                    .to_str()
-                    .is_some_and(|p| p.eq_ignore_ascii_case(source))
-                || same_executable(self.name(), source))
+        belongs(&self.path, &self.app_id, source)
     }
 
     pub fn sample(&mut self) {
@@ -97,14 +83,38 @@ impl Stream {
     }
 
     /// An app that has quit ignores this.
-    pub fn set_levels(&self, level: f32, muted: bool) {
+    pub fn set_levels(&self, level: Option<f32>, muted: bool) {
         let Some(volume) = &self.volume else { return };
         // SAFETY: Only this app's own session changes. Null means no event context.
         unsafe {
-            let _ = volume.SetMasterVolume(level.clamp(0.0, 1.0), ptr::null());
+            if let Some(level) = level {
+                let _ = volume.SetMasterVolume(level.clamp(0.0, 1.0), ptr::null());
+            }
             let _ = volume.SetMute(muted, ptr::null());
         }
     }
+}
+
+fn file_name(path: &Path) -> &str {
+    path.file_stem().and_then(|s| s.to_str()).unwrap_or("")
+}
+
+/// Whether a program is the source that Windows media controls name.
+pub(super) fn belongs(path: &Path, app_id: &str, source: &str) -> bool {
+    !source.is_empty()
+        && (source.eq_ignore_ascii_case(app_id)
+            || path
+                .to_str()
+                .is_some_and(|p| p.eq_ignore_ascii_case(source))
+            || same_executable(file_name(path), source))
+}
+
+pub(super) fn is_browser(name: &str) -> bool {
+    [
+        "chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "chromium", "arc", "zen",
+    ]
+    .iter()
+    .any(|app| name.eq_ignore_ascii_case(app))
 }
 
 fn stem(value: &str) -> &str {
@@ -127,7 +137,7 @@ pub(super) fn same_executable(name: &str, source: &str) -> bool {
     !name.is_empty() && stem(name).eq_ignore_ascii_case(stem(source))
 }
 
-fn process(pid: u32) -> Option<(PathBuf, String)> {
+pub(super) fn process(pid: u32) -> Option<(PathBuf, String)> {
     let mut path = [0u16; 32_768];
     let mut path_len = path.len() as u32;
     let mut app = [0u16; APPLICATION_USER_MODEL_ID_MAX_LENGTH as usize + 1];

@@ -2,6 +2,7 @@
 mod audio;
 mod images;
 mod player;
+mod slider;
 mod sources;
 
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -242,6 +243,10 @@ struct Worker {
     selected: u64,
     selection: Option<Selection>,
     binding: Option<u64>,
+    /// The player's own volume slider, if its window has one.
+    slider: Option<slider::Slider>,
+    seek_slider: Instant,
+    slider_tries: u32,
     metadata: Option<Job>,
     /// The request follows a reported change, so its answer counts even if it looks the same.
     reread: bool,
@@ -277,6 +282,9 @@ impl Worker {
             selected: 0,
             selection: None,
             binding: None,
+            slider: None,
+            seek_slider: Instant::now(),
+            slider_tries: 0,
             metadata: None,
             reread: false,
             covered: false,
@@ -426,6 +434,7 @@ impl Worker {
             self.logo = None;
         }
         self.sources.scan_audio(&self.ignored);
+        self.follow_slider();
         self.choose();
         if self.metadata.as_ref().is_some_and(|j| j.1.expired()) {
             self.metadata = None;
@@ -511,6 +520,9 @@ impl Worker {
             self.track = 0;
             self.track_duration = None;
             self.selected = key;
+            self.slider = None;
+            self.seek_slider = Instant::now();
+            self.slider_tries = 0;
             self.state = MediaSnapshot {
                 generation: ticket(),
                 ..Default::default()
@@ -534,6 +546,34 @@ impl Worker {
         self.levels();
     }
 
+    /// Reads the player's own slider, which can also be moved in the player.
+    fn follow_slider(&mut self) {
+        if !self.state.playing {
+            return;
+        }
+        if self.slider.as_mut().is_some_and(|slider| !slider.read()) {
+            self.slider = None;
+        }
+        let now = Instant::now();
+        if self.slider.is_some() || now < self.seek_slider {
+            return;
+        }
+        // Some players only build this information once somebody has asked for it.
+        self.slider_tries += 1;
+        let pause = if self.slider_tries < 4 { 2 } else { 30 };
+        self.seek_slider = now + Duration::from_secs(pause);
+        let Some(stream) = self.sources.volume_targets(self.selected).next() else {
+            return;
+        };
+        if audio::is_browser(stream.name()) {
+            return;
+        }
+        let (path, app) = (stream.path.clone(), stream.app_id.clone());
+        self.slider = slider::Slider::find(|other, id| {
+            other == path || (!app.is_empty() && app.eq_ignore_ascii_case(id))
+        });
+    }
+
     fn levels(&mut self) {
         let stream = self.sources.stream(self.selected);
         self.binding = stream.map(|s| s.key);
@@ -545,7 +585,8 @@ impl Worker {
             .filter_map(|stream| Some((stream.active, stream.levels()?)))
             .max_by_key(|(active, _)| *active)
             .map(|(_, levels)| levels);
-        self.state.volume = levels.map(|v| v.0);
+        let own = self.slider.as_ref().map(|slider| slider.level);
+        self.state.volume = own.or(levels.map(|v| v.0));
         self.state.muted = levels.is_some_and(|v| v.1);
         if self.selection.is_none() {
             self.state.playing = stream.is_some_and(|s| s.active);
@@ -610,8 +651,17 @@ impl Worker {
                     _ => (level, !self.state.muted),
                 };
                 if level.is_finite() {
+                    let wanted = !matches!(cmd, MediaCommand::Mute);
+                    let moved = wanted && self.slider.as_mut().is_some_and(|s| s.set(level));
+                    if wanted && !moved {
+                        self.slider = None;
+                    }
+                    // The volume in Windows comes on top, so only one of them may move.
+                    let own = self.slider.is_some();
                     for stream in self.sources.volume_targets(self.selected) {
-                        stream.set_levels(level, muted);
+                        if !moved {
+                            stream.set_levels((!own).then_some(level), muted);
+                        }
                     }
                     self.levels();
                 }
