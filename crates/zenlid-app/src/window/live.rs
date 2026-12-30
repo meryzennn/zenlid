@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    dashboard::{AGENT_LEFT, SLIDE, TILES, TIMELINE, TimerControl},
+    dashboard::{SLIDE, TILES, TIMELINE, TimerControl},
     media::MediaCommand,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
@@ -36,6 +36,7 @@ impl Notch {
                 d.config.display.offset_top,
                 d.pill(),
                 d.config.general.hide_in_fullscreen,
+                d.config.display.hours.clone(),
             );
             if drain && !d.drain(self.listening.get()) {
                 return Ok(());
@@ -55,6 +56,7 @@ impl Notch {
                     d.config.display.offset_top,
                     d.pill(),
                     d.config.general.hide_in_fullscreen,
+                    d.config.display.hours.clone(),
                 ),
                 notice,
             )
@@ -63,6 +65,11 @@ impl Notch {
             self.peek_notice(hwnd, id, Instant::now())?;
         } else {
             self.auto_notice.set(None);
+        }
+        if let Some(renderer) = self.renderer.borrow().as_ref() {
+            let fit = renderer.fit(&cell.borrow(), &self.clock.borrow());
+            let glide = !self.hidden.get() && self.mode.get().is_wide();
+            cell.borrow_mut().refit(fit, Instant::now(), glide);
         }
         let target = if self.mode.get().is_panel() {
             self.panel_mode()
@@ -76,26 +83,38 @@ impl Notch {
         }
         if layout {
             self.refresh_layout(hwnd)?;
+            self.refresh_clock(hwnd);
         }
         self.watch_system();
         let mode = self.mode.get();
         cell.borrow_mut().follow(
             Instant::now(),
             !self.hidden.get() && mode.is_panel() && self.page.get() == Page::Music,
-            !self.hidden.get() && mode == NotchMode::Compact,
+            !self.hidden.get() && mode.is_wide(),
         );
+        let page = self.page.get();
+        let moves =
+            matches!(page, Page::Weather | Page::System) && !self.hidden.get() && mode.is_panel();
+        cell.borrow_mut()
+            .play(Instant::now(), moves.then_some(page));
         if !self.hidden.get() {
             // SAFETY: The live window is owned by the current message loop.
             unsafe {
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
         }
+        if !self.in_use() {
+            cell.borrow_mut().install_update();
+        }
         self.refresh_idle(hwnd)
     }
     pub(super) fn live_animation(&self) -> bool {
         self.dashboard.as_ref().is_some_and(|cell| {
             let d = cell.borrow();
-            d.rotation.is_some() || d.slide.is_some() || d.fx.active()
+            d.rotation.is_some()
+                || d.slide.is_some()
+                || d.fx.active()
+                || self.farewell.get().is_some()
         })
     }
     pub(super) fn live_frame(&self, hwnd: HWND, now: Instant) -> Result<()> {
@@ -135,8 +154,8 @@ impl Notch {
             .as_ref()
             .is_some_and(|d| d.borrow().working());
         let id = match (self.preview, self.mode.get(), active, ring) {
-            (Preview::BenchmarkIdle, NotchMode::CompactIdle, false, false) => 1,
-            (Preview::BenchmarkWorking, NotchMode::Compact, true, true) => 2,
+            (Preview::BenchmarkIdle, NotchMode::Fitted(_), false, false) => 1,
+            (Preview::BenchmarkWorking, NotchMode::Fitted(_), true, true) => 2,
             (Preview::BenchmarkPanel, NotchMode::Panel(_), _, _) => 3,
             _ => 0,
         };
@@ -220,7 +239,12 @@ impl Notch {
             Action::Gauge(part) => cell.borrow_mut().system.switch(part),
             Action::Shelf(ShelfAction::Item(id)) => self.click_item(id),
             Action::Shelf(action) => cell.borrow_mut().shelf_control(action),
-            Action::Select(id) => cell.borrow_mut().select(id, false),
+            Action::Usage => cell.borrow_mut().show_usage(Instant::now()),
+            Action::Select(id) => {
+                let mut d = cell.borrow_mut();
+                d.select(id, false);
+                d.show_detail(true, Instant::now());
+            }
             Action::Pin(id) => cell.borrow_mut().select(id, true),
             Action::List(steps) => cell.borrow_mut().list_step(steps),
             Action::Refresh => cell.borrow_mut().refresh(Instant::now()),
@@ -365,7 +389,7 @@ impl Notch {
             WheelTarget::Shelf
         } else if mode.is_panel() && cell.borrow().over_words(self.page.get(), y) {
             WheelTarget::Words
-        } else if mode == NotchMode::Compact && x >= AGENT_LEFT {
+        } else if mode.is_wide() && x >= cell.borrow().fit.split {
             WheelTarget::Sessions
         } else if mode.is_panel() {
             WheelTarget::Tabs

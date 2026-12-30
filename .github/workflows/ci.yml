@@ -29,4 +29,5 @@ jobs:
             'target/x86_64-pc-windows-msvc/release/zenlid.exe'
             'target/x86_64-pc-windows-msvc/release/zenlid-hook.exe'
             'target/x86_64-pc-windows-msvc/release/zenlid-settings.exe'
+            'target/x86_64-pc-windows-msvc/release/zenlid-setup.exe'
           ) | Format-Table Name, Length

@@ -40,6 +40,7 @@ use zenlid_hook::{
     http,
     links::{Setup, SetupState},
     sound,
+    update::Release,
 };
 
 const CLASS: PCWSTR = w!("Zenlid.Settings");
@@ -87,6 +88,8 @@ struct Settings {
     /// The latest city search. A newer one replaces it.
     search: Option<Receiver<Option<Vec<Place>>>>,
     places: Vec<Place>,
+    /// The new version that the last check found.
+    release: Option<Release>,
 }
 
 impl Settings {
@@ -321,6 +324,9 @@ impl Settings {
 
     fn finish(&self) {
         if self.closing {
+            if skin::animations_enabled() {
+                skin::glide(self.hwnd, false);
+            }
             // SAFETY: This is our top-level window on its creating thread, with no operation pending.
             unsafe {
                 let _ = DestroyWindow(self.hwnd);
@@ -460,6 +466,23 @@ impl Settings {
                 };
                 self.form.set(form::MESSAGE, message);
             }
+            Outcome::Latest(release) => {
+                let (button, message) = match &release {
+                    Some(new) => (
+                        format!("Install {}", new.version),
+                        format!("Zenlid {} is available.", new.version),
+                    ),
+                    None => ("Check for updates".into(), "Zenlid is up to date.".into()),
+                };
+                self.form.set(form::UPDATE, &button);
+                self.form.set(form::MESSAGE, &message);
+                self.release = release;
+            }
+            Outcome::Installing => {
+                self.form.set(form::UPDATE, "Check for updates");
+                self.form
+                    .set(form::MESSAGE, "Installing. Zenlid restarts by itself.");
+            }
             Outcome::Opened => self.form.set(form::MESSAGE, "Opened in Windows."),
         }
     }
@@ -529,7 +552,7 @@ impl Settings {
             return;
         }
         match id {
-            form::MORE..=form::ABOUT => {
+            form::LOOK..=form::ABOUT => {
                 let leaving = matches!(self.page, form::CLAUDE | form::MORE) && id != self.page;
                 if self.page != id {
                     self.page = id;
@@ -572,6 +595,10 @@ impl Settings {
             form::SOUND_PLAY => self.try_sound(),
             form::LOGS => self.start(Action::OpenLogs, "Opening logs…"),
             form::RELEASES => self.start(Action::Releases, "Opening GitHub…"),
+            form::UPDATE => match self.release.take() {
+                Some(release) => self.start(Action::Install(release), "Downloading the update…"),
+                None => self.start(Action::Check, "Looking for a new version…"),
+            },
             form::GUIDE => self.start(Action::InstallGuide, "Opening the Claude Code guide…"),
             form::CHECK if self.writable() => self.inspect(true),
             _ => {
@@ -761,11 +788,13 @@ pub fn run() -> Result<()> {
             search: None,
             held: None,
             places: Vec::new(),
+            release: None,
         };
         ui.start(Action::Load, "Loading settings…");
         UI.with(|slot| slot.replace(Some(ui)));
-        if !skin::animations_enabled() || AnimateWindow(hwnd, 220, AW_CENTER | AW_ACTIVATE).is_err()
-        {
+        if skin::animations_enabled() {
+            skin::glide(hwnd, true);
+        } else {
             let _ = ShowWindow(hwnd, SW_SHOW);
         }
         // Show focus outlines from the start only when the keyboard opened this window.
@@ -788,7 +817,7 @@ pub fn run() -> Result<()> {
                 let id = GetDlgCtrlID(focus);
                 if matches!(
                     id,
-                    form::MORE
+                    form::LOOK
                         ..=form::ABOUT
                             | form::SOUND_PLAY..=form::SOUND_CHOOSE
                             | form::CLOSE
@@ -798,6 +827,7 @@ pub fn run() -> Result<()> {
                             | form::GUIDE
                             | form::LOGS
                             | form::RELEASES
+                            | form::UPDATE
                             | form::RESULT..=form::LAST_RESULT
                 ) {
                     SendMessageW(focus, BM_CLICK, None, None);

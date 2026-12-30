@@ -13,4 +13,7 @@ pub mod pipe;
 pub mod sound;
 
 #[cfg(windows)]
+pub mod update;
+
+#[cfg(windows)]
 pub mod user;

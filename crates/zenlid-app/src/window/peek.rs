@@ -6,6 +6,10 @@ pub(super) const IDLE_TIMER: usize = usize::MAX - 5;
 const SAMPLE_MS: u32 = 50;
 /// How long the notch stays after an app covers the screen, before it slides away.
 pub(super) const LINGER: Duration = Duration::from_millis(1200);
+/// The same with the mascot, which takes its own time.
+pub(super) const LINGER_BRIEFLY: Duration = Duration::from_millis(500);
+/// From the mascot's arrival until it is asleep and the notch slides away.
+const FAREWELL: Duration = Duration::from_millis(1600);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Peek {
@@ -123,10 +127,15 @@ impl Notch {
         match (previous.showing(), next.showing()) {
             (false, true) => {
                 self.idle_hide_pending.set(false);
+                self.farewell.set(None);
                 self.reveal(hwnd, self.panel_mode())
             }
             (true, false) => {
-                let resting = if matches!(previous, Peek::AutoClosing(_) | Peek::Leaving(_)) {
+                let waves = matches!(previous, Peek::Leaving(_)) && self.waves();
+                let resting = if waves {
+                    self.farewell.set(Some(now));
+                    NotchMode::Mascot
+                } else if matches!(previous, Peek::AutoClosing(_) | Peek::Leaving(_)) {
                     self.concealed_mode()
                 } else {
                     self.resting_mode()
@@ -197,15 +206,35 @@ fn should_animate_hidden_close(idle: bool, covered: bool, animations: bool) -> b
 }
 
 impl Notch {
+    /// Whether the mascot comes up before the notch hides.
+    pub(super) fn waves(&self) -> bool {
+        self.preview == Preview::Live
+            && self.animate.get()
+            && self
+                .dashboard
+                .as_ref()
+                .is_some_and(|cell| cell.borrow().config.display.mascot)
+    }
+
     /// Once the closed notch is at rest, slide it into the screen edge and then hide it.
     pub(super) fn finish_idle_hide(&self, hwnd: HWND) -> Result<()> {
         if !self.idle_hide_pending.get() {
             return Ok(());
         }
         let motion = self.motion.get();
+        if self
+            .farewell
+            .get()
+            .is_some_and(|start| start.elapsed() < FAREWELL)
+        {
+            return Ok(());
+        }
         if motion.tucked() {
             self.idle_hide_pending.set(false);
             self.apply_visibility(hwnd, true)?;
+            if self.farewell.take().is_some() {
+                self.change_mode(hwnd, self.concealed_mode())?;
+            }
         } else if !motion.moving() {
             self.steer(NotchMotion::tuck);
         }
@@ -273,7 +302,7 @@ impl Notch {
         self.dashboard.as_ref()?.borrow().idle_after()
     }
 
-    fn in_use(&self) -> bool {
+    pub(super) fn in_use(&self) -> bool {
         self.tracking_mouse.get() || self.menu_open.get() || self.mode.get().is_panel()
     }
 }

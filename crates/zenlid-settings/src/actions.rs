@@ -28,6 +28,7 @@ use zenlid_core::config::Config;
 use zenlid_hook::{
     config, connection,
     links::{self, Setup, SetupStates},
+    update::{self, Release},
 };
 
 pub enum Action {
@@ -48,6 +49,8 @@ pub enum Action {
     OpenLogs,
     InstallGuide,
     Releases,
+    Check,
+    Install(Release),
 }
 
 pub enum Outcome {
@@ -57,6 +60,9 @@ pub enum Outcome {
     Inspected(Diagnostics),
     Agents(SetupStates),
     SetupChanged(Box<Config>, SetupStates, Setup),
+    /// The version to install, or nothing when this one is the newest.
+    Latest(Option<Release>),
+    Installing,
     Opened,
 }
 
@@ -151,6 +157,11 @@ impl Action {
                 open(&HSTRING::from(logs.as_path()))
             }
             Self::InstallGuide => open(w!("https://code.claude.com/docs/en/setup")),
+            Self::Check => update::latest().map(Outcome::Latest),
+            Self::Install(release) => {
+                update::install(&update::download(&release)?)?;
+                Ok(Outcome::Installing)
+            }
             Self::Releases => open(w!("https://github.com/meryzennn/zenlid/releases")),
         }
     }

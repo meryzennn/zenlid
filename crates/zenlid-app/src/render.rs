@@ -24,8 +24,10 @@ use zenlid_core::{
 };
 
 use crate::clock::Clock;
+mod face;
 mod icons;
 mod live;
+mod mascot;
 mod shelf;
 mod spin;
 mod system;
@@ -267,6 +269,8 @@ pub struct Renderer {
     icons: icons::Icons,
     notch_outline: Option<NotchOutline>,
     contrast: Option<Contrast>,
+    /// The accent color of the user.
+    tint: u32,
     brush: ID2D1SolidColorBrush,
     body: IDWriteTextFormat,
     heading: IDWriteTextFormat,
@@ -299,6 +303,8 @@ pub struct View<'a> {
     pub down: Option<crate::dashboard::Action>,
     /// Whether the outline is still changing.
     pub moving: bool,
+    /// When the notch started to say goodbye.
+    pub farewell: Option<std::time::Instant>,
     pub now: std::time::Instant,
 }
 
@@ -389,7 +395,11 @@ impl View<'_> {
             NotchMode::Expanded | NotchMode::ExpandedEmpty | NotchMode::Panel(_) => {
                 Some(RingPosition::Header)
             }
-            NotchMode::Notice | NotchMode::CompactIdle | NotchMode::CompactMinimal => None,
+            NotchMode::Notice
+            | NotchMode::Mascot
+            | NotchMode::Fitted(_)
+            | NotchMode::CompactIdle
+            | NotchMode::CompactMinimal => None,
         }
     }
 }
@@ -458,6 +468,7 @@ impl Renderer {
                 artwork: None,
                 pictures: Vec::new(),
                 contrast: Contrast::read(),
+                tint: ACCENT,
                 brush,
                 body: label_format(&text, &own.fonts, 13.0, DWRITE_FONT_WEIGHT_NORMAL)?,
                 heading: label_format(&text, &own.fonts, 20.0, DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
@@ -504,7 +515,12 @@ impl Renderer {
     }
 
     fn ink(&self, default: u32) -> u32 {
-        self.contrast.map_or(default, |c| c.text)
+        self.contrast.map_or(self.tone(default), |c| c.text)
+    }
+
+    /// Everything in the default accent color takes the one that the user chose.
+    fn tone(&self, color: u32) -> u32 {
+        if color == ACCENT { self.tint } else { color }
     }
 
     fn draw_ring_with_style(
@@ -611,6 +627,9 @@ impl Renderer {
                 .dashboard
                 .map_or(view.rotation.is_none(), |d| !d.transitioning());
         self.spinner.begin(view.now, view.animate, settled);
+        self.tint = view
+            .dashboard
+            .map_or(ACCENT, |d| d.config.display.accent_color());
         // SAFETY: The target uses this swap chain's back buffer on the owner
         // thread. Release its bitmap before resizing, outside any draw batch.
         unsafe {
@@ -1452,7 +1471,7 @@ impl Renderer {
         };
         // SAFETY: All data and the target-owned brush remain valid during this draw call.
         unsafe {
-            self.brush.SetColor(&with_alpha(fill, alpha));
+            self.brush.SetColor(&with_alpha(self.tone(fill), alpha));
             self.target.FillRoundedRectangle(&rounded, &self.brush);
         }
     }
@@ -1495,7 +1514,7 @@ impl Renderer {
         let text: Vec<_> = text.encode_utf16().collect();
         // SAFETY: The UTF-16 slice, format and target-owned brush live through DrawText.
         unsafe {
-            self.brush.SetColor(&with_alpha(fill, alpha));
+            self.brush.SetColor(&with_alpha(self.tone(fill), alpha));
             self.target.DrawText(
                 &text,
                 format,

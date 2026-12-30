@@ -10,6 +10,7 @@ pub mod claude_settings;
 pub mod config;
 mod demo_event;
 mod demo_sessions;
+pub mod digits;
 pub mod icons;
 mod limits;
 pub mod lyrics;
@@ -21,6 +22,7 @@ pub mod system;
 pub mod timer;
 pub mod tokens;
 mod url;
+pub mod version;
 pub mod weather;
 
 pub use claude::{
@@ -40,12 +42,17 @@ pub use notices::{LIFETIME as NOTICE_LIFETIME, Notice, NoticeQueue};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotchMode {
+    /// The closed notch at its widest.
     Compact,
-    /// A clock and short status when neither media nor a session is active.
+    /// The closed notch as wide as its content, in DIP up to `Compact`.
+    Fitted(u16),
+    /// The clock before anything has been measured.
     CompactIdle,
     /// Only a clock, for people who want the notch out of sight.
     CompactMinimal,
     Notice,
+    /// The face that says goodbye before the notch hides.
+    Mascot,
     Expanded,
     /// The shorter panel used for empty pages.
     ExpandedEmpty,
@@ -59,8 +66,14 @@ impl NotchMode {
     pub const fn is_compact(self) -> bool {
         matches!(
             self,
-            Self::Compact | Self::CompactIdle | Self::CompactMinimal
+            Self::Compact | Self::Fitted(_) | Self::CompactIdle | Self::CompactMinimal
         )
+    }
+
+    /// Returns whether the closed notch shows media, a timer or an agent.
+    #[must_use]
+    pub const fn is_wide(self) -> bool {
+        matches!(self, Self::Compact | Self::Fitted(_))
     }
 
     /// Returns whether this mode shows an interactive panel.
@@ -85,9 +98,11 @@ impl NotchMode {
     fn shape(self) -> [f64; 3] {
         match self {
             Self::Compact => [600.0, 38.0, 16.0],
+            Self::Fitted(width) => [f64::from(width), 38.0, 16.0],
             Self::CompactIdle => [276.0, 38.0, 16.0],
             Self::CompactMinimal => [140.0, 34.0, 14.0],
             Self::Notice => [480.0, 72.0, 22.0],
+            Self::Mascot => [128.0, 58.0, 20.0],
             Self::Expanded => [540.0, 304.0, 22.0],
             Self::ExpandedEmpty => [540.0, 234.0, 22.0],
             Self::Panel(height) => [540.0, f64::from(height), 22.0],

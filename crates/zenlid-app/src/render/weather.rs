@@ -55,6 +55,29 @@ const NAMES: [&str; 7] = [
     "Saturday",
 ];
 
+/// Width of the icon and the temperature in the closed notch.
+pub(super) fn compact_width(fonts: &super::r#type::Type, d: &Dashboard) -> f32 {
+    d.weather_closed(unix_now()).map_or(0.0, |f| {
+        let text = degrees(f.temperature, d.config.weather.unit == "f");
+        21.0 + fonts.measure(&text, 14.0, 600).ceil()
+    })
+}
+
+/// A fixed number from 0 to 1 for one property of one drop, flake or star.
+fn chance(index: usize, property: usize) -> f32 {
+    let seed = (index as u32 * 97 + property as u32 * 1031 + 7).wrapping_mul(2_654_435_761);
+    ((seed ^ seed >> 15).wrapping_mul(2_246_822_519) >> 8) as f32 / 16_777_216.0
+}
+
+/// Two quick flashes every few seconds.
+fn flash(t: f32) -> f32 {
+    let part = t % 5.5 - 2.0;
+    [0.0, 0.22]
+        .map(|start| (1.0 - (part - start) / 0.2).clamp(0.0, 1.0) * f32::from(part >= start))
+        .into_iter()
+        .fold(0.0, f32::max)
+}
+
 impl Renderer {
     /// Fills the whole panel with the sky, dark at the top where the notch meets the screen.
     pub(super) fn sky(&self, v: &View<'_>, d: &Dashboard, shown: f32) {
@@ -96,6 +119,128 @@ impl Renderer {
             };
             self.target.FillRoundedRectangle(&bounds, &brush);
         }
+        let area = [x(v.shape.left), x(v.shape.right), height];
+        // SAFETY: The clip is balanced within the active draw batch.
+        unsafe {
+            self.target.PushAxisAlignedClip(
+                &rect([area[0], 0.0, area[1], height]),
+                D2D1_ANTIALIAS_MODE_ALIASED,
+            );
+        }
+        self.faded(shown, |s| {
+            s.air(area, condition(code).0, day, d.scene(v.now));
+        });
+        // SAFETY: This balances the clip above.
+        unsafe { self.target.PopAxisAlignedClip() };
+    }
+
+    /// A line with round ends.
+    pub(super) fn streak(&self, from: [f32; 2], to: [f32; 2], stroke: f32, ink: u32, alpha: f32) {
+        let point = |[x, y]: [f32; 2]| {
+            let mut point = D2D1_ELLIPSE::default().point;
+            point.X = x;
+            point.Y = y;
+            point
+        };
+        // SAFETY: The current batch, brush and stroke style belong to this context.
+        unsafe {
+            self.brush.SetColor(&with_alpha(ink, alpha));
+            let round = self.icons.round();
+            self.target
+                .DrawLine(point(from), point(to), &self.brush, stroke, round);
+        }
+    }
+
+    /// What falls, drifts or twinkles behind the page. It fades in below the header, and stays
+    /// faint so the numbers in front of it remain easy to read.
+    fn air(&self, [left, right, height]: [f32; 3], sky: Sky, day: bool, t: f32) {
+        let width = right - left;
+        let fade = |y: f32| ((y - 30.0) / 70.0).clamp(0.0, 1.0);
+        let ball = |[x, y]: [f32; 2], r: f32, ink: u32, alpha: f32| {
+            self.fill_card([x - r, y - r, x + r, y + r], r, ink, alpha);
+        };
+        if matches!(
+            sky,
+            Sky::PartlyCloudy | Sky::Cloudy | Sky::Rain | Sky::Storm
+        ) {
+            let count = if sky == Sky::PartlyCloudy { 2 } else { 4 };
+            for i in 0..count {
+                let size = 150.0 + 90.0 * chance(i, 1);
+                let speed = 5.0 + 6.0 * chance(i, 2);
+                let place = chance(i, 3) + t * speed / (width + 2.0 * size);
+                let x = left - size + place.fract() * (width + 2.0 * size);
+                let y = 74.0 + 120.0 * chance(i, 4);
+                self.shape(Icon::Cloud, [x, y], size, CLOUD, 0.045);
+            }
+        }
+        match sky {
+            Sky::Rain | Sky::Storm => {
+                for i in 0..52 {
+                    let near = chance(i, 5);
+                    let speed = 210.0 + 190.0 * near;
+                    let y = (chance(i, 6) + t * speed / (height + 30.0)).fract();
+                    let y = y * (height + 30.0) - 20.0;
+                    let long = 7.0 + 9.0 * near;
+                    let x = left + chance(i, 7) * (width + 40.0) - y * 0.12;
+                    let to = [x - long * 0.12, y + long];
+                    let alpha = (0.12 + 0.24 * near) * fade(y);
+                    self.streak([x, y], to, 0.9 + 0.5 * near, DROP, alpha);
+                }
+                if sky == Sky::Storm {
+                    self.fill_card([left, 0.0, right, height], 22.0, WHITE, 0.2 * flash(t));
+                }
+            }
+            Sky::Snow => {
+                for i in 0..44 {
+                    let near = chance(i, 5);
+                    let speed = 16.0 + 26.0 * near;
+                    let y = (chance(i, 6) + t * speed / (height + 10.0)).fract();
+                    let y = y * (height + 10.0) - 5.0;
+                    let sway = 9.0 * (t * (0.5 + near) + 6.0 * chance(i, 8)).sin();
+                    let at = [left + chance(i, 7) * width + sway, y];
+                    ball(at, 1.0 + 1.5 * near, WHITE, (0.25 + 0.35 * near) * fade(y));
+                }
+            }
+            Sky::Fog => {
+                for i in 0..6 {
+                    let y = 70.0 + 38.0 * i as f32;
+                    let sway = 26.0 * (t * 0.22 + 1.7 * i as f32).sin();
+                    let [from, to] =
+                        [0.05, 0.62].map(|side| left + width * (side + 0.3 * chance(i, 9)) + sway);
+                    self.fill_card([from, y, to, y + 15.0], 7.5, CLOUD, 0.06);
+                }
+            }
+            Sky::Clear | Sky::PartlyCloudy if day => {
+                // Dust in the sunlight.
+                for i in 0..16 {
+                    let rise = (chance(i, 6) + t * (0.015 + 0.02 * chance(i, 5))).fract();
+                    let y = height * (1.0 - rise);
+                    let sway = 12.0 * (t * 0.4 + 6.0 * chance(i, 8)).sin();
+                    let at = [left + chance(i, 7) * width + sway, y];
+                    let glow = 0.5 + 0.5 * (t * 0.9 + 6.0 * chance(i, 9)).sin();
+                    ball(at, 1.0 + 1.3 * chance(i, 5), SUN, 0.34 * glow * fade(y));
+                }
+            }
+            Sky::Clear | Sky::PartlyCloudy => {
+                for i in 0..38 {
+                    let y = 46.0 + (height - 96.0) * chance(i, 6);
+                    let glow = 0.5 + 0.5 * (t * (0.7 + chance(i, 5)) + 6.0 * chance(i, 8)).sin();
+                    let at = [left + chance(i, 7) * width, y];
+                    let alpha = (0.12 + 0.5 * glow * glow) * fade(y + 20.0);
+                    ball(at, 0.6 + 0.7 * chance(i, 5), WHITE, alpha);
+                }
+                // A shooting star now and then.
+                let (turn, part) = ((t / 7.0) as usize, t % 7.0);
+                if (3.0..3.7).contains(&part) {
+                    let part = (part - 3.0) / 0.7;
+                    let x = left + width * (0.25 + 0.4 * chance(turn, 1)) + 120.0 * part;
+                    let y = 60.0 + 40.0 * chance(turn, 2) + 34.0 * part;
+                    let alpha = 0.8 * (part * std::f32::consts::PI).sin();
+                    self.streak([x - 26.0, y - 7.4], [x, y], 1.3, WHITE, alpha);
+                }
+            }
+            Sky::Cloudy => {}
+        }
     }
 
     pub(super) fn weather(&self, v: &View<'_>, d: &Dashboard) {
@@ -136,11 +281,11 @@ impl Renderer {
         self.write([518.0, 71.0], 220.0, &age, (11.0, 500, ink), End);
         self.faded(d.fx.view(v.now), |s| match d.span {
             Span::Week => s.week(d, f, now),
-            span => s.day(d, f, span, now),
+            span => s.day(d, f, span, now, d.scene(v.now)),
         });
     }
 
-    fn day(&self, d: &Dashboard, f: &Forecast, span: Span, now: i64) {
+    fn day(&self, d: &Dashboard, f: &Forecast, span: Span, now: i64, t: f32) {
         let unit = d.config.weather.unit == "f";
         let percent = |value: f64| format!("{}%", value.round() as i64);
         let mut days = f.coming(now);
@@ -193,30 +338,59 @@ impl Renderer {
             self.write([300.0, y], 60.0, label, (12.0, 500, SOFT), Start);
             self.write([418.0, y], 62.0, &value, (12.0, 650, WHITE), End);
         }
-        self.scene([474.0, 128.0], code, light);
+        self.scene([474.0, 128.0], code, light, t);
 
-        self.card_alpha([20.0, 190.0, 520.0, 256.0], 13.0, WHITE, 0.07);
+        self.card_alpha([20.0, 190.0, 520.0, 278.0], 13.0, WHITE, 0.07);
         let width = 500.0 / HOURS as f32;
-        let mut hours = [None; HOURS];
+        let mut hours = Vec::with_capacity(HOURS);
         if tomorrow.is_some() {
-            hours
-                .iter_mut()
-                .zip(f.daytime(day))
-                .for_each(|(slot, hour)| *slot = Some(hour));
+            hours.extend(f.daytime(day).take(HOURS));
         } else {
-            hours
-                .iter_mut()
-                .zip(f.next(now))
-                .for_each(|(slot, hour)| *slot = Some(hour));
+            hours.extend(f.next(now).take(HOURS));
         }
-        for (index, hour) in hours.into_iter().flatten().enumerate() {
-            let x = 20.0 + width * (index as f32 + 0.5);
+        let warmth = |hour: &&zenlid_core::weather::Hour| hour.temperature;
+        let low = hours.iter().map(warmth).fold(f64::MAX, f64::min);
+        let high = hours.iter().map(warmth).fold(f64::MIN, f64::max);
+        // A change of a degree is no mountain.
+        let spread = (high - low).max(4.0);
+        let points: Vec<_> = hours
+            .iter()
+            .enumerate()
+            .map(|(index, hour)| {
+                let part = ((hour.temperature - low) / spread) as f32;
+                let x = 20.0 + width * (index as f32 + 0.5);
+                [x, 268.0 - 13.0 * part]
+            })
+            .collect();
+        for pair in points.windows(2) {
+            self.curve(pair[0], pair[1], self.ink(SUN));
+        }
+        for (index, (hour, &[x, y])) in hours.iter().zip(&points).enumerate() {
             let time = clock::hour(hour.at + f.offset);
             let (icon, tone) = picture(hour.code, hour.day);
             let temperature = degrees(hour.temperature, unit);
             self.write([x, 206.0], width, &time, (11.0, 500, SOFT), Middle);
-            self.icon(icon, [x, 222.0], 18.0, self.ink(tone), 1.0);
-            self.write([x, 248.0], width, &temperature, (13.0, 600, WHITE), Middle);
+            self.icon(icon, [x, 221.0], 18.0, self.ink(tone), 1.0);
+            self.write(
+                [x, y - 9.0],
+                width,
+                &temperature,
+                (13.0, 600, WHITE),
+                Middle,
+            );
+            let r = if index == 0 { 3.0 } else { 2.2 };
+            self.fill_card([x - r, y - r, x + r, y + r], r, self.ink(WHITE), 1.0);
+        }
+    }
+
+    /// A soft line between two points, level at both ends.
+    fn curve(&self, [x0, y0]: [f32; 2], [x1, y1]: [f32; 2], ink: u32) {
+        let mut from = [x0, y0];
+        for step in 1..=10 {
+            let t = step as f32 / 10.0;
+            let to = [x0 + (x1 - x0) * t, y0 + (y1 - y0) * t * t * (3.0 - 2.0 * t)];
+            self.streak(from, to, 2.0, ink, 1.0);
+            from = to;
         }
     }
 
@@ -224,38 +398,69 @@ impl Renderer {
         let unit = d.config.weather.unit == "f";
         const GAP: f32 = 6.0;
         let width = (500.0 - 6.0 * GAP) / 7.0;
-        for (index, day) in f.coming(now).take(7).enumerate() {
+        let days: Vec<_> = f.coming(now).take(7).collect();
+        let low = days.iter().map(|day| day.low).fold(f64::MAX, f64::min);
+        let high = days.iter().map(|day| day.high).fold(f64::MIN, f64::max);
+        let place = |value: f64| 214.0 - 40.0 * ((value - low) / (high - low).max(1.0)) as f32;
+        for (index, day) in days.into_iter().enumerate() {
             let left = 20.0 + (width + GAP) * index as f32;
             let x = left + width / 2.0;
             let alpha = if index == 0 { 0.16 } else { 0.07 };
-            self.card_alpha([left, 94.0, left + width, 256.0], 13.0, WHITE, alpha);
+            self.card_alpha([left, 94.0, left + width, 278.0], 13.0, WHITE, alpha);
             let name = if index == 0 {
                 "Today"
             } else {
                 &NAMES[clock::weekday(day.at + f.offset)][..3]
             };
-            self.write([x, 116.0], width, name, (12.0, 600, WHITE), Middle);
+            self.write([x, 114.0], width, name, (12.0, 600, WHITE), Middle);
             let (icon, tone) = picture(day.code, true);
-            self.icon(icon, [x, 144.0], 26.0, self.ink(tone), 1.0);
-            let (high, low) = (degrees(day.high, unit), degrees(day.low, unit));
-            self.write([x, 185.0], width, &high, (17.0, 650, WHITE), Middle);
-            self.write([x, 206.0], width, &low, (13.0, 500, SOFT), Middle);
+            self.icon(icon, [x, 136.0], 24.0, self.ink(tone), 1.0);
+            let (warm, cold) = (degrees(day.high, unit), degrees(day.low, unit));
+            self.write([x, 166.0], width, &warm, (14.0, 650, WHITE), Middle);
+            // Every bar shows where this day lies between the coldest and warmest of the week.
+            self.card_alpha([x - 2.5, 174.0, x + 2.5, 214.0], 2.5, WHITE, 0.12);
+            let bar = [
+                x - 2.5,
+                place(day.high),
+                x + 2.5,
+                place(day.low).max(place(day.high) + 5.0),
+            ];
+            self.fill_card(bar, 2.5, self.ink(SUN), 0.95);
+            self.write([x, 231.0], width, &cold, (13.0, 500, SOFT), Middle);
             if let Some(rain) = day.rain {
                 let rain = format!("{}%", rain.round() as i64);
-                self.write([x, 239.0], width, &rain, (11.0, 600, DROP), Middle);
+                self.write([x, 265.0], width, &rain, (11.0, 600, DROP), Middle);
             }
         }
     }
 
-    /// A picture of the sky, built from the filled outlines of the icons.
-    fn scene(&self, [x, y]: [f32; 2], code: u32, day: bool) {
+    /// A moving picture of the sky, built from the filled outlines of the icons.
+    fn scene(&self, [x, y]: [f32; 2], code: u32, day: bool, t: f32) {
         let sky = condition(code).0;
+        let bob = |speed: f32, far: f32| far * (t * speed).sin();
         let light = |at: [f32; 2], radius: f32| {
             let circle = |r: f32| [at[0] - r, at[1] - r, at[0] + r, at[1] + r];
             if day {
-                self.card_alpha(circle(radius * 1.45), radius * 1.45, SUN, 0.16);
+                let breath = 0.5 + 0.5 * (t * 1.3).sin();
+                for (size, alpha) in [(1.95, 0.07), (1.5, 0.12)] {
+                    let r = radius * (size + 0.12 * breath);
+                    self.card_alpha(circle(r), r, SUN, alpha);
+                }
+                for i in 0..12 {
+                    let angle = (i as f32 / 12.0 + t / 48.0) * std::f32::consts::TAU;
+                    let long = if i % 2 == 0 { 0.42 } else { 0.26 };
+                    let [from, to] = [1.26, 1.26 + long + 0.08 * breath].map(|r| {
+                        [
+                            at[0] + radius * r * angle.cos(),
+                            at[1] + radius * r * angle.sin(),
+                        ]
+                    });
+                    self.streak(from, to, radius * 0.11, self.ink(SUN), 0.95);
+                }
                 self.fill_card(circle(radius), radius, self.ink(SUN), 1.0);
             } else {
+                let r = radius * 1.6;
+                self.card_alpha(circle(r), r, MOON, 0.06 + 0.02 * (t * 1.1).sin());
                 self.shape(Icon::Moon, at, radius * 2.7, self.ink(MOON), 1.0);
             }
         };
@@ -263,44 +468,49 @@ impl Renderer {
             self.shape(Icon::Cloud, [x, y], size, self.ink(ink), 1.0);
         };
         match sky {
-            Sky::Clear => return light([x, y], 25.0),
+            Sky::Clear => return light([x, y], 22.0),
             Sky::PartlyCloudy => {
-                light([x + 13.0, y - 14.0], 17.0);
-                return cloud([x - 4.0, y + 4.0], 74.0, CLOUD);
+                light([x + 13.0, y - 14.0], 15.0);
+                return cloud([x - 4.0 + bob(0.7, 2.5), y + 4.0], 74.0, CLOUD);
             }
             _ => {}
         }
-        let lift = if matches!(sky, Sky::Cloudy) {
-            0.0
-        } else {
-            10.0
-        };
-        cloud([x + 11.0, y - 9.0 - lift], 58.0, SHADE);
-        cloud([x - 4.0, y - lift], 74.0, CLOUD);
-        for i in 0..3 {
-            let at = [x - 22.0 + 18.0 * i as f32, y + 25.0];
+        let lift = if sky == Sky::Cloudy { 0.0 } else { 10.0 };
+        cloud([x + 11.0 - bob(0.6, 3.0), y - 9.0 - lift], 58.0, SHADE);
+        cloud([x - 4.0 + bob(0.7, 2.0), y - lift], 74.0, CLOUD);
+        for i in 0..4 {
+            let part = (t * if sky == Sky::Snow { 0.45 } else { 1.5 } + 0.37 * i as f32).fract();
+            // Everything leaves the cloud softly and is gone before it reaches the hours.
+            let alpha = (part * 5.0).min((1.0 - part) * 3.0).min(1.0);
+            let at = [x - 24.0 + 13.0 * i as f32, y + 13.0 + 26.0 * part];
             match sky {
                 Sky::Rain => {
-                    let height = if i == 1 { 15.0 } else { 11.0 };
-                    let drop = [at[0], at[1], at[0] + 3.5, at[1] + height];
-                    self.fill_card(drop, 1.7, self.ink(DROP), 1.0);
+                    let to = [at[0] - 1.4, at[1] + 9.0];
+                    self.streak(at, to, 2.6, self.ink(DROP), alpha);
                 }
                 Sky::Snow => {
-                    let y = at[1] + if i == 1 { 8.0 } else { 2.0 };
-                    let flake = [at[0], y, at[0] + 5.5, y + 5.5];
-                    self.fill_card(flake, 2.7, self.ink(WHITE), 1.0);
+                    let x = at[0] + 3.0 * (t * 2.0 + i as f32).sin();
+                    let flake = [x - 2.6, at[1], x + 2.6, at[1] + 5.2];
+                    self.fill_card(flake, 2.6, self.ink(WHITE), alpha);
                 }
                 Sky::Fog => {
-                    let y = y + 24.0 + 7.0 * i as f32;
-                    let inset = if i == 1 { 6.0 } else { 0.0 };
-                    let bar = [x - 32.0 + inset, y, x + 26.0 - inset, y + 3.0];
-                    self.fill_card(bar, 1.5, self.ink(SHADE), 1.0);
+                    let sway = 5.0 * (t * 0.8 + 1.4 * i as f32).sin();
+                    let y = y + 20.0 + 7.0 * i as f32;
+                    let half = 30.0 - 5.0 * i as f32;
+                    self.streak(
+                        [x - 4.0 - half + sway, y],
+                        [x - 4.0 + half + sway, y],
+                        3.0,
+                        self.ink(CLOUD),
+                        0.5,
+                    );
                 }
                 _ => {}
             }
         }
         if sky == Sky::Storm {
-            self.shape(Icon::Bolt, [x - 4.0, y + 26.0], 34.0, self.ink(SUN), 1.0);
+            let glow = 0.65 + 0.35 * flash(t);
+            self.shape(Icon::Bolt, [x - 4.0, y + 26.0], 34.0, self.ink(SUN), glow);
         }
     }
 
@@ -324,14 +534,6 @@ impl Renderer {
             (false, _) => MUTED,
         };
         self.write([270.0, 153.0], 460.0, hint, (12.0, 500, ink), Middle);
-    }
-
-    /// Width of the icon and the temperature in the closed notch.
-    pub(super) fn weather_width(&self, d: &Dashboard) -> f32 {
-        d.weather_closed(unix_now()).map_or(0.0, |f| {
-            let text = degrees(f.temperature, d.config.weather.unit == "f");
-            21.0 + self.fonts.measure(&text, 14.0, 600).ceil()
-        })
     }
 
     pub(super) fn weather_compact(&self, d: &Dashboard, left: f32, width: f32) {

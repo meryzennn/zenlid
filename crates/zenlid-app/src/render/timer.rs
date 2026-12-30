@@ -1,6 +1,7 @@
 //! The Timer page and its traces in the closed notch.
 
 use super::{
+    face::Face,
     icons::Icon,
     r#type::Anchor::{Middle, Start},
     *,
@@ -20,41 +21,8 @@ const TRACK: u32 = 0x27252f;
 const SOFT: u32 = 0xcbcbd1;
 const DIM: u32 = 0x5a5a60;
 
-/// Digits of 5 by 7 dots, one row per number with the leftmost dot in the highest bit.
-const DIGITS: [[u8; 7]; 10] = [
-    [
-        0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
-    ],
-    [
-        0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110,
-    ],
-    [
-        0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111,
-    ],
-    [
-        0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110,
-    ],
-    [
-        0b10001, 0b10001, 0b10001, 0b11111, 0b00001, 0b00001, 0b00001,
-    ],
-    [
-        0b11111, 0b10000, 0b10000, 0b11110, 0b00001, 0b00001, 0b11110,
-    ],
-    [
-        0b01110, 0b10000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110,
-    ],
-    [
-        0b11111, 0b00001, 0b00010, 0b00100, 0b00100, 0b00100, 0b00100,
-    ],
-    [
-        0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110,
-    ],
-    [
-        0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00001, 0b01110,
-    ],
-];
-const PITCH: f32 = 5.4;
-const UNLIT: u32 = 0x1d1d21;
+/// Size of the big digits, in the terms of `Face`.
+const DIAL: f32 = 40.5;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Look {
@@ -125,7 +93,7 @@ impl Renderer {
                 self.write([24.0, 136.0], 116.0, &detail, (11.0, 500, MUTED), Start);
             }
         }
-        self.dots([270.0, 122.0], &t.label(now));
+        self.dial(Face::of(d), [270.0, 122.0], &t.label(now), DIAL);
         for (control, bounds) in d.timer_buttons() {
             let action = Action::Timer(control);
             let hot = d.fx.hover(action, v.now);
@@ -198,41 +166,6 @@ impl Renderer {
         self.write([24.0, 145.0], 116.0, &detail, (11.0, 500, MUTED), Start);
     }
 
-    /// The time as a field of dots around a point.
-    fn dots(&self, [x, y]: [f32; 2], text: &str) {
-        let columns = |c: char| if c == ':' { 1 } else { 5 };
-        let count = text.chars().map(columns).sum::<usize>() + text.len() - 1;
-        let mut left = x - PITCH * (count - 1) as f32 / 2.0;
-        let top = y - PITCH * 3.0;
-        let dot = |column: f32, row: usize, lit: bool| {
-            let (x, y) = (column, top + PITCH * row as f32);
-            let radius = if lit { 2.3 } else { 1.4 };
-            let ink = if lit { self.ink(WHITE) } else { UNLIT };
-            // Unlit dots would only add noise in high contrast.
-            if lit || self.contrast.is_none() {
-                let bounds = [x - radius, y - radius, x + radius, y + radius];
-                self.fill_card(bounds, radius, ink, 1.0);
-            }
-        };
-        for c in text.chars() {
-            if let Some(digit) = c.to_digit(10) {
-                for (row, bits) in DIGITS[digit as usize].iter().enumerate() {
-                    for column in 0..5 {
-                        dot(
-                            left + PITCH * column as f32,
-                            row,
-                            bits >> (4 - column) & 1 == 1,
-                        );
-                    }
-                }
-            } else {
-                dot(left, 2, true);
-                dot(left, 4, true);
-            }
-            left += PITCH * (columns(c) + 1) as f32;
-        }
-    }
-
     /// The round button that starts and pauses, with the progress around it.
     fn toggle(&self, [l, t, r, b]: [f32; 4], running: bool, part: f32, hot: f32, down: bool) {
         let center = [(l + r) / 2.0, (t + b) / 2.0];
@@ -263,9 +196,9 @@ impl Renderer {
     }
 
     /// A line along the bottom edge while music has the left side.
-    pub(super) fn timer_line(&self, d: &Dashboard) {
+    pub(super) fn timer_line(&self, d: &Dashboard, width: f32) {
         if d.timer.mode() != Mode::Stopwatch {
-            let right = 14.0 + 572.0 * d.timer.fraction(unix_ms());
+            let right = 14.0 + (width - 28.0) * d.timer.fraction(unix_ms());
             self.card([14.0, 33.0, right, 35.0], 1.0, TIMER);
         }
     }
@@ -297,8 +230,12 @@ impl Renderer {
     }
 
     /// A ring that empties counterclockwise, back to the top.
-    fn progress(&self, [x, y]: [f32; 2], radius: f32, part: f32) {
-        const WIDTH: f32 = 3.0;
+    fn progress(&self, at: [f32; 2], radius: f32, part: f32) {
+        self.meter(at, radius, 3.0, TIMER, part);
+    }
+
+    /// A ring that is filled clockwise from the top.
+    pub(super) fn meter(&self, [x, y]: [f32; 2], radius: f32, width: f32, ink: u32, part: f32) {
         let mut circle = D2D1_ELLIPSE {
             radiusX: radius,
             radiusY: radius,
@@ -307,20 +244,21 @@ impl Renderer {
         circle.point.X = x;
         circle.point.Y = y;
         // High contrast needs a thin track to set it apart from the filled part.
-        let track = if self.contrast.is_some() { 1.0 } else { WIDTH };
+        let track = if self.contrast.is_some() { 1.0 } else { width };
         // SAFETY: The current batch, brush and geometry belong to this context's factory.
         unsafe {
             self.brush.SetColor(&color(self.ink(TRACK)));
             self.target.DrawEllipse(&circle, &self.brush, track, None);
-            self.brush
-                .SetColor(&color(self.contrast.map_or(TIMER, |c| c.selection)));
+            self.brush.SetColor(&color(
+                self.contrast.map_or(self.tone(ink), |c| c.selection),
+            ));
             if part >= 0.999 {
-                self.target.DrawEllipse(&circle, &self.brush, WIDTH, None);
+                self.target.DrawEllipse(&circle, &self.brush, width, None);
             } else if part > 0.0
                 && let Ok(shape) = self.arc([x, y], radius, part)
             {
                 self.target
-                    .DrawGeometry(&shape, &self.brush, WIDTH, self.icons.round());
+                    .DrawGeometry(&shape, &self.brush, width, self.icons.round());
             }
         }
     }

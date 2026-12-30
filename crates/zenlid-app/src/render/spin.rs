@@ -113,7 +113,7 @@ impl Renderer {
     }
 
     fn accent(&self, color: u32) -> u32 {
-        self.contrast.map_or(color, |c| c.selection)
+        self.contrast.map_or(self.tone(color), |c| c.selection)
     }
 
     /// The Zenlid ring. Its quarter turns while `spin` is set and animations are on.
@@ -127,6 +127,7 @@ impl Renderer {
     }
 
     fn ring_inner(&self, [x, y]: [f32; 2], radius: f32, color: u32, spin: bool, show_dot: bool) {
+        let color = self.tone(color);
         let mut circle = D2D1_ELLIPSE {
             radiusX: radius,
             radiusY: radius,

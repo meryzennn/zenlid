@@ -129,8 +129,10 @@ impl Type {
 
     /// Width of the first bytes of a line, in the font of the whole line.
     pub(super) fn measure_part(&self, text: &str, end: usize, size: f32, weight: u16) -> f32 {
-        let mono = numeric(text);
-        let text = &text[..end];
+        self.measure_in(&text[..end], size, weight, numeric(text))
+    }
+
+    pub(super) fn measure_in(&self, text: &str, size: f32, weight: u16, mono: bool) -> f32 {
         let wide: Vec<_> = text.encode_utf16().collect();
         let mut metrics = DWRITE_TEXT_METRICS::default();
         // SAFETY: The layout copies the text, and the metrics buffer is writable.
@@ -147,15 +149,20 @@ impl Type {
 
 impl Renderer {
     /// Writes one line that is trimmed to `width`, growing away from the anchor.
-    pub(super) fn write(
+    pub(super) fn write(&self, at: [f32; 2], width: f32, text: &str, style: Style, anchor: Anchor) {
+        self.write_in(at, width, text, style, anchor, numeric(text));
+    }
+
+    pub(super) fn write_in(
         &self,
         [x, baseline]: [f32; 2],
         width: f32,
         text: &str,
         (size, weight, color): Style,
         anchor: Anchor,
+        mono: bool,
     ) {
-        let Ok(format) = self.fonts.format((size, weight, anchor), numeric(text)) else {
+        let Ok(format) = self.fonts.format((size, weight, anchor), mono) else {
             return;
         };
         let left = match anchor {

@@ -43,7 +43,7 @@ mod peek;
 mod shelf;
 mod tray;
 
-use peek::{IDLE_TIMER, LINGER, PEEK_TIMER, Peek};
+use peek::{IDLE_TIMER, LINGER, LINGER_BRIEFLY, PEEK_TIMER, Peek};
 
 use crate::{
     clock::Clock,
@@ -229,6 +229,8 @@ struct Notch {
     /// Hidden for lack of activity; new activity can bring the notch back.
     idle: Cell<bool>,
     idle_hide_pending: Cell<bool>,
+    /// When the mascot came up to say goodbye.
+    farewell: Cell<Option<Instant>>,
     idle_wait: Cell<Option<Duration>>,
     /// Coverage on the notch monitor, after applying the user preference.
     coverage: Cell<Coverage>,
@@ -318,6 +320,8 @@ impl Notch {
         if !watched && self.peek.get() != Peek::Off && !self.hidden.get() {
             let wait = if coverage == Coverage::Clear {
                 Duration::ZERO
+            } else if self.waves() {
+                LINGER_BRIEFLY
             } else {
                 LINGER
             };
@@ -334,6 +338,7 @@ impl Notch {
             return Ok(());
         }
         self.idle_hide_pending.set(false);
+        let waving = self.farewell.take().is_some();
         if !suppress && self.motion.get().tucking() {
             // The screen cleared while the notch was sliding away.
             self.steer(|motion| motion.retarget(self.mode.get()));
@@ -356,6 +361,9 @@ impl Notch {
             }
         }
         self.apply_visibility(hwnd, suppress)?;
+        if waving && !self.mode.get().is_panel() {
+            self.change_mode(hwnd, self.resting_mode())?;
+        }
         if was_peeking && !self.peek.get().showing() && !suppress {
             self.refresh_hover(hwnd, pointer_inside(hwnd));
         }
@@ -533,6 +541,9 @@ impl Notch {
                 self.sessions.set(sessions);
             }
             self.stop_cards(hwnd);
+            if self.farewell.take().is_some() {
+                self.mode.set(self.resting_mode());
+            }
             self.motion.set(NotchMotion::new(self.mode.get()));
             if !self.hidden.get() {
                 self.resize(hwnd)?;
@@ -623,6 +634,9 @@ impl Notch {
     }
 
     fn resting_mode(&self) -> NotchMode {
+        if self.farewell.get().is_some() {
+            return NotchMode::Mascot;
+        }
         if let Some(cell) = &self.dashboard {
             let d = cell.borrow();
             return if d.notice.is_some() && d.paused.is_none() {
@@ -658,6 +672,28 @@ impl Notch {
     }
 
     fn change_mode(&self, hwnd: HWND, mode: NotchMode) -> Result<()> {
+        // Another song or limit only moves the edges. A click or a hover goes on.
+        if !self.hidden.get()
+            && self.mode.get() != mode
+            && matches!(
+                (self.mode.get(), mode),
+                (NotchMode::Fitted(_), NotchMode::Fitted(_))
+            )
+        {
+            self.mode.set(mode);
+            if self.animate.get() {
+                self.steer(|motion| {
+                    if self.tracking_mouse.get() {
+                        motion.swell(mode);
+                    } else {
+                        motion.retarget(mode);
+                    }
+                });
+            } else {
+                self.motion.set(NotchMotion::new(mode));
+            }
+            return self.resize(hwnd).map(drop);
+        }
         self.cancel_timer(hwnd);
         // A notice can resize the panel in the middle of a drag.
         if !self.seeking() && !self.volume_adjusting() {
@@ -954,6 +990,7 @@ impl Notch {
                     _ => None,
                 },
                 moving: self.motion.get().moving(),
+                farewell: self.farewell.get(),
                 now,
             },
         );
@@ -1813,6 +1850,7 @@ pub fn run(preview: Preview) -> Result<()> {
         hidden: Cell::new(!smoke),
         idle: Cell::new(false),
         idle_hide_pending: Cell::new(false),
+        farewell: Cell::new(None),
         idle_wait: Cell::new(None),
         coverage: Cell::new(Coverage::Clear),
         listening: Cell::new(true),

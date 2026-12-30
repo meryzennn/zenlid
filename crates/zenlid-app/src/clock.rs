@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicU8, Ordering};
 use windows::{
     Win32::{
         Foundation::{FILETIME, SYSTEMTIME},
@@ -11,6 +12,14 @@ use windows::{
     },
     core::{PCWSTR, w},
 };
+
+/// Hours on the clock, or 0 for the format of Windows.
+static HOURS: AtomicU8 = AtomicU8::new(0);
+
+/// Takes `12`, `24` or anything else for the format of Windows.
+pub fn follow(hours: &str) {
+    HOURS.store(hours.parse().unwrap_or(0), Ordering::Relaxed);
+}
 
 #[derive(Default, PartialEq, Eq)]
 pub struct Clock {
@@ -46,8 +55,20 @@ impl Clock {
     }
 }
 
-/// Hours and minutes in the user's 12 or 24 hour format.
+/// Hours and minutes in the format of the user.
 pub fn label(local: &SYSTEMTIME) -> String {
+    match HOURS.load(Ordering::Relaxed) {
+        12 => {
+            let half = if local.wHour < 12 { "AM" } else { "PM" };
+            return format!(
+                "{}:{:02} {half}",
+                (local.wHour + 11) % 12 + 1,
+                local.wMinute
+            );
+        }
+        24 => return format!("{:02}:{:02}", local.wHour, local.wMinute),
+        _ => {}
+    }
     let mut time = [0; 48];
     // SAFETY: The input and the writable array remain alive for the formatting call.
     let chars = unsafe {

@@ -11,6 +11,18 @@ pub const TABS: [&str; 7] = [
 ];
 /// Choices for hiding an idle notch, in minutes. Zero keeps it visible.
 pub const IDLE_MINUTES: [u32; 4] = [0, 1, 5, 10];
+/// Looks of the time in the notch.
+pub const CLOCKS: [&str; 5] = ["mono", "sans", "dots", "pixels", "segments"];
+/// Short, medium, long and longest titles beside the clock.
+pub const TITLE_WIDTHS: [u32; 4] = [90, 130, 180, 240];
+pub const ACCENTS: [(&str, u32); 6] = [
+    ("orange", 0xff9f45),
+    ("blue", 0x5aa9ff),
+    ("green", 0x5fd38a),
+    ("pink", 0xff7ab2),
+    ("purple", 0xa78bfa),
+    ("silver", 0xd8dbe2),
+];
 /// Maximum number of per-recording lyric corrections kept in settings.
 pub const LYRICS_OFFSET_CAPACITY: usize = 32;
 /// Maximum lyric timing correction in either direction.
@@ -79,6 +91,8 @@ section!(General {
     /// The audio file for `alert_sound`. It stays here while another sound is chosen.
     sound_file: Option<String> = None,
     language: String = "en".into(),
+    /// Looks for a new version on GitHub once a day and installs it.
+    auto_update: bool = true,
 });
 section!(Display {
     monitor: String = "primary".into(),
@@ -93,7 +107,25 @@ section!(Display {
     clock: bool = true,
     show_music: bool = true,
     show_agents: bool = true,
+    /// How the time is drawn: one of `CLOCKS`.
+    clock_style: String = "mono".into(),
+    /// `auto` follows Windows. `12` and `24` do not.
+    hours: String = "auto".into(),
+    /// Room for a song in the closed notch, in DIP: one of `TITLE_WIDTHS`.
+    title_width: u32 = 130,
+    /// The color of rings, warnings and highlights: one of `ACCENTS`.
+    accent: String = "orange".into(),
+    /// Shows a sleepy Zenlid before the notch leaves the screen.
+    mascot: bool = true,
 });
+impl Display {
+    /// The chosen color, or the default for a name from another version.
+    #[must_use]
+    pub fn accent_color(&self) -> u32 {
+        let known = ACCENTS.iter().find(|(name, _)| *name == self.accent);
+        known.map_or(ACCENTS[0].1, |(_, color)| *color)
+    }
+}
 section!(Claude {
     enabled: bool = true,
     cli_path: Option<String> = None,

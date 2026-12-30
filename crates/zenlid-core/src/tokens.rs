@@ -9,6 +9,7 @@ use crate::{claude::valid_model, limits::unix_seconds};
 
 /// Length of the local activity estimate, not a quota calculation.
 pub const FIVE_HOURS: i64 = 5 * 3600;
+const WEEK: i64 = 7 * 24 * 3600;
 
 #[derive(Deserialize)]
 struct Rate {
@@ -259,6 +260,8 @@ pub struct UsageSnapshot {
     pub session: Option<Totals>,
     pub today: Option<Totals>,
     pub five_hour: Option<Totals>,
+    /// The last seven days, counted in hours and not from midnight.
+    pub week: Option<Totals>,
 }
 
 /// Combines per-file indexes without losing the surviving copy on deletion or rotation.
@@ -299,6 +302,9 @@ pub fn aggregate<'a>(
         }
         if cutoff.is_some_and(|start| sample.at >= start) {
             result.five_hour.get_or_insert_default().add(sample);
+        }
+        if sample.at >= now.saturating_sub(WEEK) {
+            result.week.get_or_insert_default().add(sample);
         }
     }
     result
@@ -406,6 +412,8 @@ mod tests {
         assert_eq!(resumed.today, None);
         assert_eq!(resumed.five_hour, None);
         assert_eq!(resumed.session, initial.session);
+        assert_eq!(resumed.week, initial.session);
+        assert_eq!(view(at + 8 * 24 * 3600, at, reset).week, None);
         assert_eq!(view(at, at, reset + 1).five_hour, None);
     }
 

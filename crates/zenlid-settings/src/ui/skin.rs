@@ -16,7 +16,7 @@ use windows::{
         Graphics::{
             Dwm::{
                 DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
-                DwmSetWindowAttribute,
+                DwmFlush, DwmSetWindowAttribute,
             },
             Gdi::*,
         },
@@ -37,9 +37,13 @@ use windows::{
             WindowsAndMessaging::*,
         },
     },
-    core::{BOOL, Error, PCWSTR, Result},
+    core::{BOOL, Error, PCWSTR, Result, w},
 };
-use zenlid_core::icons::Icon;
+use zenlid_core::{
+    config::{ACCENTS, CLOCKS},
+    digits::{BARS, DOTS},
+    icons::Icon,
+};
 
 pub fn style() -> WINDOW_STYLE {
     WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN
@@ -342,21 +346,24 @@ pub fn window_icon(hwnd: HWND) {
     }
 }
 
-/// Gives GDI the font of the notch for as long as this process runs.
+/// Gives GDI the fonts of the notch for as long as this process runs.
 pub fn load_font() -> Result<()> {
     static GEIST: &[u8] = include_bytes!("../../../../assets/fonts/Geist.ttf");
-    let mut count = 0;
-    // SAFETY: Windows copies the font data before returning.
-    let font = unsafe {
-        AddFontMemResourceEx(
-            GEIST.as_ptr().cast(),
-            GEIST.len() as u32,
-            None,
-            &raw mut count,
-        )
-    };
-    if font.is_invalid() {
-        return Err(Error::from_thread());
+    static MONO: &[u8] = include_bytes!("../../../../assets/fonts/JetBrainsMono.ttf");
+    for data in [GEIST, MONO] {
+        let mut count = 0;
+        // SAFETY: Windows copies the font data before returning.
+        let font = unsafe {
+            AddFontMemResourceEx(
+                data.as_ptr().cast(),
+                data.len() as u32,
+                None,
+                &raw mut count,
+            )
+        };
+        if font.is_invalid() {
+            return Err(Error::from_thread());
+        }
     }
     Ok(())
 }
@@ -403,6 +410,59 @@ pub fn rise(hwnd: HWND, form: &Form, page: i32) {
     form.hide(page);
     picture.started = Instant::now();
     RISING.set(Some(picture));
+}
+
+/// How long the window takes to appear and to leave.
+const OPEN: Duration = Duration::from_millis(260);
+const LEAVE: Duration = Duration::from_millis(140);
+const LIFT_DIP: i32 = 22;
+
+/// Fades the window in while it rises, or out while it sinks. This blocks for a moment, in
+/// which nobody could use the window anyway.
+pub fn glide(hwnd: HWND, opens: bool) {
+    // SAFETY: The window is live and owned by this thread. Every call copies its arguments.
+    unsafe {
+        let fade = |alpha: f32| {
+            let alpha = (255.0 * alpha) as u8;
+            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), alpha, LWA_ALPHA);
+        };
+        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED.0 as isize);
+        let mut home = RECT::default();
+        let _ = GetWindowRect(hwnd, &mut home);
+        let place = |lift: f32| {
+            let y = home.top + (px(LIFT_DIP) as f32 * lift).round() as i32;
+            let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+            let _ = SetWindowPos(hwnd, None, home.left, y, 0, 0, flags);
+        };
+        if opens {
+            fade(0.0);
+            place(1.0);
+            let _ = ShowWindow(hwnd, SW_SHOW);
+            // The first visible frame already shows every control.
+            let all = RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW;
+            let _ = RedrawWindow(Some(hwnd), None, None, all);
+        }
+        let length = if opens { OPEN } else { LEAVE };
+        let start = Instant::now();
+        loop {
+            let t = (start.elapsed().as_secs_f32() / length.as_secs_f32()).min(1.0);
+            let shown = if opens {
+                1.0 - (1.0 - t).powi(3)
+            } else {
+                1.0 - t * t
+            };
+            fade(shown);
+            place((1.0 - shown) * if opens { 1.0 } else { 0.5 });
+            if t >= 1.0 {
+                break;
+            }
+            // Without a compositor there is no frame to wait for.
+            if DwmFlush().is_err() {
+                std::thread::sleep(Duration::from_millis(8));
+            }
+        }
+    }
 }
 
 /// Request the next frame of the entrance. Returns false once it is over.
@@ -667,6 +727,7 @@ fn nav_icon(id: i32) -> Icon {
         form::MORE => Icon::Codex,
         form::TABS => Icon::Switch,
         form::GENERAL => Icon::Settings,
+        form::LOOK => Icon::Zenlid,
         form::DISPLAY => Icon::Display,
         form::AGENTS => Icon::Agents,
         form::CLAUDE => Icon::Claude,
@@ -686,7 +747,7 @@ pub fn button(item: &DRAWITEMSTRUCT) {
 
 fn paint_button(dc: HDC, item: &DRAWITEMSTRUCT) {
     let id = item.CtlID as i32;
-    let nav = (form::MORE..=form::ABOUT).contains(&id);
+    let nav = (form::LOOK..=form::ABOUT).contains(&id);
     let has = |state: windows::Win32::UI::Controls::ODS_FLAGS| item.itemState.0 & state.0 != 0;
     // SAFETY: The selection flag belongs to this live button.
     let active = nav && unsafe { GetWindowLongPtrW(item.hwndItem, GWLP_USERDATA) } != 0;
@@ -949,6 +1010,8 @@ unsafe extern "system" fn painted(
                 buffered(dc, &rect, |dc| {
                     if toggle {
                         paint_toggle(dc, hwnd, rect);
+                    } else if let Some(look) = look(GetDlgCtrlID(hwnd)) {
+                        paint_look(dc, hwnd, rect, look);
                     } else {
                         paint_segment(dc, hwnd, rect);
                     }
@@ -1215,6 +1278,188 @@ fn paint_slider(dc: HDC, hwnd: HWND, rect: RECT) {
         let bounds = [0.0, 0.0, width, rect.bottom as f32];
         let line = color(ACCENT, COLOR_HIGHLIGHT);
         canvas.outline(bounds, px(7) as f32, line, px(2) as f32);
+    }
+}
+
+/// What an option on the Appearance page shows of itself.
+#[derive(Clone, Copy)]
+enum Look {
+    /// A place in `CLOCKS`.
+    Clock(usize),
+    /// A place in `ACCENTS`.
+    Accent(usize),
+}
+
+fn look(id: i32) -> Option<Look> {
+    match id {
+        form::FACE..=form::LAST_FACE => Some(Look::Clock((id - form::FACE) as usize)),
+        form::TINT..=form::LAST_TINT => Some(Look::Accent((id - form::TINT) as usize)),
+        _ => None,
+    }
+}
+
+fn paint_look(dc: HDC, hwnd: HWND, rect: RECT, look: Look) {
+    let checked = is_checked(hwnd);
+    // SAFETY: The buffer DC and the control are live for these synchronous calls.
+    let enabled = unsafe {
+        FillRect(dc, &rect, brush(dc, color(CARD, COLOR_WINDOW)));
+        IsWindowEnabled(hwnd).as_bool()
+    };
+    let hot = enabled && HOT.get() == hwnd.0 as isize;
+    let canvas = Canvas::new(dc);
+    let bounds = [0.0, 0.0, rect.right as f32, rect.bottom as f32];
+    let accent = |index: usize| {
+        let rgb = ACCENTS[index].1;
+        COLORREF(rgb.swap_bytes() >> 8)
+    };
+    let index = match look {
+        Look::Accent(index) => {
+            let middle = bounds[2] / 2.0;
+            let dot = |radius: f32| [middle - radius, middle - radius, 2.0 * radius, 2.0 * radius];
+            let radius = px(if hot { 10 } else { 9 }) as f32;
+            canvas.plate(dot(radius), radius, accent(index));
+            if checked || focused(hwnd) {
+                let ring = color(TEXT, COLOR_WINDOWTEXT);
+                let edge = px(13) as f32;
+                canvas.outline(dot(edge), edge, ring, px(2) as f32);
+            }
+            return;
+        }
+        Look::Clock(index) => index,
+    };
+    let radius = px(9) as f32;
+    let fill = if hot { RAISED } else { FIELD };
+    canvas.plate(bounds, radius, color(fill, COLOR_WINDOW));
+    if checked || focused(hwnd) || SYSTEM.get() {
+        let (line, width) = if checked { (ACCENT, 2) } else { (OUTLINE, 1) };
+        let line = color(
+            line,
+            if checked {
+                COLOR_HIGHLIGHT
+            } else {
+                COLOR_WINDOWTEXT
+            },
+        );
+        canvas.outline(bounds, radius, line, px(width) as f32);
+    }
+    let ink = if enabled { TEXT } else { 0x857d7d };
+    let ink = color(ink, COLOR_WINDOWTEXT);
+    let sample = [bounds[2] / 2.0, px(24) as f32];
+    if index > 1 {
+        paint_digits(&canvas, index, sample, ink);
+    }
+    drop(canvas);
+    let (text, _) = caption(hwnd);
+    let name = RECT {
+        top: rect.bottom - px(24),
+        bottom: rect.bottom - px(6),
+        ..rect
+    };
+    let muted = color(if checked { TEXT } else { MUTED }, COLOR_WINDOWTEXT);
+    label(dc, SMALL.get(), &text, name, muted, DT_CENTER);
+    if index < 2 {
+        let face = if index == 0 {
+            w!("JetBrains Mono ExtraBold")
+        } else {
+            w!("Geist SemiBold")
+        };
+        // SAFETY: The font is deselected by `label` before it is deleted.
+        unsafe {
+            let font = CreateFontW(
+                -px(20),
+                0,
+                0,
+                0,
+                FW_BOLD.0 as i32,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET,
+                OUT_DEFAULT_PRECIS,
+                CLIP_DEFAULT_PRECIS,
+                CLEARTYPE_QUALITY,
+                0,
+                face,
+            );
+            let time = RECT {
+                top: px(8),
+                bottom: px(40),
+                ..rect
+            };
+            label(dc, font, SAMPLE, time, ink, DT_CENTER);
+            let _ = DeleteObject(font.into());
+        }
+    }
+}
+
+/// The time in the previews. It has a narrow, a round and an angular digit.
+const SAMPLE: &str = "9:41";
+
+/// Draws the sample like the notch does, around a point.
+fn paint_digits(canvas: &Canvas, style: usize, [x, y]: [f32; 2], ink: COLORREF) {
+    let pitch = px(5) as f32 / 2.0;
+    let segments = CLOCKS[style] == "segments";
+    let (wide, narrow, gap, tall) = if segments {
+        let tall = pitch * 7.0;
+        (tall * 0.56, tall * 0.17, tall * 0.22, tall)
+    } else {
+        (pitch * 5.0, pitch, pitch, pitch * 7.0)
+    };
+    let width = |c| if c == ':' { narrow } else { wide };
+    let whole = SAMPLE.chars().map(|c| width(c) + gap).sum::<f32>() - gap;
+    let (mut left, top) = (x - whole / 2.0, y - tall / 2.0);
+    for c in SAMPLE.chars() {
+        let digit = c.to_digit(10).map(|digit| digit as usize);
+        if segments {
+            let thick = tall * 0.17;
+            let bar = |[x, y, right, bottom]: [f32; 4]| {
+                canvas.plate([x, y, right - x, bottom - y], thick * 0.4, ink);
+            };
+            let (right, bottom, middle) = (left + wide, top + tall, top + tall / 2.0);
+            let cut = thick * 0.55;
+            let across = |top: f32| [left + cut, top, right - cut, top + thick];
+            let down = |x: f32, from: f32, to: f32| [x, from + cut, x + thick, to - cut];
+            let bars = [
+                across(top),
+                down(right - thick, top, middle),
+                down(right - thick, middle, bottom),
+                across(bottom - thick),
+                down(left, middle, bottom),
+                down(left, top, middle),
+                across(middle - thick / 2.0),
+            ];
+            match digit {
+                Some(digit) => bars
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(index, _)| BARS[digit] >> index & 1 == 1)
+                    .for_each(|(_, bounds)| bar(bounds)),
+                None => [0.32, 0.68].into_iter().for_each(|at| {
+                    let y = top + tall * at - thick / 2.0;
+                    bar([left, y, left + thick, y + thick]);
+                }),
+            }
+        } else {
+            let dot = |column: usize, row: usize| {
+                let at = [left + pitch * column as f32, top + pitch * row as f32];
+                if CLOCKS[style] == "pixels" {
+                    canvas.plate([at[0], at[1], pitch, pitch], 0.0, ink);
+                } else {
+                    let size = pitch * 0.94;
+                    canvas.plate([at[0], at[1], size, size], size / 2.0, ink);
+                }
+            };
+            match digit {
+                Some(digit) => {
+                    for (row, bits) in DOTS[digit].iter().enumerate() {
+                        let lit = |column: &usize| bits >> (4 - column) & 1 == 1;
+                        (0..5).filter(lit).for_each(|column| dot(column, row));
+                    }
+                }
+                None => [2, 4].into_iter().for_each(|row| dot(0, row)),
+            }
+        }
+        left += width(c) + gap;
     }
 }
 

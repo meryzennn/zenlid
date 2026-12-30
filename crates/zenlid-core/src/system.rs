@@ -18,6 +18,10 @@ pub struct Sample {
     pub gpus: Vec<Gpu>,
     /// The Windows drive comes first.
     pub drives: Vec<Drive>,
+    /// Bytes received and sent per second.
+    pub network: Option<(f64, f64)>,
+    /// Seconds since Windows started.
+    pub uptime: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -63,6 +67,14 @@ pub struct Card {
     pub line: Vec<f32>,
 }
 
+/// What the network does. The lines hold fractions, oldest first.
+#[derive(Debug, PartialEq)]
+pub struct Traffic {
+    pub down: String,
+    pub up: String,
+    pub lines: [Vec<f32>; 2],
+}
+
 /// The last minute, and which GPU and drive the user looks at.
 #[derive(Default)]
 pub struct System {
@@ -98,6 +110,25 @@ fn speed(rate: f64) -> String {
     }
 }
 
+fn transfer(rate: f64) -> String {
+    if rate >= MIB {
+        format!("{} MB/s", speed(rate))
+    } else {
+        format!("{:.0} KB/s", rate / 1024.0)
+    }
+}
+
+/// Days and hours, or hours and minutes.
+#[must_use]
+pub fn uptime(seconds: u64) -> String {
+    let (days, hours, minutes) = (seconds / 86_400, seconds / 3600 % 24, seconds / 60 % 60);
+    if days > 0 {
+        format!("{days}d {hours}h")
+    } else {
+        format!("{hours}h {minutes}m")
+    }
+}
+
 impl System {
     /// Starts over, so a graph never joins readings across a pause.
     pub fn clear(&mut self) {
@@ -124,6 +155,41 @@ impl System {
                     Part::Disk => !s.drives.is_empty(),
                 })
             })
+    }
+
+    #[must_use]
+    pub fn uptime(&self) -> Option<String> {
+        self.samples.back().map(|s| uptime(s.uptime))
+    }
+
+    #[must_use]
+    pub fn traffic(&self) -> Option<Traffic> {
+        let (down, up) = self.samples.back()?.network?;
+        let rates: Vec<_> = self.samples.iter().filter_map(|s| s.network).collect();
+        // A quiet network keeps a flat line instead of magnified noise.
+        let quiet = 128.0 * 1024.0;
+        let top = |of: fn(&(f64, f64)) -> f64| {
+            let top = rates.iter().map(of).fold(quiet, f64::max);
+            rates.iter().map(|rate| (of(rate) / top) as f32).collect()
+        };
+        Some(Traffic {
+            down: transfer(down),
+            up: transfer(up),
+            lines: [top(|rate| rate.0), top(|rate| rate.1)],
+        })
+    }
+
+    /// Load of a part in the reading before the last one, as a fraction.
+    #[must_use]
+    pub fn before(&self, part: Part) -> Option<f32> {
+        let sample = self.samples.iter().nth_back(1)?;
+        let value = match part {
+            Part::Cpu => sample.cpu?,
+            Part::Memory => sample.memory.map(|(used, total)| percent(used, total))?,
+            Part::Gpu => self.gpu(sample)?.load,
+            Part::Disk => self.drive(sample).map(|d| percent(d.used, d.total))?,
+        };
+        Some((value / 100.0).clamp(0.0, 1.0))
     }
 
     /// The chosen GPU, or the busiest one.
@@ -421,5 +487,26 @@ mod tests {
             (quiet.line, quiet.detail.as_str()),
             (vec![0.25], "R 0.2  ·  W 0 MB/s")
         );
+    }
+
+    #[test]
+    fn network_and_uptime_use_readable_units() {
+        assert_eq!(uptime(7_380), "2h 3m");
+        assert_eq!(uptime(273_600), "3d 4h");
+        let mut system = System::default();
+        for network in [None, Some((MIB * 12.0, 2048.0)), Some((MIB * 1.5, 0.0))] {
+            system.push(Sample {
+                network,
+                ..Sample::default()
+            });
+        }
+        let traffic = system.traffic().expect("a reading");
+        assert_eq!(
+            (traffic.down.as_str(), traffic.up.as_str()),
+            ("1.5 MB/s", "0 KB/s")
+        );
+        assert_eq!(traffic.lines[0], [1.0, 0.125]);
+        // Two kilobytes stay near the bottom.
+        assert!(traffic.lines[1][0] < 0.02);
     }
 }

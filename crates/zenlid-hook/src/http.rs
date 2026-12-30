@@ -47,6 +47,39 @@ pub fn get(host: &str, path: &str) -> io::Result<Vec<u8>> {
 
 /// Blocks for a few seconds at worst, so keep it off UI threads. Redirects are not followed.
 pub fn request(host: &str, path: &str) -> io::Result<Reply> {
+    let mut body = Vec::new();
+    let (status, retry_after) = fetch(host, path, false, LIMIT, |part| {
+        body.extend_from_slice(part);
+        Ok(())
+    })?;
+    Ok(Reply {
+        status,
+        retry_after,
+        body,
+    })
+}
+
+/// Hands out a file in parts. GitHub redirects to its storage, and WinHTTP only follows that
+/// from HTTPS to HTTPS.
+pub fn download(
+    host: &str,
+    path: &str,
+    limit: usize,
+    save: impl FnMut(&[u8]) -> io::Result<()>,
+) -> io::Result<()> {
+    match fetch(host, path, true, limit, save)? {
+        (200, _) => Ok(()),
+        (status, _) => Err(io::Error::other(format!("status {status}"))),
+    }
+}
+
+fn fetch(
+    host: &str,
+    path: &str,
+    follow: bool,
+    limit: usize,
+    mut save: impl FnMut(&[u8]) -> io::Result<()>,
+) -> io::Result<(u32, Option<u32>)> {
     let agent = concat!(
         "Zenlid/",
         env!("CARGO_PKG_VERSION"),
@@ -73,11 +106,15 @@ pub fn request(host: &str, path: &str) -> io::Result<Reply> {
             std::ptr::null(),
             WINHTTP_FLAG_SECURE,
         ))?;
-        let never = WINHTTP_OPTION_REDIRECT_POLICY_NEVER.to_ne_bytes();
+        let policy = if follow {
+            WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP
+        } else {
+            WINHTTP_OPTION_REDIRECT_POLICY_NEVER
+        };
         WinHttpSetOption(
             Some(request.0),
             WINHTTP_OPTION_REDIRECT_POLICY,
-            Some(&never),
+            Some(&policy.to_ne_bytes()),
         )?;
         WinHttpSendRequest(request.0, None, None, 0, 0, 0)?;
         WinHttpReceiveResponse(request.0, null_mut())?;
@@ -96,7 +133,7 @@ pub fn request(host: &str, path: &str) -> io::Result<Reply> {
         };
         let status = number(WINHTTP_QUERY_STATUS_CODE)?;
         let retry_after = number(WINHTTP_QUERY_RETRY_AFTER).ok();
-        let mut body = Vec::new();
+        let mut total = 0;
         let mut chunk = [0u8; 8192];
         loop {
             let mut read = 0;
@@ -107,16 +144,13 @@ pub fn request(host: &str, path: &str) -> io::Result<Reply> {
                 &mut read,
             )?;
             if read == 0 {
-                return Ok(Reply {
-                    status,
-                    retry_after,
-                    body,
-                });
+                return Ok((status, retry_after));
             }
-            body.extend_from_slice(&chunk[..read as usize]);
-            if body.len() > LIMIT {
+            total += read as usize;
+            if total > limit {
                 return Err(io::ErrorKind::FileTooLarge.into());
             }
+            save(&chunk[..read as usize])?;
         }
     }
 }

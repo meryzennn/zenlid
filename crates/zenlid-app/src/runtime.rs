@@ -12,6 +12,7 @@ use crate::{
 };
 use std::{
     fs,
+    path::PathBuf,
     sync::mpsc::{self, Receiver, SyncSender},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -32,7 +33,7 @@ use zenlid_core::{
 use zenlid_hook::{
     config, connection, links,
     pipe::{Listener, LiveChannel, LiveEvent},
-    sound,
+    sound, update,
 };
 
 pub const DATA: u32 = WM_APP + 19;
@@ -62,6 +63,8 @@ pub enum Command {
     Watch(bool),
     /// The agents that have sessions on the notch.
     Present(Links),
+    /// Run the installer of a new version, which closes this one.
+    Update(PathBuf),
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -107,6 +110,8 @@ pub enum Change {
     Look(u64, Look),
     System(Sample),
     Weather(Source, Report),
+    /// The installer of a new version is ready.
+    Update(PathBuf),
     Error(&'static str),
 }
 
@@ -204,6 +209,7 @@ fn run(rx: Receiver<Command>, out: Publisher) {
     // Dropping the handle ends the readings.
     let mut _monitor = None;
     let mut forecasts = None;
+    let mut updates = None;
     let mut words = None;
     let mut presence = Presence::default();
     let mut active = false;
@@ -341,6 +347,13 @@ fn run(rx: Receiver<Command>, out: Publisher) {
                     let _ = fs::remove_file(dir.join("weather.json"));
                 }
             }
+            let updating = cfg.general.auto_update && !cfg.read_only() && status.is_empty();
+            if !updating {
+                updates = None;
+            } else if updates.is_none() && update::installed() {
+                let p = out.clone();
+                updates = Some(update::watch(move |path| p.post(Change::Update(path))));
+            }
             if others.any() && accounts.is_none() {
                 let p = out.clone();
                 accounts =
@@ -419,6 +432,11 @@ fn run(rx: Receiver<Command>, out: Publisher) {
         };
         match cmd {
             Command::Reload => reload = true,
+            Command::Update(path) => {
+                if update::install(&path).is_err() {
+                    out.post(Change::Error("Update failed"));
+                }
+            }
             Command::Settings => {
                 if settings().is_err() {
                     out.post(Change::Error("Cannot open Zenlid Settings"));

@@ -18,6 +18,7 @@ Pertahankan satu UI thread dan satu pemilik antrean. Pisahkan adapter host, norm
 | `zenlid-app` → `zenlid.exe` | Window, DirectComposition, Direct2D, DirectWrite, worker dan penyimpanan | Satu pemilik state UI. Tidak menunggu CLI, jaringan atau file besar pada thread UI |
 | `zenlid-hook.exe` | Pilih field stdin, kirim ke pipe, segera keluar | Mode pasif tidak menyimpan payload. Output netral sesuai host dan jenis event |
 | `zenlid-settings.exe` | Validasi dan pembaruan konfigurasi per pengguna mulai v0.1 | Proses terpisah yang boleh menerima fokus setelah dibuka pengguna |
+| `zenlid-setup.exe` → `Zenlid-Setup.exe`, `uninstall.exe` | Pasang, perbarui dan copot untuk satu pengguna (K51) | Tanpa hak admin. Berkas ikut di ujung exe. Semua berkas diganti bersama atau dikembalikan. Notch hanya menjalankannya setelah hash cocok |
 
 ```mermaid
 flowchart TD

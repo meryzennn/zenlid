@@ -12,6 +12,7 @@ use crate::{
 use std::{
     collections::HashMap,
     ops::Range,
+    path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -41,6 +42,8 @@ pub enum Action {
     Detail(bool),
     /// Show the limits of every agent, or go back to the sessions.
     Limits(bool),
+    /// What Claude Code used today, whichever session runs.
+    Usage,
     Banner(u64),
     Pin(u64),
     Select(u64),
@@ -172,6 +175,8 @@ pub fn gauge(index: usize) -> [f32; 4] {
     let top = 49.0 + 86.0 * (index / 2) as f32;
     [left, top, left + 247.0, top + 78.0]
 }
+/// Bounds of the strip with the network on the System page.
+pub const NETWORK: [f32; 4] = [19.0, 221.0, 521.0, 265.0];
 /// Vertical center of the cover and of the buttons beside the title.
 pub const ASIDE_Y: f32 = 85.0;
 /// Vertical center shared by the volume slider, transport, and lyrics button.
@@ -196,11 +201,13 @@ const REFRESH_PATIENCE: Duration = Duration::from_secs(120);
 pub const BANNER: f32 = 40.0;
 pub const SLIDE: Duration = Duration::from_millis(200);
 const ENTER: Duration = Duration::from_millis(260);
+/// Between two frames of a moving picture.
+const SCENE: Duration = Duration::from_millis(33);
+/// About as long as the edges of the notch need.
+const FIT: Duration = Duration::from_millis(320);
 /// The header, the page and the navigation arrive one after the other.
 const STAGGER: Duration = Duration::from_millis(55);
 const FADE: Duration = Duration::from_millis(180);
-/// Where the agent's side of the closed notch starts.
-pub const AGENT_LEFT: f32 = 356.0;
 const TURN: Duration = Duration::from_millis(CARD_TRANSITION_MS);
 const HOVER: Duration = Duration::from_millis(120);
 const LINE: Duration = Duration::from_millis(250);
@@ -222,6 +229,7 @@ pub struct Effects {
     cover: Option<Instant>,
     line: Option<Instant>,
     banner: Option<Instant>,
+    fit: Option<Instant>,
     hot: Option<Action>,
     heating: Option<Instant>,
     /// Whether the pointer is at the navigation, and since when.
@@ -265,9 +273,15 @@ impl Effects {
     }
     /// Whether content is changing place, rather than only color or opacity.
     fn moving(&self) -> bool {
-        [self.enter, self.view, self.banner, self.card.map(|c| c.1)]
-            .iter()
-            .any(Option::is_some)
+        [
+            self.enter,
+            self.view,
+            self.banner,
+            self.fit,
+            self.card.map(|c| c.1),
+        ]
+        .iter()
+        .any(Option::is_some)
     }
     pub fn active(&self) -> bool {
         [
@@ -278,6 +292,7 @@ impl Effects {
             self.cover,
             self.line,
             self.banner,
+            self.fit,
             self.heating,
             self.near_at,
             self.cooling.map(|(_, at)| at),
@@ -293,6 +308,7 @@ impl Effects {
             (&mut self.cover, FADE),
             (&mut self.line, LINE),
             (&mut self.banner, SLIDE),
+            (&mut self.fit, FIT),
             (&mut self.heating, HOVER),
             (&mut self.near_at, FADE),
         ] {
@@ -362,8 +378,38 @@ enum TimerSleep {
     Resumed,
 }
 
+/// The room that the content of the closed notch needs, in DIP.
+#[derive(Clone, Copy)]
+pub struct Fit {
+    pub width: u16,
+    /// Where the clock stands.
+    pub center: f32,
+    /// Where the side of the agent starts.
+    pub split: f32,
+}
+
+impl Fit {
+    fn places(self) -> [f32; 3] {
+        [f32::from(self.width), self.center, self.split]
+    }
+}
+
+impl Default for Fit {
+    fn default() -> Self {
+        Self {
+            // About the size of an idle notch, until its content has been measured.
+            width: 264,
+            center: 138.0,
+            split: 188.0,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Dashboard {
+    pub fit: Fit,
+    /// Where everything in the closed notch was before it started to move.
+    unfit: [f32; 3],
     pub runtime: Option<Runtime>,
     pub config: Config,
     pub links: Links,
@@ -417,15 +463,23 @@ pub struct Dashboard {
     /// Files are being dragged over the notch.
     pub dropping: bool,
     pub system: System,
+    /// When the last reading arrived.
+    sampled: Option<Instant>,
     watching: bool,
     pub weather: Option<Forecast>,
     pub outlook: Outlook,
+    /// The installer of a new version, until there is a quiet moment for it.
+    update: Option<PathBuf>,
     pub span: Span,
+    /// Since when a page with a moving picture is open, and when its next frame is due.
+    scene: Option<(Instant, Instant)>,
     pub slide: Option<(Page, Instant)>,
     pub rotation: Option<(u64, Instant)>,
     pub readable: Option<u64>,
     /// Show usage instead of the list when there are several sessions.
     detail: bool,
+    /// Show what Claude Code used on this PC, without a session.
+    account: bool,
     /// Show the limits of every agent instead of the sessions.
     all_limits: bool,
     /// When the person asked for new limits that have not arrived yet.
@@ -643,6 +697,28 @@ impl Dashboard {
             .as_ref()
             .filter(|f| self.config.weather.show_closed && now - f.at < WEATHER_CLOSED_AGE)
     }
+    /// Keeps the picture on the Weather and System pages moving while one of them is open.
+    pub fn play(&mut self, now: Instant, open: Option<Page>) {
+        self.scene = open.filter(|_| self.fx.enabled).map(|page| {
+            let start = self.scene.map_or(now, |(start, _)| start);
+            // Graphs move slowly, and the page that measures the PC should not load it.
+            let frames = if page == Page::System { 2 } else { 1 };
+            (start, now + frames * SCENE)
+        });
+    }
+    /// Seconds since the page opened. A still picture shows a moment in the middle.
+    pub fn scene(&self, now: Instant) -> f32 {
+        self.scene.map_or(3.3, |(start, _)| {
+            now.saturating_duration_since(start).as_secs_f32()
+        })
+    }
+    /// The part of the second since the last reading, for graphs that glide.
+    pub fn since_sample(&self, now: Instant) -> f32 {
+        let since = self.sampled.filter(|_| self.fx.enabled);
+        since.map_or(1.0, |at| {
+            now.saturating_duration_since(at).as_secs_f32().min(1.0)
+        })
+    }
     /// Reading the PC only starts once its page is visible, and stops with it.
     pub fn watch(&mut self, on: bool) {
         if self.watching != on {
@@ -726,33 +802,55 @@ impl Dashboard {
             self.tabs().next().unwrap_or(Page::Agents)
         }
     }
+    /// Takes over new measures of the closed notch, and lets its content glide there.
+    pub fn refit(&mut self, fit: Fit, now: Instant, glide: bool) {
+        if self.fit.places() != fit.places() {
+            self.unfit = self.placed(now);
+            self.fit = fit;
+            self.fx.fit = self.fx.begin(now).filter(|_| glide);
+        }
+    }
+    /// The width of the closed notch, its clock and its second side at this moment.
+    pub fn placed(&self, now: Instant) -> [f32; 3] {
+        let t = eased(self.fx.fit, FIT, now);
+        let mut places = self.fit.places();
+        for (place, old) in places.iter_mut().zip(self.unfit) {
+            *place = old + (*place - old) * t;
+        }
+        places
+    }
     pub fn compact_mode(&self) -> NotchMode {
         let small = self.config.display.minimal && self.snapshot.waiting == 0;
-        if self.paused.is_none()
-            && (self.left().is_some()
-                || (!small
-                    && self.page_enabled(Page::Agents)
-                    && self.closed_rows().next().is_some()))
-        {
-            NotchMode::Compact
-        } else if small {
+        if small && (self.paused.is_some() || self.left().is_none()) {
             NotchMode::CompactMinimal
         } else {
-            NotchMode::CompactIdle
+            NotchMode::Fitted(self.fit.width)
+        }
+    }
+
+    /// Whether nobody would miss the notch for a moment.
+    fn quiet(&self) -> bool {
+        self.paused.is_some()
+            || !(self.notice.is_some()
+                || self.snapshot.waiting != 0
+                || (self.page_enabled(Page::Music) && self.audio.playing)
+                || (self.page_enabled(Page::Timer) && self.timer.running())
+                || (self.page_enabled(Page::Agents) && self.working_rows().next().is_some()))
+    }
+    /// Hands a new version to its installer, but never in the middle of something.
+    pub fn install_update(&mut self) {
+        if self.quiet()
+            && let Some(path) = self.update.take()
+        {
+            self.send(Command::Update(path));
         }
     }
 
     /// Delay before a quiet notch hides, or `None` while it has something to show.
     /// A paused player is quiet, unlike in `compact_mode`, or its open window would keep it visible.
     pub fn idle_after(&self) -> Option<Duration> {
-        let busy = self.paused.is_none()
-            && (self.notice.is_some()
-                || self.snapshot.waiting != 0
-                || (self.page_enabled(Page::Music) && self.audio.playing)
-                || (self.page_enabled(Page::Timer) && self.timer.running())
-                || (self.page_enabled(Page::Agents) && self.working_rows().next().is_some()));
         let minutes = self.config.general.hide_when_idle_minutes;
-        (!busy && minutes != 0).then(|| Duration::from_secs(u64::from(minutes) * 60))
+        (self.quiet() && minutes != 0).then(|| Duration::from_secs(u64::from(minutes) * 60))
     }
 
     pub fn panel(&self, page: Page) -> NotchMode {
@@ -767,9 +865,9 @@ impl Dashboard {
             Page::Agents if self.plain_detail() => 262.0,
             Page::Agents if self.showing_detail() => 304.0,
             Page::Agents => 218.0 + self.visible_rows() as f32 * ROW,
-            Page::Weather if self.weather.is_some() => 318.0,
+            Page::Weather if self.weather.is_some() => 340.0,
             Page::Timer | Page::Shelf | Page::Weather => 262.0,
-            Page::System => 282.0,
+            Page::System => 326.0,
             Page::Music if self.audio.app.is_empty() => 234.0,
             Page::Music
                 if self.config.audio.online_lyrics
@@ -852,6 +950,7 @@ impl Dashboard {
     /// The limits of all agents take the page without a session, or when asked for.
     pub fn overview(&self) -> bool {
         !self.detail
+            && !self.account
             && if self.rows.is_empty() {
                 !self.accounts.is_empty()
             } else {
@@ -875,6 +974,7 @@ impl Dashboard {
         if self.all_limits != all {
             self.all_limits = all;
             self.detail = false;
+            self.account = false;
             self.offset = 0;
             self.fx.view = self.fx.begin(now);
         }
@@ -929,11 +1029,11 @@ impl Dashboard {
     }
     /// Whether the usage has a list to go back to.
     pub fn returns(&self) -> bool {
-        self.rows.len() > 1 || (self.rows.is_empty() && !self.accounts.is_empty())
+        self.account || self.rows.len() > 1 || (self.rows.is_empty() && !self.accounts.is_empty())
     }
     /// A list of one session would only repeat the header of its usage.
     pub fn showing_detail(&self) -> bool {
-        self.detail || self.rows.len() < 2
+        self.detail || self.account || self.rows.len() < 2
     }
     pub fn show_span(&mut self, span: Span, now: Instant) {
         if self.span != span {
@@ -942,8 +1042,9 @@ impl Dashboard {
         }
     }
     pub fn show_detail(&mut self, detail: bool, now: Instant) {
-        if self.detail != detail {
+        if self.detail != detail || self.account {
             self.detail = detail;
+            self.account = false;
             self.fx.view = self.fx.begin(now);
         }
     }
@@ -1265,7 +1366,15 @@ impl Dashboard {
     }
     /// Another agent than Claude Code, which has limits but no usage to show.
     pub fn plain_detail(&self) -> bool {
-        self.showing_detail() && self.selected().is_some_and(|r| r.host != Host::Claude)
+        self.showing_detail() && self.detail_row().is_some_and(|r| r.host != Host::Claude)
+    }
+    /// The session whose usage the page shows.
+    pub fn detail_row(&self) -> Option<ClaudeRow> {
+        self.selected().filter(|_| !self.account)
+    }
+    pub fn show_usage(&mut self, now: Instant) {
+        self.account = true;
+        self.fx.view = self.fx.begin(now);
     }
     pub fn scopes(&self) -> impl Iterator<Item = &Meter> {
         self.limits
@@ -1358,7 +1467,9 @@ impl Dashboard {
         self.rows.extend(self.sessions.rows(now));
         self.pin = self.pin.filter(|id| self.row(*id).is_some());
         let first = self.snapshot.compact.map(|r| r.number);
-        if self.snapshot.waiting > 0 {
+        if self.detail && self.selected().is_some() {
+            // The page stays with the session that was opened.
+        } else if self.snapshot.waiting > 0 {
             self.front = first;
             self.rotation = None;
         } else if let Some(id) = self.pin.filter(|id| {
@@ -1444,6 +1555,7 @@ impl Dashboard {
                         self.outlook = Outlook::Checking;
                     }
                     self.config = *config;
+                    clock::follow(&self.config.display.hours);
                     self.words_scroll(0, Instant::now());
                     self.links = links;
                     self.status = status;
@@ -1553,7 +1665,11 @@ impl Dashboard {
                 Change::Shelf(paths) if self.shelf.items().is_empty() => {
                     self.shelf.add(paths, self.config.shelf.max_items as usize);
                 }
-                Change::System(sample) if self.watching => self.system.push(sample),
+                Change::Update(path) => self.update = Some(path),
+                Change::System(sample) if self.watching => {
+                    self.system.push(sample);
+                    self.sampled = Some(Instant::now());
+                }
                 // An answer for an earlier place can still arrive.
                 Change::Weather(source, report) if self.config.weather.source() == Some(source) => {
                     self.outlook = match report {
@@ -1609,6 +1725,7 @@ impl Dashboard {
     }
     pub fn restore_front(&mut self, now: Instant) {
         self.detail = false;
+        self.account = false;
         self.all_limits = false;
         self.project(now);
     }
@@ -1711,7 +1828,7 @@ impl Dashboard {
         } else {
             self.next_tick = None;
         }
-        if mode == NotchMode::Compact
+        if mode.is_wide()
             && !hover
             && animate
             && self.paused.is_none()
@@ -1751,6 +1868,7 @@ impl Dashboard {
             self.paused,
             self.timer_tick,
             self.line_tick,
+            self.scene.map(|(_, next)| next),
             self.synced_scroll.map(|(_, until)| until),
             self.patience,
             self.next_rotation,
@@ -1831,13 +1949,13 @@ impl Dashboard {
             if self.tabs().next().is_none() {
                 return Some(Action::Settings);
             }
-            if mode != NotchMode::Compact {
+            if !mode.is_wide() {
                 return Some(Action::Page(self.page(page)));
             }
             let left = self
                 .left()
                 .or(self.page_enabled(Page::Music).then_some(Page::Music))
-                .filter(|_| x < AGENT_LEFT);
+                .filter(|_| x < self.fit.split);
             return Some(left.map_or(Action::Open(self.readable), Action::Page));
         }
         let footer = crate::render::panel_footer_top(mode);
@@ -1896,12 +2014,12 @@ impl Dashboard {
         }
         if page == Page::Agents {
             if self.overview() {
-                // Only Claude Code has more to show than its limits. A session has its own page.
-                return (self.limit_rows().first()?.opens_usage()
-                    && self.rows.is_empty()
-                    && self.offset == 0
-                    && (LIMITS_TOP..LIMITS_TOP + ROW).contains(&y))
-                .then_some(Action::Detail(true));
+                // Only Claude Code has more to show than its limits.
+                let row = ((y - LIMITS_TOP) / ROW).floor();
+                let shown = (0.0..self.visible_rows() as f32).contains(&row);
+                let rows = self.limit_rows();
+                let row = rows.get(self.offset + row.max(0.0) as usize)?;
+                return (shown && row.opens_usage()).then_some(Action::Usage);
             }
             if self.showing_detail() {
                 if x < 200.0 && (212.0..240.0).contains(&y) && !self.plain_detail() {
@@ -2109,6 +2227,21 @@ mod tests {
         let hosts: Vec<_> = d.limit_rows().iter().map(|r| r.host).collect();
         assert_eq!(hosts, [Host::Claude, Host::Codex]);
         assert!(button(&d) == Some(Action::Limits(false)));
+
+        // Claude Code opens its usage although a session of it runs. Codex has no such page.
+        let row = |d: &Dashboard, row: f32| {
+            let y = LIMITS_TOP + ROW * (row + 0.5);
+            d.target(d.panel(Page::Agents), Page::Agents, 200.0, y)
+        };
+        assert!(row(&d, 0.0) == Some(Action::Usage) && row(&d, 1.0).is_none());
+        d.show_usage(now);
+        assert!(d.showing_detail() && !d.plain_detail() && d.detail_row().is_none());
+        assert!(
+            d.target(d.panel(Page::Agents), Page::Agents, 60.0, 78.0)
+                == Some(Action::Detail(false))
+        );
+        d.show_detail(false, now);
+        assert!(d.overview());
 
         // More accounts than fit are scrolled, never cut off.
         for number in 0..9 {
@@ -2343,22 +2476,33 @@ mod tests {
     }
 
     #[test]
-    fn closed_notch_stays_narrow_until_media_or_a_session_is_active() {
+    fn closed_notch_follows_its_content() {
         let mut d = Dashboard::default();
         let now = Instant::now();
-        assert_eq!(d.compact_mode(), NotchMode::CompactIdle);
+        let fit = |width| Fit {
+            width,
+            center: 120.0,
+            split: 170.0,
+        };
+        d.fx.enabled = true;
+        d.refit(fit(240), now, true);
+        assert_eq!(d.compact_mode(), NotchMode::Fitted(240));
+        // The content starts from its old place and arrives together with the edges.
+        assert_eq!(d.placed(now)[0], 264.0);
+        assert_eq!(d.placed(now + FIT), [240.0, 120.0, 170.0]);
         assert!(matches!(
-            d.target(d.compact_mode(), Page::Agents, 110.0, 16.0),
-            Some(Action::Page(Page::Agents))
+            d.target(d.compact_mode(), Page::Agents, 210.0, 16.0),
+            Some(Action::Open(None))
         ));
         d.audio.app = "Browser".into();
-        assert_eq!(d.compact_mode(), NotchMode::Compact);
-        d.config.audio.enabled = false;
-        assert_eq!(d.compact_mode(), NotchMode::CompactIdle);
-        hook(&mut d, now, "UserPromptSubmit", "one");
-        assert_eq!(d.compact_mode(), NotchMode::Compact);
+        assert!(matches!(
+            d.target(d.compact_mode(), Page::Agents, 110.0, 16.0),
+            Some(Action::Page(Page::Music))
+        ));
+        d.config.display.minimal = true;
+        assert_eq!(d.compact_mode(), NotchMode::Fitted(240));
         d.paused = Some(now + Duration::from_secs(1));
-        assert_eq!(d.compact_mode(), NotchMode::CompactIdle);
+        assert_eq!(d.compact_mode(), NotchMode::CompactMinimal);
     }
 
     #[test]
@@ -2438,7 +2582,7 @@ mod tests {
         assert_eq!(d.left(), None);
         d.timer_control(TimerControl::Toggle);
         assert_eq!(d.left(), Some(Page::Timer));
-        assert_eq!(d.compact_mode(), NotchMode::Compact);
+        assert_eq!(d.compact_mode(), NotchMode::Fitted(264));
         assert_eq!(d.idle_after(), None);
         assert!(matches!(at(&d), Some(Action::Page(Page::Timer))));
         d.audio.app = "Player".into();

@@ -1,20 +1,21 @@
 use super::{
+    face::Face,
     icons::Icon,
     shelf::SHELF,
     system::SYSTEM,
     timer::TIMER,
     r#type::Anchor::{self, End, Middle, Start},
-    weather::WEATHER,
+    weather::{self, WEATHER},
     *,
 };
 use crate::{
     dashboard::{
-        AGENT_LEFT, ASIDE_Y, Action, BANNER, Control, Dashboard, LIMITS_BUTTON, LIMITS_TOP,
-        LIST_TOP, LYRICS_TOP, REFRESH_BUTTON, ROW, SLIDE, TIMELINE, TRANSPORT, TRANSPORT_CENTER_Y,
+        ASIDE_Y, Action, BANNER, Control, Dashboard, Fit, LIMITS_BUTTON, LIMITS_TOP, LIST_TOP,
+        LYRICS_TOP, REFRESH_BUTTON, ROW, SLIDE, TIMELINE, TRANSPORT, TRANSPORT_CENTER_Y,
         VOLUME_TRACK, Words,
     },
     media::Artwork,
-    runtime::unix_now,
+    runtime::{unix_ms, unix_now},
 };
 use std::sync::Arc;
 use std::time::Instant;
@@ -34,36 +35,29 @@ const GOOD: u32 = 0x5fd38a;
 const CRITICAL: u32 = 0xff5a4f;
 const MARK: u32 = 0x24252a;
 const DOT: u32 = 0x4b4b50;
-const COMPACT_WIDTH: f32 = 600.0;
+/// Beyond this width long titles are cut.
+const COMPACT_MOST: f32 = 600.0;
+const COMPACT_MARGIN: f32 = 16.0;
+/// Between a side of the closed notch and the clock or the other side.
+const COMPACT_GAP: f32 = 11.0;
 /// The closed notch is laid out in 32 DIP. This centers that in its real height.
 const COMPACT_LOWER: f32 = 3.0;
 /// The ring around the agent, its icon, and the space that they take before the name.
 const AGENT_RING: f32 = 9.0;
 const AGENT_ICON: f32 = 14.5;
 const AGENT_SPACE: f32 = 2.0 * AGENT_RING + 6.0;
-const COMPACT_CENTER: f32 = COMPACT_WIDTH / 2.0;
-/// The last thing on the right side ends here.
-const COMPACT_RIGHT: f32 = COMPACT_WIDTH - 16.0;
-const COMPACT_TIME_WIDTH: f32 = 92.0;
-const COMPACT_TIME_DIVIDER: f32 = 52.0;
-const COMPACT_CONTENT_END: f32 = COMPACT_CENTER - COMPACT_TIME_DIVIDER - 11.0;
-/// The icon of the agent starts here at the earliest.
-const COMPACT_AGENT_LEFT: f32 = COMPACT_CENTER + 64.0;
-const COMPACT_CARD_LEFT: f32 = COMPACT_AGENT_LEFT - 5.0;
-const IDLE_WIDTH: f32 = 276.0;
-const IDLE_CENTER: f32 = IDLE_WIDTH / 2.0;
-const IDLE_DATE_WIDTH: f32 = 78.0;
-const IDLE_TIME_WIDTH: f32 = 76.0;
-const IDLE_DATE_DIVIDER: f32 = 94.0;
-const IDLE_STATUS_DIVIDER: f32 = IDLE_WIDTH - IDLE_DATE_DIVIDER;
-const IDLE_STATUS_LEFT: f32 = IDLE_STATUS_DIVIDER + 11.0;
-const IDLE_STATUS_WIDTH: f32 = 55.0;
+/// A longer artist may be cut down to this.
+const ARTIST_LEAST: f32 = 42.0;
+/// Where a song's title starts, after its cover and the bars.
+const SONG_LEFT: f32 = 70.0;
+/// Room for a part of a line that `CLOSED_COLUMNS` allows.
+const LYRIC_ROOM: f32 = 172.0;
 /// A card in the stack: its bounds at rest and its color.
 type Sheet = ([f32; 4], u32);
 
-/// The cards behind the agent in the closed notch, up to their right edge.
-fn compact_sheets(right: f32) -> [Sheet; 3] {
-    let sheet = |inset: f32, top: f32| [COMPACT_CARD_LEFT + inset, top, right - inset, top + 26.0];
+/// The cards behind the agent in the closed notch, between the edges of the first.
+fn compact_sheets(left: f32, right: f32) -> [Sheet; 3] {
+    let sheet = |inset: f32, top: f32| [left + inset, top, right - inset, top + 26.0];
     [
         (sheet(0.0, 1.0), 0x1c1c1e),
         (sheet(3.5, 3.0), 0x3e3e41),
@@ -247,7 +241,188 @@ fn timecode(seconds: f64) -> String {
     format!("{:02}:{:02}", s / 60, s % 60)
 }
 
+/// What stands beside an agent in the closed notch: its limit or its state, the color, and
+/// the name of the limit.
+fn agent_value(d: &Dashboard, row: &zenlid_core::ClaudeRow) -> (String, u32, Option<&'static str>) {
+    let meters = d.meters(*row);
+    let windows = [("5h", LimitWindow::FiveHour), ("Week", LimitWindow::Weekly)];
+    let windows = match d.config.claude.right_side.as_str() {
+        "weekly" => &windows[1..],
+        "five_hour" => &windows[..],
+        _ => &[],
+    };
+    // Some plans only have a weekly limit.
+    let limit = windows.iter().find_map(|(name, window)| {
+        let meter = meters.iter().find(|m| m.window == *window);
+        let (text, color) = percent(meter, unix_now())?;
+        // The agent's own color marks a healthy meter here.
+        let color = if color == WHITE {
+            agent(row.host).1
+        } else {
+            color
+        };
+        Some((text, color, Some(*name)))
+    });
+    match (row.status, limit) {
+        (ClaudeStatus::Waiting, _) => ("Needs you".into(), ACCENT, None),
+        (_, Some(limit)) => limit,
+        (_, None) => {
+            let (status, color) = state(*row);
+            (elapsed(*row).unwrap_or_else(|| status.into()), color, None)
+        }
+    }
+}
+
+/// What the closed notch says in place of an agent.
+fn closed_label(d: &Dashboard) -> Option<&'static str> {
+    if d.paused.is_some() {
+        Some("Paused")
+    } else if !d.status.is_empty() {
+        Some(d.status)
+    } else if !d.config.display.show_agents {
+        None
+    } else if !d.page_enabled(Page::Agents) {
+        Some("Settings")
+    } else if d.links.any() {
+        None
+    } else if d.config.claude.enabled {
+        Some("Set up agents")
+    } else {
+        Some("Idle")
+    }
+}
+
+/// Which side of the closed notch has the weather. It keeps out of the way of an agent.
+fn weather_first(d: &Dashboard) -> bool {
+    d.left().filter(|_| d.paused.is_none()).is_none()
+        && (closed_label(d).is_some() || (d.config.display.show_agents && d.selected().is_some()))
+}
+
+/// Measures what the closed notch shows now. Each side is only as wide as its content, so the
+/// clock stands between them and not in the middle of the screen.
+fn fit(fonts: &super::r#type::Type, d: &Dashboard, clock: &Clock) -> Fit {
+    let measure = |text: &str, size, weight| fonts.measure(text, size, weight).ceil();
+    let mut weather = weather::compact_width(fonts, d);
+    let row = d.selected().filter(|_| d.config.display.show_agents);
+    let shows_clock = d.config.display.clock;
+    let most = d.config.display.title_width.clamp(60, 260) as f32;
+    // Every line of a song has another length, so lyrics keep the same room.
+    let sings = d.config.audio.lyrics_closed
+        && d.config.audio.online_lyrics
+        && matches!(d.words, Words::Found(Lyrics::Synced(_)));
+    let left = match d.left().filter(|_| d.paused.is_none()) {
+        Some(Page::Timer) => {
+            let label = measure(&d.timer.label(unix_ms()), 13.0, 600).min(70.0);
+            let paused = if d.timer.running() {
+                0.0
+            } else {
+                8.0 + measure("Paused", 12.0, 500)
+            };
+            38.0 + label + paused
+        }
+        Some(_) if sings => SONG_LEFT + LYRIC_ROOM,
+        Some(_) => {
+            let m = &d.audio;
+            let title = if m.title.is_empty() { &m.app } else { &m.title };
+            let title = 1.0 + measure(title, 13.0, 600);
+            let artist = measure(&format!("·  {}", m.artist), 12.0, 500);
+            // An artist without room is left out, so it takes none.
+            let text = if m.artist.is_empty() || title + 5.0 + artist.min(ARTIST_LEAST) > most {
+                title
+            } else {
+                title + 5.0 + artist
+            };
+            SONG_LEFT + text.min(most)
+        }
+        None => {
+            let project = row
+                .filter(|_| d.config.agents.show_project_names)
+                .and_then(|row| d.sessions.project(row.number));
+            let heading = match project {
+                Some(project) => measure(project, 13.0, 600).min(most),
+                None if shows_clock => measure(&clock.date, 13.0, 500),
+                None => 0.0,
+            };
+            let beside = if weather_first(d) {
+                std::mem::take(&mut weather)
+            } else {
+                0.0
+            };
+            let gap = if heading > 0.0 && beside > 0.0 {
+                11.0
+            } else {
+                0.0
+            };
+            let label = match row {
+                Some(row) if heading + beside == 0.0 => {
+                    measure(&d.label(row.number), 13.0, 500).min(most)
+                }
+                _ => 0.0,
+            };
+            let content = heading + gap + beside + label;
+            if content > 0.0 {
+                COMPACT_MARGIN + content
+            } else {
+                0.0
+            }
+        }
+    };
+    let right = COMPACT_MARGIN
+        + if let Some(label) = closed_label(d) {
+            measure(label, 12.0, 500)
+        } else if let Some(row) = row {
+            let count = d.closed_rows().count();
+            // The agents take turns, and the notch should not breathe with them.
+            let agent = d
+                .closed_rows()
+                .chain([&row])
+                .map(|row| {
+                    let (value, _, window) = agent_value(d, row);
+                    let window = window.map_or(0.0, |text| measure(text, 12.0, 500) + 4.0);
+                    let name = measure(row.host.short(), 12.0, 650) + 6.0;
+                    AGENT_SPACE + name + window + measure(&value, 12.0, 650)
+                })
+                .fold(0.0, f32::max);
+            let count = match (count, weather > 0.0) {
+                (0 | 1, true) => 14.0,
+                (0 | 1, false) => 0.0,
+                (_, true) => 15.0 + index_width(fonts, count),
+                (_, false) => 3.0 + index_width(fonts, count),
+            };
+            agent + count + weather
+        } else if weather > 0.0 {
+            weather
+        } else {
+            measure("Idle", 13.0, 500)
+        };
+    let middle = left + COMPACT_GAP;
+    let (center, split) = if shows_clock {
+        let half = (Face::of(d).width(fonts, &clock.time, 15.0, 700) / 2.0).ceil() + COMPACT_GAP;
+        (middle + half, middle + 2.0 * half)
+    } else if left > 0.0 {
+        (middle, middle)
+    } else {
+        // Nothing stands on this side, so the other one begins at the margin.
+        (0.0, COMPACT_MARGIN - COMPACT_GAP)
+    };
+    // Even widths keep both edges on whole pixels while the notch stays centered.
+    let width = ((split + COMPACT_GAP + right) / 4.0).ceil() * 4.0;
+    Fit {
+        width: width.min(COMPACT_MOST) as u16,
+        center,
+        split,
+    }
+}
+
+/// Room for a place such as 2/3, with the space before it.
+fn index_width(fonts: &super::r#type::Type, count: usize) -> f32 {
+    fonts.measure(&format!("{count}/{count}"), 11.0, 500).ceil() + 6.0
+}
+
 impl Renderer {
+    pub fn fit(&self, d: &Dashboard, clock: &Clock) -> Fit {
+        fit(&self.fonts, d, clock)
+    }
     pub(super) fn live(&mut self, v: &View<'_>, d: &Dashboard) {
         if self.artwork.as_ref().is_some_and(|(old, _)| {
             d.audio
@@ -261,15 +436,20 @@ impl Renderer {
         // SAFETY: The brush belongs to this context. Its opacity scales everything drawn below.
         unsafe { self.brush.SetOpacity(entered) };
         match v.mode {
-            NotchMode::Compact | NotchMode::CompactIdle | NotchMode::CompactMinimal => {
+            NotchMode::CompactMinimal => {
                 self.nudge(0.0, COMPACT_LOWER);
-                match v.mode {
-                    NotchMode::Compact => self.live_compact(v, d),
-                    NotchMode::CompactIdle => self.live_idle(v, d),
-                    _ => self.live_minimal(v, d),
-                }
+                self.live_minimal(v, d);
                 self.nudge(0.0, -COMPACT_LOWER);
             }
+            NotchMode::Compact | NotchMode::Fitted(_) | NotchMode::CompactIdle => {
+                // Everything glides to its new place while the edges move.
+                let [width, center, split] = d.placed(v.now);
+                let shift = (f32::from(d.fit.width) - width) / 2.0;
+                self.nudge(shift, COMPACT_LOWER);
+                self.live_compact(v, d, [width, center, split]);
+                self.nudge(-shift, -COMPACT_LOWER);
+            }
+            NotchMode::Mascot => self.mascot(v),
             NotchMode::Notice => self.live_notice(v, d),
             _ => self.live_panel(v, d),
         }
@@ -362,7 +542,7 @@ impl Renderer {
             "System".into()
         } else if v.page == Page::Weather {
             match &d.weather {
-                Some(_) => format!("Weather  ·  {}", d.config.weather.place()),
+                Some(_) => d.config.weather.place().into(),
                 None => "Weather".into(),
             }
         } else if v.page == Page::Shelf {
@@ -388,13 +568,7 @@ impl Renderer {
             self.icon(Icon::Zenlid, [164.0, 25.0], 18.0, ink, 1.0);
         }
         self.write([180.0, 30.0], 80.0, &v.clock.date, (13.0, 500, SOFT), Start);
-        self.write(
-            [264.0, 30.0],
-            90.0,
-            &v.clock.time,
-            (15.0, 700, WHITE),
-            Start,
-        );
+        self.time(d, [264.0, 30.0], &v.clock.time, (15.0, 700), Start);
         if v.page == Page::Agents
             && d.page_enabled(Page::Agents)
             && let Some(action) = d.limits_button()
@@ -561,81 +735,10 @@ impl Renderer {
     fn divider(&self, x: f32) {
         self.card([x, 9.0, x + 1.0, 23.0], 0.5, DOT);
     }
-    /// The date, the time, and the weather or status when the notch is idle.
-    fn live_idle(&self, v: &View<'_>, d: &Dashboard) {
-        let label = if d.paused.is_some() {
-            "Paused"
-        } else if !d.status.is_empty() {
-            d.status
-        } else if d.page_enabled(Page::Agents) && d.config.claude.enabled && !d.links.any() {
-            "Not linked"
-        } else {
-            ""
-        };
-        if d.config.display.clock {
-            self.write(
-                [8.0 + IDLE_DATE_WIDTH, 20.5],
-                IDLE_DATE_WIDTH,
-                &v.clock.date,
-                (13.0, 500, SOFT),
-                End,
-            );
-            self.divider(IDLE_DATE_DIVIDER);
-            self.write(
-                [IDLE_CENTER, 21.0],
-                IDLE_TIME_WIDTH,
-                &v.clock.time,
-                (15.0, 700, WHITE),
-                Middle,
-            );
-            if !label.is_empty() {
-                self.divider(IDLE_STATUS_DIVIDER);
-                self.write(
-                    [IDLE_STATUS_LEFT, 20.5],
-                    IDLE_STATUS_WIDTH,
-                    label,
-                    (13.0, 500, MUTED),
-                    Start,
-                );
-            } else if d.weather_closed(unix_now()).is_some() {
-                self.divider(IDLE_STATUS_DIVIDER);
-                self.weather_compact(d, IDLE_STATUS_LEFT, IDLE_STATUS_WIDTH);
-            } else {
-                self.divider(IDLE_STATUS_DIVIDER);
-                self.write(
-                    [IDLE_STATUS_LEFT, 20.5],
-                    IDLE_STATUS_WIDTH,
-                    "Idle",
-                    (13.0, 500, MUTED),
-                    Start,
-                );
-            }
-            return;
-        }
-        if !label.is_empty() {
-            self.write(
-                [IDLE_CENTER, 20.5],
-                130.0,
-                label,
-                (13.0, 500, MUTED),
-                Middle,
-            );
-        } else if d.weather_closed(unix_now()).is_some() {
-            self.weather_compact(d, IDLE_CENTER - 31.5, IDLE_STATUS_WIDTH);
-        } else {
-            self.write(
-                [IDLE_CENTER, 20.5],
-                130.0,
-                "Idle",
-                (13.0, 500, MUTED),
-                Middle,
-            );
-        }
-    }
     fn live_minimal(&self, v: &View<'_>, d: &Dashboard) {
         let row = d.closed_rows().next().filter(|_| d.paused.is_none());
         let clock = d.config.display.clock;
-        let time = self.fonts.measure(&v.clock.time, 13.0, 650).ceil();
+        let time = Face::of(d).width(&self.fonts, &v.clock.time, 13.0, 650);
         let color = row.map(|r| agent(r.host).1);
         let icon = row.map(|r| agent(r.host).0);
         let ring = color.or((!clock).then_some(ACCENT));
@@ -655,34 +758,30 @@ impl Renderer {
             x += 26.0;
         }
         if clock {
-            let style = (13.0, 650, WHITE);
-            self.write([x, 18.5], 80.0, &v.clock.time, style, Start);
+            self.time(d, [x, 18.5], &v.clock.time, (13.0, 650), Start);
         }
     }
 
-    fn live_compact(&mut self, v: &View<'_>, d: &Dashboard) {
+    fn live_compact(&mut self, v: &View<'_>, d: &Dashboard, [width, center, split]: [f32; 3]) {
         let (id, frame) = d.frame(v.now);
         let id = id.filter(|_| d.config.display.show_agents);
         let row = id.and_then(|i| d.row(i));
         let left = d.left().filter(|_| d.paused.is_none());
-        let mut weather = d.weather_closed(unix_now()).is_some();
+        let temperature = weather::compact_width(&self.fonts, d);
+        let mut weather = temperature > 0.0;
         let project = id
             .filter(|_| left.is_none() && d.config.agents.show_project_names)
             .and_then(|n| d.sessions.project(n));
         let clock = d.config.display.clock;
         let end = if clock {
-            self.divider(COMPACT_CENTER - COMPACT_TIME_DIVIDER);
-            self.divider(COMPACT_CENTER + COMPACT_TIME_DIVIDER);
-            self.write(
-                [COMPACT_CENTER, 21.0],
-                COMPACT_TIME_WIDTH,
-                &v.clock.time,
-                (15.0, 700, WHITE),
-                Middle,
-            );
-            COMPACT_CONTENT_END
+            // The clock stands in the middle between both lines.
+            let start = 2.0 * center - split;
+            self.divider(start);
+            self.divider(split);
+            self.time(d, [center, 21.0], &v.clock.time, (15.0, 700), Middle);
+            start - COMPACT_GAP
         } else {
-            AGENT_LEFT - 6.0
+            split - COMPACT_GAP
         };
         if left == Some(Page::Timer) {
             self.timer_compact(d);
@@ -698,8 +797,8 @@ impl Renderer {
                         d,
                         v.now,
                         shown,
-                        [70.0, 21.0],
-                        end - 70.0,
+                        [SONG_LEFT, 21.0],
+                        end - SONG_LEFT,
                         (13.0, 600),
                         Start,
                     );
@@ -707,21 +806,22 @@ impl Renderer {
                 }
                 let width = s.fonts.measure(title, 13.0, 600).ceil() + 1.0;
                 s.write(
-                    [70.0, 21.0],
-                    width.min(end - 70.0),
+                    [SONG_LEFT, 21.0],
+                    width.min(end - SONG_LEFT),
                     title,
                     (13.0, 600, WHITE),
                     Start,
                 );
-                let x = 70.0 + width + 5.0;
+                let x = SONG_LEFT + width + 5.0;
                 // A sliver of a name is worse than none.
-                if !m.artist.is_empty() && x < end - 42.0 {
-                    let artist = format!("·  {}", m.artist);
+                let artist = format!("·  {}", m.artist);
+                let least = s.fonts.measure(&artist, 12.0, 500).min(ARTIST_LEAST);
+                if !m.artist.is_empty() && x + least <= end + 0.5 {
                     s.write([x, 21.0], end - x, &artist, (12.0, 500, MUTED), Start);
                 }
             });
             if d.timing() {
-                self.timer_line(d);
+                self.timer_line(d, width);
             }
         } else {
             let mut x = 16.0;
@@ -740,52 +840,37 @@ impl Renderer {
                 self.write([x, 21.0], width, heading, (13.0, weight, color), Start);
                 x += width + 11.0;
             }
-            if end - x >= 81.0 && weather {
-                self.weather_compact(d, x, 81.0);
+            if weather && weather_first(d) {
+                self.weather_compact(d, x, temperature);
                 weather = false;
             } else if let Some(id) = id.filter(|_| heading.is_none()) {
                 let label = d.label(id);
                 self.write([x, 21.0], end - x, &label, (13.0, 500, SOFT), Start);
             }
         }
-        if d.paused.is_some()
-            || !d.status.is_empty()
-            || (d.config.display.show_agents && (!d.page_enabled(Page::Agents) || !d.links.any()))
-        {
-            let label = if d.paused.is_some() {
-                "Paused"
-            } else if !d.status.is_empty() {
-                d.status
-            } else if !d.page_enabled(Page::Agents) {
-                "Settings"
-            } else if d.config.claude.enabled {
-                "Set up agents"
-            } else {
-                "Idle"
-            };
-            self.write([COMPACT_RIGHT, 20.5], 178.0, label, (12.0, 500, MUTED), End);
+        let right = width - COMPACT_MARGIN;
+        if let Some(label) = closed_label(d) {
+            self.write([right, 20.5], 178.0, label, (12.0, 500, MUTED), End);
             return;
         }
         // An agent only appears here while it has a session. Its limits stay in the panel.
         let Some(row) = row else {
-            let center = (COMPACT_CENTER + COMPACT_TIME_DIVIDER + COMPACT_WIDTH) / 2.0;
+            let center = (split + COMPACT_GAP + width - COMPACT_MARGIN) / 2.0;
             let style = (13.0, 500, MUTED);
             if weather {
-                self.weather_compact(d, center - 31.5, IDLE_STATUS_WIDTH);
-            } else if d.config.display.show_agents {
+                self.weather_compact(d, center - temperature / 2.0, temperature);
+            } else {
                 self.write([center, 20.5], 130.0, "Idle", style, Middle);
-            } else if left.is_some() {
-                self.write([center, 20.5], 130.0, &v.clock.date, style, Middle);
             }
             return;
         };
         let count = d.closed_rows().count();
         // The weather stays in its own place while the agents take turns beside it.
-        let mut end = COMPACT_RIGHT;
+        let mut end = right;
+        let agent_left = split + COMPACT_GAP;
         if weather {
-            let width = self.weather_width(d);
-            end -= width;
-            self.weather_compact(d, end, width);
+            end -= temperature;
+            self.weather_compact(d, end, temperature);
             end -= 7.0;
             if count < 2 {
                 self.divider(end);
@@ -801,36 +886,14 @@ impl Renderer {
         // One session needs no card. Several lie on a stack.
         let drop = if count > 1 {
             let right = if weather { end } else { end + 5.0 };
-            let sheets = compact_sheets(right);
+            let sheets = compact_sheets(agent_left - 5.0, right);
             end = right - 8.0;
             self.stack(&sheets[..count.min(3)], 13.0, ms)
         } else {
             2.0
         };
         let host = row.host;
-        let meters = d.meters(row);
-        let windows = [("5h", LimitWindow::FiveHour), ("Week", LimitWindow::Weekly)];
-        let windows = match d.config.claude.right_side.as_str() {
-            "weekly" => &windows[1..],
-            "five_hour" => &windows[..],
-            _ => &[],
-        };
-        // Some plans only have a weekly limit.
-        let limit = windows.iter().find_map(|(name, window)| {
-            let meter = meters.iter().find(|m| m.window == *window);
-            let (text, color) = percent(meter, unix_now())?;
-            // The agent's own color marks a healthy meter here.
-            let color = if color == WHITE { agent(host).1 } else { color };
-            Some((text, color, Some(*name)))
-        });
-        let (label, ink, window) = match (row.status, limit) {
-            (ClaudeStatus::Waiting, _) => ("Needs you".into(), ACCENT, None),
-            (_, Some(limit)) => limit,
-            (_, None) => {
-                let (status, color) = state(row);
-                (elapsed(row).unwrap_or_else(|| status.into()), color, None)
-            }
-        };
+        let (label, ink, window) = agent_value(d, &row);
         let index = d
             .closed_rows()
             .position(|r| Some(r.number) == id)
@@ -851,12 +914,12 @@ impl Renderer {
                 window.map_or(0.0, |text| s.fonts.measure(text, 12.0, 500).ceil() + 4.0);
             let value_width = window_width + s.fonts.measure(&label, 12.0, 650).ceil();
             // A sliver of a name is worse than none, and the icon already tells the agent.
-            let named = name_width + value_width <= end - COMPACT_AGENT_LEFT - AGENT_SPACE;
+            let named = name_width + value_width <= end - agent_left - AGENT_SPACE + 0.5;
             let whole = AGENT_SPACE + if named { name_width } else { 0.0 } + value_width;
             let mut x = if count > 1 {
-                COMPACT_AGENT_LEFT
+                agent_left
             } else {
-                (end - whole).max(COMPACT_AGENT_LEFT)
+                (end - whole).max(agent_left)
             };
             if row.status == ClaudeStatus::Working {
                 s.orbit([x + AGENT_RING, 14.0], AGENT_RING, color, true);
@@ -1060,8 +1123,11 @@ impl Renderer {
             if i > 0 {
                 self.card([24.0, y - 22.0, 516.0, y - 21.0], 0.0, LINE);
             }
-            if row.opens_usage() && d.rows.is_empty() {
-                let hot = d.fx.hover(Action::Detail(true), v.now);
+            let today = d.usage.today.as_ref().filter(|_| row.opens_usage());
+            let today = today.map(|t| format!("{} today", compact_number(t.tokens())));
+            let label = today.as_deref().unwrap_or(label);
+            if row.opens_usage() {
+                let hot = d.fx.hover(Action::Usage, v.now);
                 self.glow([18.0, y - 20.0, 522.0, y + 20.0], hot);
             }
             let (icon, tone) = agent(host);
@@ -1110,7 +1176,7 @@ impl Renderer {
     }
     fn usage(&self, v: &View<'_>, d: &Dashboard) {
         let now = unix_now();
-        let row = d.selected();
+        let row = d.detail_row();
         // Without a list to return to, the header starts at the margin.
         let x = if d.returns() {
             let hot = d.fx.hover(Action::Detail(false), v.now);
@@ -1131,7 +1197,14 @@ impl Renderer {
             Start,
         );
         let label = row.map_or_else(
-            || "No active sessions".into(),
+            || {
+                if d.rows.is_empty() {
+                    "No active sessions"
+                } else {
+                    "On this PC"
+                }
+                .into()
+            },
             |r| d.session_caption(r.number),
         );
         self.write(
@@ -1146,7 +1219,9 @@ impl Renderer {
             Some(time) => format!("{status}  ·  {time}"),
             None => status.into(),
         };
-        self.status([516.0, 81.0], &status, 14.0, color, working);
+        if row.is_some() || d.rows.is_empty() {
+            self.status([516.0, 81.0], &status, 14.0, color, working);
+        }
         if host != Host::Claude {
             self.card([24.0, 113.0, 516.0, 114.0], 0.0, LINE);
             let meters = row.map_or(&[][..], |row| d.meters(row));
@@ -1164,11 +1239,13 @@ impl Renderer {
             return;
         }
 
-        let session = d.front.and_then(|id| d.sessions.session_id(id));
+        let session = row.and_then(|r| d.sessions.session_id(r.number));
         let amounts = [
-            d.usage
-                .session
-                .filter(|_| session.is_some() && session == d.usage.session_id.as_deref()),
+            match session {
+                Some(_) if session == d.usage.session_id.as_deref() => d.usage.session,
+                Some(_) => None,
+                None => d.usage.week,
+            },
             d.usage.five_hour,
             None,
             d.usage.today,
@@ -1180,7 +1257,12 @@ impl Renderer {
                 String::new()
             }
         };
-        for (i, title) in ["This session", "5-hour limit", "Weekly limit", "Today"]
+        let first = if session.is_some() {
+            "This session"
+        } else {
+            "Last 7 days"
+        };
+        for (i, title) in [first, "5-hour limit", "Weekly limit", "Today"]
             .into_iter()
             .enumerate()
         {
@@ -1656,30 +1738,32 @@ impl Renderer {
 }
 #[cfg(test)]
 #[test]
-fn idle_date_fits_centered_clock_columns() {
-    assert_eq!(IDLE_CENTER, IDLE_WIDTH / 2.0);
+fn closed_notch_is_as_wide_as_its_content() {
     let fonts = super::r#type::Type::new().expect("DirectWrite factory");
-    let date = fonts.measure("Wed, 30 Sep", 13.0, 500);
-    assert!(
-        date > 0.0 && date <= IDLE_DATE_WIDTH,
-        "date uses {date} DIP"
+    let clock = Clock {
+        date: "Wed, 30 Sep".into(),
+        time: "10:58 PM".into(),
+    };
+    let mut d = Dashboard::benchmark(false, false);
+    let idle = fit(&fonts, &d, &clock);
+    assert!(idle.width < 280, "{}", idle.width);
+    d.audio.app = "Player".into();
+    let mut song = |title: &str, artist: &str, most: u32| {
+        (d.audio.title, d.audio.artist) = (title.into(), artist.into());
+        d.config.display.title_width = most;
+        let fit = fit(&fonts, &d, &clock);
+        // The clock stands between both sides, and the right one fits exactly.
+        assert!(SONG_LEFT < fit.center && fit.center < fit.split);
+        let right = f32::from(fit.width) - fit.split - COMPACT_GAP - COMPACT_MARGIN;
+        assert!((0.0..30.0).contains(&right), "{right}");
+        fit.width
+    };
+    assert!(song("Jungle", "", 130) < song("Jungle Remix", "", 130));
+    assert!(song("Jungle", "", 130) < song("Jungle", "Drake", 130));
+    let long = "A long title ".repeat(9);
+    assert_eq!(
+        song(&long, "Drake", 130),
+        song(&long.repeat(2), "Artist", 130)
     );
-    let idle = fonts.measure("Idle", 13.0, 500);
-    assert!(
-        idle > 0.0 && idle <= IDLE_STATUS_WIDTH,
-        "idle status uses {idle} DIP"
-    );
-}
-
-#[cfg(test)]
-#[test]
-fn compact_clock_fits_between_left_content_and_agent_card() {
-    let (width, _, _) = zenlid_core::notch_dimensions(NotchMode::Compact, 96);
-    let fonts = super::r#type::Type::new().expect("DirectWrite factory");
-    let clock = fonts.measure("10:58 PM", 15.0, 700);
-    let center = width as f32 / 2.0;
-    assert_eq!(COMPACT_CENTER, center);
-    assert!(clock > 0.0 && clock <= COMPACT_TIME_WIDTH);
-    assert!(center - clock / 2.0 > COMPACT_CONTENT_END);
-    assert!(center + clock / 2.0 < AGENT_LEFT);
+    assert!(song(&long, "Drake", 90) < song(&long, "Drake", 240));
 }

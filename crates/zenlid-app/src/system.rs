@@ -17,7 +17,7 @@ use windows::{
                 PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY, PDH_MORE_DATA, PdhAddEnglishCounterW,
                 PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhOpenQueryW,
             },
-            SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX},
+            SystemInformation::{GetTickCount64, GlobalMemoryStatusEx, MEMORYSTATUSEX},
             Threading::{ALL_PROCESSOR_GROUPS, GetActiveProcessorCount, GetSystemTimes},
             WindowsProgramming::DRIVE_FIXED,
         },
@@ -60,6 +60,9 @@ pub fn watch(report: impl Fn(Sample) + Send + 'static) -> Sender<()> {
                     memory: memory(),
                     gpus: gpus(&adapters, counters.as_ref()),
                     drives: space(&drives, counters.as_ref()),
+                    network: counters.as_ref().and_then(Counters::network),
+                    // SAFETY: This only reads a counter.
+                    uptime: unsafe { GetTickCount64() } / 1000,
                 });
             }
         });
@@ -197,6 +200,8 @@ struct Counters {
     video: Option<PDH_HCOUNTER>,
     reads: Option<PDH_HCOUNTER>,
     writes: Option<PDH_HCOUNTER>,
+    received: Option<PDH_HCOUNTER>,
+    sent: Option<PDH_HCOUNTER>,
 }
 
 impl Counters {
@@ -219,6 +224,8 @@ impl Counters {
             video: add(w!(r"\GPU Adapter Memory(*)\Dedicated Usage")),
             reads: add(w!(r"\PhysicalDisk(*)\Disk Read Bytes/sec")),
             writes: add(w!(r"\PhysicalDisk(*)\Disk Write Bytes/sec")),
+            received: add(w!(r"\Network Interface(*)\Bytes Received/sec")),
+            sent: add(w!(r"\Network Interface(*)\Bytes Sent/sec")),
         };
         counters.collect();
         Some(counters)
@@ -229,6 +236,16 @@ impl Counters {
         unsafe {
             PdhCollectQueryData(self.query);
         }
+    }
+
+    /// The busiest adapter. A virtual one repeats what the real one carries, so a sum would
+    /// count the same bytes twice.
+    fn network(&self) -> Option<(f64, f64)> {
+        let top = |counter| {
+            let rates = self.read(counter)?;
+            rates.into_iter().map(|(_, rate)| rate).reduce(f64::max)
+        };
+        Some((top(self.received)?, top(self.sent)?))
     }
 
     /// Every instance with its value, or nothing when the counter does not work.

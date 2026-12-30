@@ -55,10 +55,10 @@ Anggaran diam tetap berlaku dengan semua fitur aktif. Fitur keputusan tetap mati
 - [ ] Tambah clipboard dengan penyimpanan terlindungi, Tasks, HUD, jadwal salat, indikator privasi, tema dan aksesibilitas. Jalankan F05–F07.
 - [ ] Evaluasi identitas paket dan izin notifikasi Windows. Catat bila ditunda sesuai PRD.
 - [ ] Lisensi MIT sudah dipilih (K36). Putuskan model distribusi, sertifikat dan dukungan. Periksa atribusi semua aset dan dependensi.
-- [ ] Uji instalasi per pengguna, pembaruan, rollback dan uninstall pada dua PC. Jalankan R01–R03, termasuk uji 24 jam.
-- [ ] Hasilkan installer, ZIP dan hash SHA-256 dari build yang sama. Sertakan perubahan, batasan yang diketahui dan langkah pemulihan.
+- [ ] Uji instalasi per pengguna, pembaruan, rollback dan uninstall pada dua PC. Installer dan pembaruan otomatis sudah ada (K51, K52) dan lulus uji terisolasi di satu PC. Jalankan R01–R03, termasuk uji 24 jam.
+- [ ] Hasilkan installer, ZIP dan hash SHA-256 dari build yang sama lewat `tools/package.ps1`; skripnya sudah ada, penerbitannya belum. Sertakan perubahan, batasan yang diketahui dan langkah pemulihan.
 
-Tunda OCR, kurs, kalender, terjemahan, pengingat minum dan maskot sampai setelah v1.0. Nilai kesiapan Codex dan Antigravity per host sesudah pembuktian awal.
+Tunda OCR, kurs, kalender, terjemahan dan pengingat minum sampai setelah v1.0. Maskot sudah dikerjakan lebih awal atas arahan pemilik (K48). Nilai kesiapan Codex dan Antigravity per host sesudah pembuktian awal.
 
 ## Definisi selesai untuk setiap tugas
 

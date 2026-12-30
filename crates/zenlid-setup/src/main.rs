@@ -1,0 +1,65 @@
+//! Installs Zenlid for one user, without an administrator, and removes it again.
+//!
+//! The same program is the installer, with the files at its end, and the uninstaller, without
+//! them. `--pack` puts the files there.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+#[cfg(windows)]
+mod dialog;
+#[cfg(windows)]
+mod payload;
+#[cfg(windows)]
+mod steps;
+
+#[cfg(windows)]
+fn run() -> std::io::Result<()> {
+    let arguments: Vec<_> = std::env::args_os().skip(1).collect();
+    let first = arguments.first().and_then(|first| first.to_str());
+    if first == Some("--pack") {
+        return steps::pack(&arguments[1..]);
+    }
+    let own = std::fs::read(std::env::current_exe()?)?;
+    let payload = payload::read(&own)?;
+    if payload.files.is_empty() {
+        let options = if first == Some("--quiet") {
+            Some(false)
+        } else {
+            dialog::remove()?
+        };
+        let Some(data) = options else { return Ok(()) };
+        steps::uninstall(data)?;
+        if first != Some("--quiet") {
+            dialog::removed()?;
+        }
+        return Ok(());
+    }
+    if first == Some("--update") {
+        let result = steps::install(&payload, None);
+        // Even after a failure the old version comes back.
+        steps::open()?;
+        return result;
+    }
+    let quiet = first == Some("--quiet");
+    let startup = if quiet {
+        Some(true)
+    } else {
+        dialog::welcome()?
+    };
+    let Some(startup) = startup else {
+        return Ok(());
+    };
+    steps::install(&payload, Some(startup))?;
+    if !quiet && dialog::done()? {
+        steps::open()?;
+    }
+    Ok(())
+}
+
+fn main() -> std::process::ExitCode {
+    #[cfg(windows)]
+    if let Err(error) = run() {
+        dialog::error(&error.to_string());
+        return std::process::ExitCode::FAILURE;
+    }
+    std::process::ExitCode::SUCCESS
+}

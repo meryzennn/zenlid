@@ -17,12 +17,13 @@ use windows::{
     core::{HSTRING, Result, w},
 };
 use zenlid_core::{
-    config::{Config, General, Weather},
+    config::{ACCENTS, CLOCKS, Config, General, TITLE_WIDTHS, Weather},
     weather::{Place, valid_place},
 };
 use zenlid_hook::links::{SetupState, SetupStates};
 
 /// The first page ID. IDs of pages have no gaps.
+pub const LOOK: i32 = 7;
 pub const MORE: i32 = 8;
 pub const TABS: i32 = 9;
 pub const GENERAL: i32 = 10;
@@ -113,6 +114,16 @@ const NOTCH_AGENTS: i32 = 107;
 /// One status row per supported agent.
 const LINK_STATE: i32 = 120;
 const SETUP_STATE: i32 = 117;
+pub const FACE: i32 = 200;
+pub const LAST_FACE: i32 = FACE + 4;
+const HOURS: i32 = 205;
+pub const TINT: i32 = 210;
+pub const LAST_TINT: i32 = TINT + 5;
+const SHAPE: i32 = 220;
+const ROOM: i32 = 225;
+const MASCOT: i32 = 230;
+const AUTO_UPDATE: i32 = 231;
+pub const UPDATE: i32 = 232;
 const MINIMAL: i32 = 112;
 const CLOCK: i32 = 113;
 pub const OUTLINE: i32 = 114;
@@ -149,6 +160,11 @@ const IDLE_DELAYS: [(u32, i32); 4] = [
     (10, IDLE + 102),
 ];
 
+/// How the time is written: like Windows does, or always the same way.
+const HOUR_FORMATS: [(&str, i32); 3] = [("auto", HOURS), ("12", HOURS + 1), ("24", HOURS + 2)];
+
+const SHAPES: [(&str, i32); 2] = [("notch", SHAPE), ("pill", SHAPE + 1)];
+
 const UNITS: [(&str, i32); 2] = [("c", UNIT), ("f", UNIT + 100)];
 
 const ALERT_SOUNDS: [(&str, i32); 3] = [
@@ -174,6 +190,8 @@ pub enum Kind {
     Toggle,
     /// One option of a radio group.
     Segment,
+    /// An option that shows what it looks like.
+    Tile,
     Slider,
     Edit,
     List,
@@ -201,17 +219,18 @@ const fn section(y: i32) -> [i32; 4] {
 #[rustfmt::skip]
 const CONTROLS: &[Spec] = &[
     (0, GENERAL, Button, [10, 42, 172, 30], "General"),
-    (0, DISPLAY, Button, [10, 74, 172, 30], "Display"),
-    (0, TABS, Button, [10, 106, 172, 30], "Tabs"),
-    (0, AGENTS, Button, [10, 138, 172, 30], "Agents"),
-    (0, CLAUDE, Button, [10, 170, 172, 30], "Claude Code"),
-    (0, MORE, Button, [10, 202, 172, 30], "Agent setup"),
-    (0, ALERTS, Button, [10, 234, 172, 30], "Alerts"),
-    (0, MUSIC, Button, [10, 266, 172, 30], "Music"),
-    (0, TIMER, Button, [10, 298, 172, 30], "Timer"),
-    (0, SHELF, Button, [10, 330, 172, 30], "Shelf"),
-    (0, SYSTEM, Button, [10, 362, 172, 30], "System"),
-    (0, WEATHER, Button, [10, 394, 172, 30], "Weather"),
+    (0, LOOK, Button, [10, 74, 172, 30], "Appearance"),
+    (0, DISPLAY, Button, [10, 106, 172, 30], "Display"),
+    (0, TABS, Button, [10, 138, 172, 30], "Tabs"),
+    (0, AGENTS, Button, [10, 170, 172, 30], "Agents"),
+    (0, CLAUDE, Button, [10, 202, 172, 30], "Claude Code"),
+    (0, MORE, Button, [10, 234, 172, 30], "Agent setup"),
+    (0, ALERTS, Button, [10, 266, 172, 30], "Alerts"),
+    (0, MUSIC, Button, [10, 298, 172, 30], "Music"),
+    (0, TIMER, Button, [10, 330, 172, 30], "Timer"),
+    (0, SHELF, Button, [10, 362, 172, 30], "Shelf"),
+    (0, SYSTEM, Button, [10, 394, 172, 30], "System"),
+    (0, WEATHER, Button, [10, 426, 172, 30], "Weather"),
     (0, ABOUT, Button, [10, 516, 172, 30], "About"),
     (0, HEADING, Label, [214, 20, 418, 26], "General"),
 
@@ -228,6 +247,37 @@ const CONTROLS: &[Spec] = &[
     (GENERAL, SECTION, Label, section(262), "Interface"),
     (GENERAL, 0, Label, [228, 292, 190, 20], "Language"),
     (GENERAL, 0, Value, [428, 292, 190, 20], "English"),
+    (GENERAL, SECTION, Label, section(336), "Updates"),
+    (GENERAL, AUTO_UPDATE, Toggle, row(354, 48), "Update automatically\nLooks on GitHub once a day and installs new versions"),
+
+    (LOOK, SECTION, Label, section(64), "Clock"),
+    (LOOK, FACE, Tile, [226, 92, 75, 62], "Mono"),
+    (LOOK, FACE + 1, Tile, [305, 92, 75, 62], "Clean"),
+    (LOOK, FACE + 2, Tile, [384, 92, 75, 62], "Dots"),
+    (LOOK, FACE + 3, Tile, [463, 92, 75, 62], "Pixels"),
+    (LOOK, FACE + 4, Tile, [542, 92, 75, 62], "Segments"),
+    (LOOK, 0, Label, [228, 177, 150, 20], "Time format"),
+    (LOOK, HOURS, Segment, [391, 173, 74, 26], "Windows"),
+    (LOOK, HOURS + 1, Segment, [466, 173, 74, 26], "12-hour"),
+    (LOOK, HOURS + 2, Segment, [541, 173, 74, 26], "24-hour"),
+    (LOOK, SECTION, Label, section(222), "Color and shape"),
+    (LOOK, 0, Label, [228, 252, 150, 20], "Accent color"),
+    (LOOK, TINT, Tile, [440, 248, 28, 28], "Orange"),
+    (LOOK, TINT + 1, Tile, [470, 248, 28, 28], "Blue"),
+    (LOOK, TINT + 2, Tile, [500, 248, 28, 28], "Green"),
+    (LOOK, TINT + 3, Tile, [530, 248, 28, 28], "Pink"),
+    (LOOK, TINT + 4, Tile, [560, 248, 28, 28], "Purple"),
+    (LOOK, TINT + 5, Tile, [590, 248, 28, 28], "Silver"),
+    (LOOK, 0, Label, [228, 296, 150, 20], "Shape"),
+    (LOOK, SHAPE, Segment, [391, 292, 112, 26], "Notch"),
+    (LOOK, SHAPE + 1, Segment, [504, 292, 111, 26], "Floating pill"),
+    (LOOK, SECTION, Label, section(342), "Closed notch"),
+    (LOOK, 0, Label, [228, 371, 160, 20], "Room for song titles"),
+    (LOOK, ROOM, Segment, [391, 367, 52, 26], "Short"),
+    (LOOK, ROOM + 1, Segment, [443, 367, 68, 26], "Medium"),
+    (LOOK, ROOM + 2, Segment, [511, 367, 52, 26], "Long"),
+    (LOOK, ROOM + 3, Segment, [563, 367, 52, 26], "Full"),
+    (LOOK, MASCOT, Toggle, row(402, 48), "Sleepy goodbye\nZenlid dozes off before the notch hides"),
 
     (TABS, SECTION, Label, section(64), "Order and visibility"),
     (TABS, TAB, Toggle, tab(0), "Agents"),
@@ -393,8 +443,9 @@ const CONTROLS: &[Spec] = &[
     (ABOUT, 0, Label, [290, 95, 170, 20], "Zenlid for Windows"),
     (ABOUT, 0, Value, [460, 95, 158, 20], env!("CARGO_PKG_VERSION")),
     (ABOUT, HINT, Label, [290, 117, 328, 18], "Free and open source under the MIT License"),
-    (ABOUT, RELEASES, Button, [228, 152, 146, 30], "Updates on GitHub"),
-    (ABOUT, LOGS, Button, [382, 152, 146, 30], "Open logs folder"),
+    (ABOUT, UPDATE, Button, [228, 152, 138, 30], "Check for updates"),
+    (ABOUT, RELEASES, Button, [374, 152, 118, 30], "Release notes"),
+    (ABOUT, LOGS, Button, [500, 152, 118, 30], "Open logs"),
     (ABOUT, SECTION, Label, section(208), "Data sources"),
     (ABOUT, 0, Label, [228, 239, 390, 20], "Where the numbers come from"),
     (ABOUT, HINT, Label, [228, 265, 390, 56], "Claude Code supplies session events and usage limits. Token counts come from local logs. API cost estimates use Anthropic’s published rates."),
@@ -411,6 +462,10 @@ const GROUPS: &[Group] = &[
     (GENERAL, 82, 124, &[]),
     (GENERAL, 154, 250, &[202]),
     (GENERAL, 280, 324, &[]),
+    (GENERAL, 354, 402, &[]),
+    (LOOK, 82, 208, &[164]),
+    (LOOK, 240, 328, &[284]),
+    (LOOK, 360, 450, &[402]),
     (TABS, 82, 346, &[126, 170, 214, 258, 302]),
     (AGENTS, 82, 234, &[120, 158, 196]),
     (AGENTS, 264, 382, &[302, 342]),
@@ -438,7 +493,10 @@ const GROUPS: &[Group] = &[
     (WEATHER, 200, 330, &[248, 288]),
     (ABOUT, 226, 397, &[]),
 ];
-const SEGMENTS: [(i32, [i32; 4]); 4] = [
+const SEGMENTS: [(i32, [i32; 4]); 7] = [
+    (LOOK, [388, 170, 230, 32]),
+    (LOOK, [388, 289, 230, 32]),
+    (LOOK, [388, 364, 230, 32]),
     (WEATHER, [388, 134, 230, 32]),
     (ALERTS, [388, 436, 230, 32]),
     (GENERAL, [388, 210, 230, 32]),
@@ -519,9 +577,12 @@ impl Form {
                     w!("BUTTON"),
                     WS_TABSTOP | WS_GROUP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
                 ),
-                Segment => {
+                Segment | Tile => {
                     // The first option starts the group that arrow keys move within.
-                    let first = if matches!(id, METER | IDLE | UNIT | SOUND_KIND) {
+                    let first = if matches!(
+                        id,
+                        METER | IDLE | UNIT | SOUND_KIND | FACE | HOURS | TINT | SHAPE | ROOM
+                    ) {
                         WS_GROUP | WS_TABSTOP
                     } else {
                         WINDOW_STYLE::default()
@@ -560,7 +621,7 @@ impl Form {
                     None,
                 )?
             };
-            if matches!(kind, Button | Toggle | Segment) {
+            if matches!(kind, Button | Toggle | Segment | Tile) {
                 super::skin::adopt(hwnd)?;
             } else if kind == Slider {
                 send(hwnd, TBM_SETRANGE, 0, 100 << 16);
@@ -611,7 +672,7 @@ impl Form {
         for (hwnd, page, id, _, _) in self.widgets() {
             // SAFETY: Each control belongs to this UI thread. USERDATA holds only a selection flag.
             unsafe {
-                if (MORE..=ABOUT).contains(&id) {
+                if (LOOK..=ABOUT).contains(&id) {
                     SetWindowLongPtrW(hwnd, GWLP_USERDATA, isize::from(id == selected));
                     let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(hwnd), None, true);
                 }
@@ -633,8 +694,8 @@ impl Form {
         for (hwnd, _, id, kind, _) in self.widgets() {
             let enabled = match kind {
                 Label | Value | Readout => continue,
-                Button if (MORE..=ABOUT).contains(&id) || id == CLOSE => true,
-                Button if matches!(id, LOGS | RELEASES | GUIDE) => !busy,
+                Button if (LOOK..=ABOUT).contains(&id) || id == CLOSE => true,
+                Button if matches!(id, LOGS | RELEASES | GUIDE | UPDATE) => !busy,
                 _ => !busy && writable && (id != STARTUP || startup_known),
             };
             // SAFETY: The live controls are owned by the window on this thread.
@@ -947,6 +1008,8 @@ impl Form {
             (STARTUP, startup.unwrap_or(false)),
             (FULLSCREEN, cfg.general.hide_in_fullscreen),
             (SOUNDS, cfg.general.sounds),
+            (AUTO_UPDATE, cfg.general.auto_update),
+            (MASCOT, cfg.display.mascot),
             (MINIMAL, cfg.display.minimal),
             (CLOCK, cfg.display.clock),
             (NOTCH_MUSIC, cfg.display.show_music),
@@ -1033,6 +1096,19 @@ impl Form {
         self.set(IGNORE, &cfg.audio.ignored_apps.join("\r\n"));
         self.set(LYRICS_OFFSET, &cfg.audio.lyrics_offset_ms.to_string());
         self.set(CLI, cfg.claude.cli_path.as_deref().unwrap_or_default());
+        let display = &cfg.display;
+        for (name, id) in Self::looks() {
+            let mine = match id {
+                FACE..=LAST_FACE => &display.clock_style,
+                TINT..=LAST_TINT => &display.accent,
+                SHAPE.. => &display.style,
+                _ => &display.hours,
+            };
+            self.check(id, name == mine);
+        }
+        for (width, id) in TITLE_WIDTHS.into_iter().zip(ROOM..) {
+            self.check(id, width == display.title_width);
+        }
         for (minutes, id) in IDLE_DELAYS {
             let checked = usize::from(minutes == cfg.general.hide_when_idle_minutes);
             send(self.handle(id), BM_SETCHECK, checked, 0);
@@ -1041,6 +1117,16 @@ impl Form {
             let checked = usize::from(name == cfg.claude.right_side);
             send(self.handle(id), BM_SETCHECK, checked, 0);
         }
+    }
+
+    /// Every named choice on the Appearance page.
+    fn looks() -> impl Iterator<Item = (&'static str, i32)> {
+        CLOCKS
+            .into_iter()
+            .zip(FACE..)
+            .chain(HOUR_FORMATS)
+            .chain(ACCENTS.into_iter().map(|(name, _)| name).zip(TINT..))
+            .chain(SHAPES)
     }
 
     pub fn startup_change(&self, startup: Option<bool>) -> Option<bool> {
@@ -1083,6 +1169,23 @@ impl Form {
         cfg.display.show_music = self.checked(NOTCH_MUSIC);
         cfg.display.show_agents = self.checked(NOTCH_AGENTS);
         cfg.display.outline = self.checked(OUTLINE);
+        cfg.display.mascot = self.checked(MASCOT);
+        cfg.general.auto_update = self.checked(AUTO_UPDATE);
+        // A value from another version has no button, and stays until another one is chosen.
+        for (name, id) in Self::looks().filter(|(_, id)| self.checked(*id)) {
+            let slot = match id {
+                FACE..=LAST_FACE => &mut cfg.display.clock_style,
+                TINT..=LAST_TINT => &mut cfg.display.accent,
+                SHAPE.. => &mut cfg.display.style,
+                _ => &mut cfg.display.hours,
+            };
+            *slot = name.into();
+        }
+        for (width, id) in TITLE_WIDTHS.into_iter().zip(ROOM..) {
+            if self.checked(id) {
+                cfg.display.title_width = width;
+            }
+        }
         cfg.general.hide_when_idle_minutes = IDLE_DELAYS
             .iter()
             .find(|(_, id)| self.checked(*id))
@@ -1228,6 +1331,14 @@ mod tests {
             let bare = id == SECTION || (RESULT..=LAST_RESULT).contains(&id);
             assert_eq!(inside, !bare, "{title:?} ({id}) has the wrong background");
         }
+    }
+
+    #[test]
+    fn every_control_has_its_own_id() {
+        let mut ids: Vec<_> = CONTROLS.iter().map(|c| c.1).filter(|id| *id > 0).collect();
+        ids.sort_unstable();
+        let twice = ids.windows(2).find(|pair| pair[0] == pair[1]);
+        assert_eq!(twice, None);
     }
 
     #[test]
