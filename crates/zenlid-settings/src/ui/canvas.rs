@@ -18,9 +18,7 @@ struct BrandImage {
 }
 
 impl BrandImage {
-    fn antigravity() -> Option<Self> {
-        // Rasterized from the bundled SVG; GDI+ cannot draw its SVG masks and filters.
-        let bytes = include_bytes!("../../../../assets/agents/antigravity-google.png");
+    fn load(bytes: &[u8]) -> Option<Self> {
         let mut image = ptr::null_mut();
         // SAFETY: The embedded bytes and output slot are valid. The stream must outlive the image.
         unsafe {
@@ -45,6 +43,7 @@ impl Drop for BrandImage {
 
 thread_local! {
     static ANTIGRAVITY: RefCell<Option<BrandImage>> = const { RefCell::new(None) };
+    static LOGO: RefCell<Option<BrandImage>> = const { RefCell::new(None) };
 }
 
 pub struct Session(usize);
@@ -59,7 +58,13 @@ impl Session {
         // SAFETY: The input and token are live for the call. No hooks are requested.
         let status = unsafe { GdiplusStartup(&mut token, &input, ptr::null_mut()) };
         if status == Ok {
-            ANTIGRAVITY.set(BrandImage::antigravity());
+            // Rasterized from the bundled SVG; GDI+ cannot draw its SVG masks and filters.
+            ANTIGRAVITY.set(BrandImage::load(include_bytes!(
+                "../../../../assets/agents/antigravity-google.png"
+            )));
+            LOGO.set(BrandImage::load(include_bytes!(
+                "../../../../assets/logo/zenlid-256.png"
+            )));
             Result::Ok(Self(token))
         } else {
             Err(Error::new(E_FAIL, "Could not start Windows graphics"))
@@ -70,6 +75,7 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         ANTIGRAVITY.set(None);
+        LOGO.set(None);
         // SAFETY: Every canvas is scoped to a paint message, and the message loop has ended.
         unsafe { GdiplusShutdown(self.0) };
     }
@@ -179,6 +185,19 @@ impl Canvas {
             |path| Self::rounded(path, bounds, radius - inset),
             |path| self.stroke(path, color, width),
         );
+    }
+
+    /// The logo keeps its colors with system contrast, like the icon in the taskbar.
+    pub fn logo(&self, [left, top, width, height]: [f32; 4]) {
+        LOGO.with_borrow(|logo| {
+            if let Some(logo) = logo {
+                // SAFETY: Canvas, image and source stream all outlive the draw.
+                unsafe {
+                    GdipSetInterpolationMode(self.0, InterpolationModeHighQualityBicubic);
+                    GdipDrawImageRect(self.0, logo.image, left, top, width, height);
+                }
+            }
+        });
     }
 
     pub fn icon(&self, icon: Icon, [left, top]: [f32; 2], size: f32, color: COLORREF) {

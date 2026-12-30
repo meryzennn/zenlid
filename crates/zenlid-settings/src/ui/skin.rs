@@ -541,6 +541,9 @@ pub fn background(hwnd: HWND, dc: HDC) {
             }
         }
     }
+    if page == form::ABOUT {
+        canvas.logo(scaled([228, 92, 48, 48]));
+    }
     if page == form::MORE {
         for (icon, y) in [
             (Icon::Claude, 90),
