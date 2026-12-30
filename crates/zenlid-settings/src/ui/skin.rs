@@ -14,17 +14,21 @@ use windows::{
     Win32::{
         Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM},
         Graphics::{
-            Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
+            Dwm::{
+                DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+                DwmSetWindowAttribute,
+            },
             Gdi::*,
         },
         Storage::Xps::{PW_CLIENTONLY, PrintWindow},
+        System::LibraryLoader::GetModuleHandleW,
         UI::{
             Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
             Controls::{
-                DRAWITEMSTRUCT, ODS_DISABLED, ODS_FOCUS, ODS_NOFOCUSRECT, ODS_SELECTED, TBM_SETPOS,
-                WM_MOUSELEAVE,
+                DRAWITEMSTRUCT, ODS_DISABLED, ODS_FOCUS, ODS_NOFOCUSRECT, ODS_SELECTED,
+                TB_ENDTRACK, TBM_SETPOS, WM_MOUSELEAVE,
             },
-            HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow, SystemParametersInfoForDpi},
+            HiDpi::{GetDpiForWindow, SystemParametersInfoForDpi},
             Input::KeyboardAndMouse::{
                 GetCapture, GetFocus, IsWindowEnabled, ReleaseCapture, SetCapture, SetFocus,
                 TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_DOWN, VK_UP,
@@ -33,9 +37,9 @@ use windows::{
             WindowsAndMessaging::*,
         },
     },
-    core::{BOOL, Error, Result},
+    core::{BOOL, Error, PCWSTR, Result},
 };
-use zenlid_core::icons::{Icon, mark};
+use zenlid_core::icons::Icon;
 
 pub fn style() -> WINDOW_STYLE {
     WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN
@@ -55,6 +59,7 @@ const ACCENT: u32 = 0x459fff;
 const ON: u32 = 0x8ad35f;
 const OFF: u32 = 0x4c4a4a;
 const OUTLINE: u32 = 0x7d7777;
+const CLOSE: u32 = 0x575fff;
 
 /// Subclass and timer ID for the painted controls.
 const PAINT: usize = 1;
@@ -153,6 +158,14 @@ impl Fonts {
                 (&raw const dark).cast(),
                 size_of::<i32>() as u32,
             );
+            // Without a title bar, Windows needs to be told about the corners and the shadow.
+            let corners = DWMWCP_ROUND.0;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                (&raw const corners).cast(),
+                size_of::<i32>() as u32,
+            );
             let mut metrics = NONCLIENTMETRICSW {
                 cbSize: size_of::<NONCLIENTMETRICSW>() as u32,
                 ..Default::default()
@@ -174,44 +187,36 @@ impl Fonts {
             )
             .ok()?;
             let area = monitor.rcWork;
-            let mut frame = RECT::default();
-            AdjustWindowRectExForDpi(&mut frame, style(), false, WINDOW_EX_STYLE::default(), dpi)?;
-            let border_x = frame.right - frame.left;
-            let border_y = frame.bottom - frame.top;
             let width = area.right - area.left;
             let height = area.bottom - area.top;
             // Allow larger system text when the display has room, keeping Save inside the work area.
             let mut log = metrics.lfMessageFont;
             let units = (dpi as i32)
                 .max(log.lfHeight.abs() * 96 / 14)
-                .min((width - border_x) * 96 / form::SIZE.0)
-                .min((height - border_y) * 96 / form::SIZE.1)
+                .min(width * 96 / form::SIZE.0)
+                .min(height * 96 / form::SIZE.1)
                 .max(1);
             UNITS.set(units);
             let mut next = Self::default();
-            if !SYSTEM.get() {
-                // The same family as the notch. Windows substitutes it when missing.
-                log.lfFaceName = [0; 32];
-                for (to, from) in log
-                    .lfFaceName
-                    .iter_mut()
-                    .zip("Segoe UI Variable Text".encode_utf16())
-                {
-                    *to = from;
-                }
-            }
             for (i, size) in [14, 12, 20].into_iter().enumerate() {
                 log.lfHeight = -px(size);
                 if i == 2 {
                     log.lfWeight = FW_SEMIBOLD.0 as i32;
+                }
+                if !SYSTEM.get() {
+                    let face = if i == 2 { "Geist SemiBold" } else { "Geist" };
+                    log.lfFaceName = [0; 32];
+                    for (to, from) in log.lfFaceName.iter_mut().zip(face.encode_utf16()) {
+                        *to = from;
+                    }
                 }
                 next.0[i] = CreateFontIndirectW(&log);
                 if next.0[i].is_invalid() {
                     return Err(Error::from_thread());
                 }
             }
-            let w = px(form::SIZE.0) + border_x;
-            let h = px(form::SIZE.1) + border_y;
+            let w = px(form::SIZE.0);
+            let h = px(form::SIZE.1);
             let mut old = RECT::default();
             GetWindowRect(hwnd, &mut old)?;
             let (x, y) = if center {
@@ -222,7 +227,15 @@ impl Fonts {
                     old.top.max(area.top).min(area.bottom - h),
                 )
             };
-            SetWindowPos(hwnd, None, x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER)?;
+            SetWindowPos(
+                hwnd,
+                None,
+                x,
+                y,
+                w,
+                h,
+                SWP_NOACTIVATE | SWP_NOZORDER | SWP_FRAMECHANGED,
+            )?;
             for (child, _, _, kind, [x, y, w, h]) in form.widgets() {
                 // Edit controls sit inside the rounded field that the background draws.
                 let [x, y, w, h] = match kind {
@@ -302,13 +315,22 @@ pub fn field_focus(parent: HWND) {
 
 /// Give the window the same mark as the tray icon.
 pub fn window_icon(hwnd: HWND) {
-    // SAFETY: The buffers match the requested sizes. The window keeps both icons until exit.
+    // SAFETY: 1 is the only icon of this program. The window keeps both sizes until exit.
     unsafe {
+        let Ok(module) = GetModuleHandleW(None) else {
+            return;
+        };
         for (kind, metric) in [(ICON_SMALL, SM_CXSMICON), (ICON_BIG, SM_CXICON)] {
             let size = GetSystemMetrics(metric).max(16);
-            let mask = vec![0u8; ((size + 15) / 16 * 2 * size) as usize];
-            let color = mark(size as u32);
-            if let Ok(icon) = CreateIcon(None, size, size, 1, 32, mask.as_ptr(), color.as_ptr()) {
+            let name = PCWSTR(1 as _);
+            if let Ok(icon) = LoadImageW(
+                Some(module.into()),
+                name,
+                IMAGE_ICON,
+                size,
+                size,
+                LR_DEFAULTCOLOR,
+            ) {
                 SendMessageW(
                     hwnd,
                     WM_SETICON,
@@ -318,6 +340,25 @@ pub fn window_icon(hwnd: HWND) {
             }
         }
     }
+}
+
+/// Gives GDI the font of the notch for as long as this process runs.
+pub fn load_font() -> Result<()> {
+    static GEIST: &[u8] = include_bytes!("../../../../assets/fonts/Geist.ttf");
+    let mut count = 0;
+    // SAFETY: Windows copies the font data before returning.
+    let font = unsafe {
+        AddFontMemResourceEx(
+            GEIST.as_ptr().cast(),
+            GEIST.len() as u32,
+            None,
+            &raw mut count,
+        )
+    };
+    if font.is_invalid() {
+        return Err(Error::from_thread());
+    }
+    Ok(())
 }
 
 fn scaled([x, y, w, h]: [i32; 4]) -> [f32; 4] {
@@ -466,7 +507,7 @@ pub fn background(hwnd: HWND, dc: HDC) {
     if page == form::DISPLAY {
         // SAFETY: Only looks up a child of the live window.
         let outline = unsafe { GetDlgItem(Some(hwnd), form::OUTLINE) }.is_ok_and(is_checked);
-        let preview = scaled([left + span - 146, 355, 134, 96]);
+        let preview = scaled([left + span - 146, 451, 134, 48]);
         plate(&canvas, preview, px(8), CARD);
         canvas.outline(preview, px(8) as f32, line, px(1) as f32);
         let [x, y, width, height] = preview;
@@ -648,26 +689,14 @@ fn paint_button(dc: HDC, item: &DRAWITEMSTRUCT) {
     let active = nav && unsafe { GetWindowLongPtrW(item.hwndItem, GWLP_USERDATA) } != 0;
     let hot = HOT.get() == item.hwndItem.0 as isize;
     let behind = match id {
-        _ if nav => SIDE,
-        form::SAVE | form::RELOAD | form::RESULT..=form::LAST_RESULT => BASE,
+        _ if nav || id == form::CLOSE => SIDE,
+        form::RESULT..=form::LAST_RESULT => BASE,
         _ => CARD,
     };
     let (fill, ink) = if has(ODS_DISABLED) {
         (
             Some(color(0x373333, COLOR_BTNFACE)),
             color(0x857d7d, COLOR_GRAYTEXT),
-        )
-    } else if id == form::SAVE {
-        let accent = if has(ODS_SELECTED) {
-            0x3b8ae0
-        } else if hot {
-            0x66b1ff
-        } else {
-            ACCENT
-        };
-        (
-            Some(color(accent, COLOR_HIGHLIGHT)),
-            color(SIDE, COLOR_HIGHLIGHTTEXT),
         )
     } else if nav {
         let fill = if active {
@@ -702,6 +731,9 @@ fn paint_button(dc: HDC, item: &DRAWITEMSTRUCT) {
         FillRect(dc, &rect, brush(dc, color(behind, COLOR_WINDOW)));
     }
     let bounds = [0.0, 0.0, rect.right as f32, rect.bottom as f32];
+    if id == form::CLOSE {
+        return paint_close(dc, bounds, hot, has(ODS_FOCUS) && !has(ODS_NOFOCUSRECT));
+    }
     let radius = px(7) as f32;
     let canvas = Canvas::new(dc);
     if let Some(fill) = fill {
@@ -730,8 +762,7 @@ fn paint_button(dc: HDC, item: &DRAWITEMSTRUCT) {
         canvas.icon(nav_icon(id), [left, top], edge, front);
     }
     if has(ODS_FOCUS) && !has(ODS_NOFOCUSRECT) {
-        let line = if id == form::SAVE { TEXT } else { ACCENT };
-        canvas.outline(bounds, radius, color(line, COLOR_HIGHLIGHT), px(2) as f32);
+        canvas.outline(bounds, radius, color(ACCENT, COLOR_HIGHLIGHT), px(2) as f32);
     }
     drop(canvas);
     if official {
@@ -757,6 +788,29 @@ fn paint_button(dc: HDC, item: &DRAWITEMSTRUCT) {
     }
     let (caption, font) = caption(item.hwndItem);
     label(dc, font, &caption, text, ink, align);
+}
+
+/// The red dot in the corner. Its cross appears under the pointer, and always with system
+/// contrast, where the color says nothing.
+fn paint_close(dc: HDC, bounds: [f32; 4], hot: bool, focus: bool) {
+    let canvas = Canvas::new(dc);
+    let (middle, size) = (bounds[2] / 2.0, px(13) as f32);
+    let edge = middle - size / 2.0;
+    let dot = [edge, edge, size, size];
+    canvas.plate(dot, size / 2.0, color(CLOSE, COLOR_WINDOW));
+    if SYSTEM.get() {
+        canvas.outline(dot, size / 2.0, color(TEXT, COLOR_WINDOWTEXT), 1.0);
+    }
+    if hot || focus || SYSTEM.get() {
+        let ink = color(0x0b0b4d, COLOR_WINDOWTEXT);
+        let cross = px(12) as f32;
+        let corner = middle - cross / 2.0;
+        canvas.icon(Icon::Close, [corner, corner], cross, ink);
+    }
+    if focus {
+        let line = color(ACCENT, COLOR_HIGHLIGHT);
+        canvas.outline(bounds, middle, line, px(2) as f32);
+    }
 }
 
 /// Replace the painting of a native button, checkbox or radio button.
@@ -1110,6 +1164,9 @@ unsafe extern "system" fn slider(
             }
             WM_LBUTTONUP => {
                 let _ = ReleaseCapture();
+                let parent = GetParent(hwnd).unwrap_or_default();
+                let end = WPARAM(TB_ENDTRACK as usize);
+                SendMessageW(parent, WM_HSCROLL, Some(end), Some(LPARAM(hwnd.0 as isize)));
                 return LRESULT(0);
             }
             WM_ENABLE | WM_SETFOCUS | WM_KILLFOCUS | WM_UPDATEUISTATE => {

@@ -34,24 +34,42 @@ const GOOD: u32 = 0x5fd38a;
 const CRITICAL: u32 = 0xff5a4f;
 const MARK: u32 = 0x24252a;
 const DOT: u32 = 0x4b4b50;
-const COMPACT_CENTER: f32 = 250.0;
+const COMPACT_WIDTH: f32 = 600.0;
+/// The closed notch is laid out in 32 DIP. This centers that in its real height.
+const COMPACT_LOWER: f32 = 3.0;
+/// The ring around the agent, its icon, and the space that they take before the name.
+const AGENT_RING: f32 = 9.0;
+const AGENT_ICON: f32 = 14.5;
+const AGENT_SPACE: f32 = 2.0 * AGENT_RING + 6.0;
+const COMPACT_CENTER: f32 = COMPACT_WIDTH / 2.0;
+/// The last thing on the right side ends here.
+const COMPACT_RIGHT: f32 = COMPACT_WIDTH - 16.0;
 const COMPACT_TIME_WIDTH: f32 = 92.0;
 const COMPACT_TIME_DIVIDER: f32 = 52.0;
 const COMPACT_CONTENT_END: f32 = COMPACT_CENTER - COMPACT_TIME_DIVIDER - 11.0;
-const IDLE_WIDTH: f32 = 244.0;
+/// The icon of the agent starts here at the earliest.
+const COMPACT_AGENT_LEFT: f32 = COMPACT_CENTER + 64.0;
+const COMPACT_CARD_LEFT: f32 = COMPACT_AGENT_LEFT - 5.0;
+const IDLE_WIDTH: f32 = 276.0;
 const IDLE_CENTER: f32 = IDLE_WIDTH / 2.0;
-const IDLE_DATE_WIDTH: f32 = 76.0;
+const IDLE_DATE_WIDTH: f32 = 78.0;
 const IDLE_TIME_WIDTH: f32 = 76.0;
-const IDLE_STATUS_LEFT: f32 = 177.0;
+const IDLE_DATE_DIVIDER: f32 = 94.0;
+const IDLE_STATUS_DIVIDER: f32 = IDLE_WIDTH - IDLE_DATE_DIVIDER;
+const IDLE_STATUS_LEFT: f32 = IDLE_STATUS_DIVIDER + 11.0;
 const IDLE_STATUS_WIDTH: f32 = 55.0;
 /// A card in the stack: its bounds at rest and its color.
 type Sheet = ([f32; 4], u32);
 
-const COMPACT: [Sheet; 3] = [
-    ([312.0, 3.0, 488.0, 25.0], 0x1c1c1e),
-    ([315.5, 5.0, 484.5, 27.0], 0x3e3e41),
-    ([319.0, 7.0, 481.0, 29.0], 0x58585b),
-];
+/// The cards behind the agent in the closed notch, up to their right edge.
+fn compact_sheets(right: f32) -> [Sheet; 3] {
+    let sheet = |inset: f32, top: f32| [COMPACT_CARD_LEFT + inset, top, right - inset, top + 26.0];
+    [
+        (sheet(0.0, 1.0), 0x1c1c1e),
+        (sheet(3.5, 3.0), 0x3e3e41),
+        (sheet(7.0, 5.0), 0x58585b),
+    ]
+}
 const PANEL: [Sheet; 3] = [
     ([18.0, 51.0, 522.0, 133.0], CARD),
     ([26.0, 58.0, 514.0, 140.0], 0x454549),
@@ -243,9 +261,15 @@ impl Renderer {
         // SAFETY: The brush belongs to this context. Its opacity scales everything drawn below.
         unsafe { self.brush.SetOpacity(entered) };
         match v.mode {
-            NotchMode::Compact => self.live_compact(v, d),
-            NotchMode::CompactIdle => self.live_idle(v, d),
-            NotchMode::CompactMinimal => self.live_minimal(v, d),
+            NotchMode::Compact | NotchMode::CompactIdle | NotchMode::CompactMinimal => {
+                self.nudge(0.0, COMPACT_LOWER);
+                match v.mode {
+                    NotchMode::Compact => self.live_compact(v, d),
+                    NotchMode::CompactIdle => self.live_idle(v, d),
+                    _ => self.live_minimal(v, d),
+                }
+                self.nudge(0.0, -COMPACT_LOWER);
+            }
             NotchMode::Notice => self.live_notice(v, d),
             _ => self.live_panel(v, d),
         }
@@ -357,7 +381,12 @@ impl Renderer {
         };
         let busy = d.paused.is_none() && d.working_rows().next().is_some();
         self.write([20.0, 31.0], 136.0, &title, (16.0, 650, WHITE), Start);
-        self.ring([164.0, 25.0], 7.0, ACCENT, busy);
+        if busy {
+            self.ring([164.0, 25.0], 7.0, ACCENT, true);
+        } else {
+            let ink = self.contrast.map_or(ACCENT, |c| c.selection);
+            self.icon(Icon::Zenlid, [164.0, 25.0], 18.0, ink, 1.0);
+        }
         self.write([180.0, 30.0], 80.0, &v.clock.date, (13.0, 500, SOFT), Start);
         self.write(
             [264.0, 30.0],
@@ -540,7 +569,7 @@ impl Renderer {
                 (13.0, 500, SOFT),
                 End,
             );
-            self.divider(88.0);
+            self.divider(IDLE_DATE_DIVIDER);
             self.write(
                 [IDLE_CENTER, 21.0],
                 IDLE_TIME_WIDTH,
@@ -549,7 +578,7 @@ impl Renderer {
                 Middle,
             );
             if !label.is_empty() {
-                self.divider(166.0);
+                self.divider(IDLE_STATUS_DIVIDER);
                 self.write(
                     [IDLE_STATUS_LEFT, 20.5],
                     IDLE_STATUS_WIDTH,
@@ -558,10 +587,10 @@ impl Renderer {
                     Start,
                 );
             } else if d.weather_closed(unix_now()).is_some() {
-                self.divider(166.0);
+                self.divider(IDLE_STATUS_DIVIDER);
                 self.weather_compact(d, IDLE_STATUS_LEFT, IDLE_STATUS_WIDTH);
             } else {
-                self.divider(166.0);
+                self.divider(IDLE_STATUS_DIVIDER);
                 self.write(
                     [IDLE_STATUS_LEFT, 20.5],
                     IDLE_STATUS_WIDTH,
@@ -593,26 +622,26 @@ impl Renderer {
         }
     }
     fn live_minimal(&self, v: &View<'_>, d: &Dashboard) {
-        let row = d.working_rows().next().filter(|_| d.paused.is_none());
+        let row = d.closed_rows().next().filter(|_| d.paused.is_none());
         let clock = d.config.display.clock;
         let time = self.fonts.measure(&v.clock.time, 13.0, 650).ceil();
         let color = row.map(|r| agent(r.host).1);
         let icon = row.map(|r| agent(r.host).0);
         let ring = color.or((!clock).then_some(ACCENT));
         let width = match (ring, clock) {
-            (Some(_), true) => 24.0 + time,
-            (Some(_), false) => 14.0,
+            (Some(_), true) => 26.0 + time,
+            (Some(_), false) => 17.0,
             (None, _) => time,
         };
         let mut x = 68.0 - width / 2.0;
         if let Some(color) = ring {
             if let Some(icon) = icon {
-                self.orbit([x + 7.0, 14.0], 7.0, color, row.is_some());
-                self.icon(icon, [x + 7.0, 14.0], 11.5, color, 1.0);
+                self.orbit([x + 8.5, 14.0], 8.5, color, true);
+                self.icon(icon, [x + 8.5, 14.0], 13.5, color, 1.0);
             } else {
-                self.ring([x + 7.0, 14.0], 7.0, color, false);
+                self.ring([x + 8.5, 14.0], 8.0, color, false);
             }
-            x += 24.0;
+            x += 26.0;
         }
         if clock {
             let style = (13.0, 650, WHITE);
@@ -622,8 +651,10 @@ impl Renderer {
 
     fn live_compact(&mut self, v: &View<'_>, d: &Dashboard) {
         let (id, frame) = d.frame(v.now);
+        let id = id.filter(|_| d.config.display.show_agents);
         let row = id.and_then(|i| d.row(i));
         let left = d.left().filter(|_| d.paused.is_none());
+        let mut weather = d.weather_closed(unix_now()).is_some();
         let project = id
             .filter(|_| left.is_none() && d.config.agents.show_project_names)
             .and_then(|n| d.sessions.project(n));
@@ -646,7 +677,7 @@ impl Renderer {
             self.timer_compact(d);
         } else if left == Some(Page::Music) {
             let m = &d.audio;
-            self.cover(d, v.now, 12.0, 5.0, 22.0);
+            self.cover(d, v.now, 11.0, 4.0, 24.0);
             self.equalizer([43.0, 16.0], GOOD, m.playing);
             let title = if m.title.is_empty() { &m.app } else { &m.title };
             let shown = d.fx.track(v.now).min(d.fx.line(v.now));
@@ -698,8 +729,9 @@ impl Renderer {
                 self.write([x, 21.0], width, heading, (13.0, weight, color), Start);
                 x += width + 11.0;
             }
-            if end - x >= 81.0 && d.weather_closed(unix_now()).is_some() {
+            if end - x >= 81.0 && weather {
                 self.weather_compact(d, x, 81.0);
+                weather = false;
             } else if let Some(id) = id.filter(|_| heading.is_none()) {
                 let label = d.label(id);
                 self.write([x, 21.0], end - x, &label, (13.0, 500, SOFT), Start);
@@ -707,8 +739,7 @@ impl Renderer {
         }
         if d.paused.is_some()
             || !d.status.is_empty()
-            || !d.page_enabled(Page::Agents)
-            || !d.links.any()
+            || (d.config.display.show_agents && (!d.page_enabled(Page::Agents) || !d.links.any()))
         {
             let label = if d.paused.is_some() {
                 "Paused"
@@ -721,20 +752,35 @@ impl Renderer {
             } else {
                 "Idle"
             };
-            self.write([484.0, 20.5], 178.0, label, (12.0, 500, MUTED), End);
+            self.write([COMPACT_RIGHT, 20.5], 178.0, label, (12.0, 500, MUTED), End);
             return;
         }
         // An agent only appears here while it has a session. Its limits stay in the panel.
         let Some(row) = row else {
-            let center = (COMPACT_CENTER + COMPACT_TIME_DIVIDER + 500.0) / 2.0;
-            if d.weather_closed(unix_now()).is_some() {
+            let center = (COMPACT_CENTER + COMPACT_TIME_DIVIDER + COMPACT_WIDTH) / 2.0;
+            let style = (13.0, 500, MUTED);
+            if weather {
                 self.weather_compact(d, center - 31.5, IDLE_STATUS_WIDTH);
-            } else {
-                self.write([center, 20.5], 130.0, "Idle", (13.0, 500, MUTED), Middle);
+            } else if d.config.display.show_agents {
+                self.write([center, 20.5], 130.0, "Idle", style, Middle);
+            } else if left.is_some() {
+                self.write([center, 20.5], 130.0, &v.clock.date, style, Middle);
             }
             return;
         };
-        let count = d.working_rows().count();
+        let count = d.closed_rows().count();
+        // The weather stays in its own place while the agents take turns beside it.
+        let mut end = COMPACT_RIGHT;
+        if weather {
+            let width = self.weather_width(d);
+            end -= width;
+            self.weather_compact(d, end, width);
+            end -= 7.0;
+            if count < 2 {
+                self.divider(end);
+                end -= 7.0;
+            }
+        }
         let ms = d.rotation.map(|(_, start)| {
             v.now.saturating_duration_since(start).as_secs_f32()
                 * CARD_TRANSITION_MS as f32
@@ -743,7 +789,10 @@ impl Renderer {
         });
         // One session needs no card. Several lie on a stack.
         let drop = if count > 1 {
-            self.stack(&COMPACT[..count.min(3)], 11.0, ms)
+            let right = if weather { end } else { end + 5.0 };
+            let sheets = compact_sheets(right);
+            end = right - 8.0;
+            self.stack(&sheets[..count.min(3)], 13.0, ms)
         } else {
             2.0
         };
@@ -771,37 +820,47 @@ impl Renderer {
                 (elapsed(row).unwrap_or_else(|| status.into()), color, None)
             }
         };
-        let position = d.working_rows().position(|r| Some(r.number) == id);
-        let index = position
+        let index = d
+            .closed_rows()
+            .position(|r| Some(r.number) == id)
             .filter(|_| count > 1)
             .map(|i| format!("{}/{count}", i + 1));
         let (icon, color) = agent(host);
-        let running = id.is_some_and(|id| d.working_rows().any(|r| r.number == id));
         self.nudge(0.0, drop);
         self.faded(frame.text_alpha, |s| {
-            s.orbit([325.0, 14.0], 7.0, color, running);
-            s.icon(icon, [325.0, 14.0], 11.5, color, 1.0);
-            let name = host.short();
-            let mut end = if index.is_some() { 451.0 } else { 482.0 };
-            if let Some(window) = window {
-                s.write([end, 18.0], 40.0, window, (12.0, 500, MUTED), End);
-                end -= s.fonts.measure(window, 12.0, 500).ceil() + 8.0;
-                s.nudge(0.0, -2.0);
-                s.divider(end);
-                s.nudge(0.0, 2.0);
-                end -= 7.0;
-            }
-            let available = end - 337.0 - 8.0;
-            let label_width = s.fonts.measure(&label, 12.0, 650);
-            let name_width = (available - label_width).max(0.0);
-            let host_width = s.fonts.measure(name, 12.0, 650).ceil().min(name_width);
-            if host_width > 0.0 {
-                s.write([337.0, 18.0], host_width, name, (12.0, 650, WHITE), Start);
-            }
-            s.write([end, 18.0], available, &label, (12.0, 650, ink), End);
+            let mut end = end;
             if let Some(index) = &index {
-                s.write([478.0, 18.0], 26.0, index, (12.0, 500, SOFT), End);
+                s.write([end, 18.0], 30.0, index, (11.0, 500, SOFT), End);
+                end -= s.fonts.measure(index, 11.0, 500).ceil() + 6.0;
             }
+            // The limit follows the name directly, so both read as one.
+            let name = host.short();
+            let name_width = s.fonts.measure(name, 12.0, 650).ceil() + 6.0;
+            let window_width =
+                window.map_or(0.0, |text| s.fonts.measure(text, 12.0, 500).ceil() + 4.0);
+            let value_width = window_width + s.fonts.measure(&label, 12.0, 650).ceil();
+            // A sliver of a name is worse than none, and the icon already tells the agent.
+            let named = name_width + value_width <= end - COMPACT_AGENT_LEFT - AGENT_SPACE;
+            let whole = AGENT_SPACE + if named { name_width } else { 0.0 } + value_width;
+            let mut x = if count > 1 {
+                COMPACT_AGENT_LEFT
+            } else {
+                (end - whole).max(COMPACT_AGENT_LEFT)
+            };
+            if row.status == ClaudeStatus::Working {
+                s.orbit([x + AGENT_RING, 14.0], AGENT_RING, color, true);
+            }
+            s.icon(icon, [x + AGENT_RING, 14.0], AGENT_ICON, color, 1.0);
+            x += AGENT_SPACE;
+            if named {
+                s.write([x, 18.0], name_width, name, (12.0, 650, WHITE), Start);
+                x += name_width;
+            }
+            if let Some(window) = window {
+                s.write([x, 18.0], window_width, window, (12.0, 500, MUTED), Start);
+                x += window_width;
+            }
+            s.write([x, 18.0], end - x + 1.0, &label, (12.0, 650, ink), Start);
         });
         self.nudge(0.0, -drop);
     }
@@ -816,7 +875,7 @@ impl Renderer {
             };
             let hot = d.fx.hover(Action::Settings, v.now);
             let ink = if hot > 0.5 { WHITE } else { ACCENT };
-            self.ring([270.0, 83.0], 15.0, MUTED, false);
+            self.icon(Icon::Zenlid, [270.0, 83.0], 34.0, self.ink(MUTED), 1.0);
             self.write([270.0, 127.0], 480.0, title, (16.0, 600, WHITE), Middle);
             self.write(
                 [270.0, 150.0],
@@ -836,7 +895,7 @@ impl Renderer {
         } else if page == Page::Weather {
             self.weather(v, d);
         } else if d.idle() {
-            self.ring([270.0, 83.0], 15.0, MUTED, false);
+            self.icon(Icon::Zenlid, [270.0, 83.0], 34.0, self.ink(MUTED), 1.0);
             let hint = "Activity appears when an agent with hooks starts work.";
             self.write(
                 [270.0, 127.0],
@@ -875,11 +934,17 @@ impl Renderer {
         self.card(bounds, radius * 0.52, MARK);
         self.icon(icon, [x, y], radius, self.ink(tone), 1.0);
     }
-    /// A status that ends at `x`, with a ring in front that turns while the agent works.
+    /// A status that ends at `x`. A ring turns in front of it while something is going on.
     fn status(&self, [x, y]: [f32; 2], text: &str, size: f32, color: u32, spin: bool) {
         let left = x - self.fonts.measure(text, size, 600);
         self.write([x, y], 200.0, text, (size, 600, color), End);
-        self.ring([left - 13.0, y - size * 0.36], size * 0.4, color, spin);
+        let (x, y) = (left - 13.0, y - size * 0.36);
+        if spin {
+            self.ring([x, y], size * 0.4, color, true);
+        } else {
+            let dot = size * 0.2;
+            self.card([x - dot, y - dot, x + dot, y + dot], dot, color);
+        }
     }
     fn sessions(&self, v: &View<'_>, d: &Dashboard) {
         let turn = d.fx.card(v.now);
@@ -1375,7 +1440,7 @@ impl Renderer {
                 let text = "Loading…";
                 // The ring takes 19 DIP in front of the text.
                 let half = (self.fonts.measure(text, 13.0, 600) + 19.0) / 2.0;
-                self.status([270.0 + half, LYRICS_TOP], text, 13.0, SOFT, true);
+                self.status([270.0 + half, LYRICS_TOP + 6.0], text, 13.0, SOFT, true);
                 return;
             }
             (_, Words::Offline) => "Lyrics unavailable. Zenlid will try again.",
@@ -1447,7 +1512,13 @@ impl Renderer {
                 return;
             }
         };
-        self.write([270.0, LYRICS_TOP], 480.0, note, (13.0, 500, MUTED), Middle);
+        self.write(
+            [270.0, LYRICS_TOP + 6.0],
+            480.0,
+            note,
+            (13.0, 500, MUTED),
+            Middle,
+        );
     }
     /// Writes the line being sung. The color follows the singer from left to right.
     #[expect(clippy::too_many_arguments, reason = "the same parts as `write`")]
@@ -1464,7 +1535,7 @@ impl Renderer {
         let Some((text, from, to, part)) = d.sweep(shown, now) else {
             return;
         };
-        let measure = |end| self.fonts.measure(&text[..end], size, weight);
+        let measure = |end| self.fonts.measure_part(text, end, size, weight);
         let (whole, start) = (measure(text.len()).min(width), measure(from));
         let left = if anchor == Middle {
             at[0] - whole / 2.0

@@ -74,7 +74,9 @@ section!(General {
     sounds: bool = true,
     /// Loudness of alerts and the timer in percent.
     sound_volume: u32 = 100,
-    /// An audio file to play for alerts instead of the Windows sound.
+    /// What alerts play: `zenlid`, `windows` or `file`.
+    alert_sound: String = "zenlid".into(),
+    /// The audio file for `alert_sound`. It stays here while another sound is chosen.
     sound_file: Option<String> = None,
     language: String = "en".into(),
 });
@@ -87,7 +89,10 @@ section!(Display {
     outline: bool = true,
     /// Shrinks the closed notch to a clock while nothing plays.
     minimal: bool = false,
+    /// What the closed notch shows. The weather has its own `show_closed`.
     clock: bool = true,
+    show_music: bool = true,
+    show_agents: bool = true,
 });
 section!(Claude {
     enabled: bool = true,
@@ -190,7 +195,7 @@ section!(Weather {
     lat: Option<f64> = None,
     lon: Option<f64> = None,
     unit: String = "c".into(),
-    show_closed: bool = false,
+    show_closed: bool = true,
 });
 
 impl Weather {
@@ -269,6 +274,12 @@ impl Config {
                     general.remove(key);
                 }
             }
+            // A build in between only had the file.
+            if !general.contains_key("alert_sound")
+                && general.get("sound_file").is_some_and(Value::is_string)
+            {
+                general.insert("alert_sound".into(), "file".into());
+            }
         }
         let mut config: Self = serde_json::from_value(value)?;
         config.version = VERSION;
@@ -286,6 +297,32 @@ impl Config {
         }
         config.validate()?;
         Ok(config)
+    }
+
+    /// Applies what changed from `base` to `mine` on top of `theirs`, so two writers of
+    /// different settings both keep their change.
+    pub fn merged(base: &Self, mine: &Self, theirs: &Self) -> io::Result<Self> {
+        fn apply(base: &Value, mine: &Value, theirs: &mut Value) {
+            if let (Value::Object(base), Value::Object(mine), Value::Object(theirs)) =
+                (base, mine, &mut *theirs)
+            {
+                for (key, value) in mine {
+                    let before = base.get(key).unwrap_or(&Value::Null);
+                    if before != value {
+                        apply(before, value, theirs.entry(key).or_insert(Value::Null));
+                    }
+                }
+            } else {
+                *theirs = mine.clone();
+            }
+        }
+        let mut merged = serde_json::to_value(theirs)?;
+        apply(
+            &serde_json::to_value(base)?,
+            &serde_json::to_value(mine)?,
+            &mut merged,
+        );
+        Self::from_json(&serde_json::to_vec(&merged)?)
     }
 
     pub fn read_only(&self) -> bool {
@@ -310,6 +347,14 @@ impl Config {
         if !(100..=150).contains(&self.display.scale) || self.display.offset_top > 120 {
             return Err(invalid(
                 "Use a scale of 100–150% and a top offset of 0–120 DIP.",
+            ));
+        }
+        if !matches!(
+            self.general.alert_sound.as_str(),
+            "zenlid" | "windows" | "file"
+        ) {
+            return Err(invalid(
+                "Choose the Zenlid sound, the Windows sound or a file.",
             ));
         }
         if !IDLE_MINUTES.contains(&self.general.hide_when_idle_minutes) {
@@ -413,6 +458,39 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_writers_keep_their_own_change() {
+        let base = Config::default();
+        let (mut mine, mut theirs) = (base.clone(), base.clone());
+        mine.general.sound_volume = 40;
+        mine.general.sound_file = Some("C:\\a.mp3".into());
+        theirs.timer.focus_min = 50;
+        theirs.general.hide_when_idle_minutes = 1;
+        let merged = Config::merged(&base, &mine, &theirs).unwrap();
+        assert_eq!(merged.general.sound_volume, 40);
+        assert_eq!(merged.general.sound_file, mine.general.sound_file);
+        assert_eq!(merged.timer.focus_min, 50);
+        assert_eq!(merged.general.hide_when_idle_minutes, 1);
+    }
+
+    #[test]
+    fn a_sound_file_from_before_the_choice_stays_in_use() {
+        let sound = |json: &str| {
+            Config::from_json(json.as_bytes())
+                .unwrap()
+                .general
+                .alert_sound
+        };
+        assert_eq!(
+            sound(r#"{"version":2,"general":{"sound_file":"C:\\a.mp3"}}"#),
+            "file"
+        );
+        assert_eq!(
+            sound(r#"{"version":2,"general":{"sound_file":null}}"#),
+            "zenlid"
+        );
+    }
     use serde_json::json;
 
     #[test]

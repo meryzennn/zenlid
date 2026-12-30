@@ -72,7 +72,7 @@ pub(super) fn title(d: &Dashboard) -> String {
     match d.timer.mode() {
         Mode::Focus => {
             let p = d.timer.pomodoro();
-            format!("Focus  ·  Round {}/{}", p.round(), p.plan().rounds)
+            format!("Round {} of {}", p.round(), p.plan().rounds)
         }
         Mode::Stopwatch => "Stopwatch".into(),
         Mode::Countdown => "Timer".into(),
@@ -265,8 +265,8 @@ impl Renderer {
     /// A line along the bottom edge while music has the left side.
     pub(super) fn timer_line(&self, d: &Dashboard) {
         if d.timer.mode() != Mode::Stopwatch {
-            let right = 14.0 + 472.0 * d.timer.fraction(unix_ms());
-            self.card([14.0, 30.0, right, 32.0], 1.0, TIMER);
+            let right = 14.0 + 572.0 * d.timer.fraction(unix_ms());
+            self.card([14.0, 33.0, right, 35.0], 1.0, TIMER);
         }
     }
 
@@ -290,7 +290,7 @@ impl Renderer {
         if hot > 0.0 {
             self.card_alpha(bounds, radius, WHITE, 0.08 * hot);
         }
-        if let Ok(format) = self.fonts.format((12.0, 600, Middle)) {
+        if let Ok(format) = self.fonts.format((12.0, 600, Middle), false) {
             let top = (t + b) / 2.0 + 4.0 - 12.0 * 1.1;
             self.draw_text_with_format([l, top, r, top + 18.0], label, ink, &format, 1.0);
         }

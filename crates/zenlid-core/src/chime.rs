@@ -1,41 +1,87 @@
-//! The timer's own sound, computed instead of shipped as an audio file.
+//! Zenlid's own sounds, computed instead of shipped as audio files.
 
 use std::f32::consts::TAU;
 
 const RATE: u32 = 22_050;
-/// G5, C6 and E6.
-const NOTES: [f32; 3] = [783.99, 1046.5, 1318.51];
-const NOTE_GAP: f32 = 0.14;
-const REPEAT_AFTER: f32 = 1.1;
-const SECONDS: f32 = 2.8;
 const PEAK: f32 = 0.5;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    /// Something waits for the person.
+    Attention,
+    /// Something is finished and can wait.
+    Done,
+    Timer,
+}
+
+/// A struck note: its frequency, its start in seconds, and how slowly it fades.
+type Note = (f32, f32, f32);
+
+impl Tone {
+    /// The notes, and the length of the whole sound in seconds.
+    fn score(self) -> (&'static [Note], f32) {
+        match self {
+            // E5 and B5, asked twice.
+            Self::Attention => (
+                &[
+                    (659.25, 0.0, 0.12),
+                    (987.77, 0.1, 0.2),
+                    (659.25, 0.34, 0.12),
+                    (987.77, 0.44, 0.42),
+                ],
+                1.5,
+            ),
+            // C6 falls to G5 and rests on C5.
+            Self::Done => (
+                &[
+                    (1046.5, 0.0, 0.22),
+                    (783.99, 0.13, 0.3),
+                    (523.25, 0.26, 0.5),
+                ],
+                1.5,
+            ),
+            // G5, C6 and E6, played twice.
+            Self::Timer => (
+                &[
+                    (783.99, 0.0, 0.35),
+                    (1046.5, 0.14, 0.35),
+                    (1318.51, 0.28, 0.35),
+                    (783.99, 1.1, 0.35),
+                    (1046.5, 1.24, 0.35),
+                    (1318.51, 1.38, 0.35),
+                ],
+                2.8,
+            ),
+        }
+    }
+}
+
 /// One struck bell. The higher partials fade first, which keeps the tail soft.
-fn bell(frequency: f32, t: f32) -> f32 {
+fn bell(frequency: f32, t: f32, fade: f32) -> f32 {
     let partial =
         |n: f32, level: f32, fade: f32| level * (TAU * frequency * n * t).sin() * (-t / fade).exp();
     let attack = (t / 0.004).min(1.0);
-    attack * (partial(1.0, 1.0, 0.35) + partial(2.0, 0.35, 0.18) + partial(3.0, 0.12, 0.09))
+    attack
+        * (partial(1.0, 1.0, fade)
+            + partial(2.0, 0.35, fade * 0.5)
+            + partial(3.0, 0.12, fade * 0.25))
 }
 
-/// Three rising notes, played twice, as a mono 16-bit WAV file. The volume goes up to 1.
+/// A mono 16-bit WAV file. The volume goes up to 1.
 #[must_use]
-pub fn timer(volume: f32) -> Vec<u8> {
-    let count = (SECONDS * RATE as f32) as u32;
+pub fn wav(tone: Tone, volume: f32) -> Vec<u8> {
+    let (notes, seconds) = tone.score();
+    let count = (seconds * RATE as f32) as u32;
     let samples: Vec<f32> = (0..count)
         .map(|i| {
             let t = i as f32 / RATE as f32;
-            let mut sum = 0.0;
-            for round in [0.0, REPEAT_AFTER] {
-                for (n, frequency) in NOTES.into_iter().enumerate() {
-                    let since = t - round - n as f32 * NOTE_GAP;
-                    if since > 0.0 {
-                        sum += bell(frequency, since);
-                    }
-                }
-            }
+            let sum: f32 = notes
+                .iter()
+                .filter(|(_, start, _)| t > *start)
+                .map(|&(frequency, start, fade)| bell(frequency, t - start, fade))
+                .sum();
             // End in silence instead of a click.
-            sum * ((SECONDS - t) / 0.1).min(1.0)
+            sum * ((seconds - t) / 0.1).min(1.0)
         })
         .collect();
     let loudest = samples.iter().fold(0.0, |max: f32, s| max.max(s.abs()));
@@ -66,20 +112,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn timer_sound_is_a_complete_file_without_clipping_or_clicks() {
-        let wav = timer(1.0);
-        let size = |at: usize| u32::from_le_bytes(wav[at..at + 4].try_into().unwrap()) as usize;
-        assert_eq!((&wav[..4], &wav[8..16]), (&b"RIFF"[..], &b"WAVEfmt "[..]));
-        assert_eq!((size(4), size(40)), (wav.len() - 8, wav.len() - 44));
-        let samples: Vec<i16> = wav[44..]
-            .as_chunks()
-            .0
-            .iter()
-            .map(|b| i16::from_le_bytes(*b))
-            .collect();
-        let loudest = samples.iter().map(|s| s.unsigned_abs()).max().unwrap();
-        assert!((16_000..=16_384).contains(&loudest), "{loudest}");
-        assert_eq!(samples[0], 0);
-        assert!(samples.last().unwrap().unsigned_abs() < 40);
+    fn sounds_are_complete_files_without_clipping_or_clicks() {
+        for tone in [Tone::Attention, Tone::Done, Tone::Timer] {
+            let wav = wav(tone, 1.0);
+            let size = |at: usize| u32::from_le_bytes(wav[at..at + 4].try_into().unwrap()) as usize;
+            assert_eq!((&wav[..4], &wav[8..16]), (&b"RIFF"[..], &b"WAVEfmt "[..]));
+            assert_eq!((size(4), size(40)), (wav.len() - 8, wav.len() - 44));
+            let samples: Vec<i16> = wav[44..]
+                .as_chunks()
+                .0
+                .iter()
+                .map(|b| i16::from_le_bytes(*b))
+                .collect();
+            let loudest = samples.iter().map(|s| s.unsigned_abs()).max().unwrap();
+            assert!((16_000..=16_384).contains(&loudest), "{loudest}");
+            assert_eq!(samples[0], 0);
+            assert!(samples.last().unwrap().unsigned_abs() < 40);
+        }
     }
 }

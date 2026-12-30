@@ -21,6 +21,7 @@ use zenlid_core::{
     accounts::{provider_host, same_account},
     agents::{Host, Links},
     card_frame,
+    chime::Tone,
     config::{Config, LYRICS_OFFSET_LIMIT_MS},
     lyrics::{self, Lyrics, Track},
     pomodoro::Phase,
@@ -145,7 +146,7 @@ pub enum Words {
     Found(Lyrics),
     Offline,
 }
-const MUSIC_HEIGHT: f32 = 280.0;
+const MUSIC_HEIGHT: f32 = 288.0;
 /// Body heights keep the lyric rows above the footer, with room for a notification banner.
 const MUSIC_LYRICS_HEIGHT: f32 = 366.0;
 const MUSIC_EXPANDED_LYRICS_HEIGHT: f32 = 380.0;
@@ -195,7 +196,7 @@ const ENTER: Duration = Duration::from_millis(260);
 const STAGGER: Duration = Duration::from_millis(55);
 const FADE: Duration = Duration::from_millis(180);
 /// Where the agent's side of the closed notch starts.
-pub const AGENT_LEFT: f32 = 306.0;
+pub const AGENT_LEFT: f32 = 356.0;
 const TURN: Duration = Duration::from_millis(CARD_TRANSITION_MS);
 const HOVER: Duration = Duration::from_millis(120);
 const LINE: Duration = Duration::from_millis(250);
@@ -558,7 +559,10 @@ impl Dashboard {
     }
     /// What the left side of the closed notch shows instead of the clock.
     pub fn left(&self) -> Option<Page> {
-        if self.page_enabled(Page::Music) && !self.audio.app.is_empty() {
+        if self.config.display.show_music
+            && self.page_enabled(Page::Music)
+            && !self.audio.app.is_empty()
+        {
             Some(Page::Music)
         } else {
             self.timing().then_some(Page::Timer)
@@ -722,7 +726,7 @@ impl Dashboard {
             && (self.left().is_some()
                 || (!small
                     && self.page_enabled(Page::Agents)
-                    && self.working_rows().next().is_some()))
+                    && self.closed_rows().next().is_some()))
         {
             NotchMode::Compact
         } else if small {
@@ -1273,6 +1277,11 @@ impl Dashboard {
             .iter()
             .filter(|r| r.status == ClaudeStatus::Working)
     }
+    /// The working agents that the closed notch shows.
+    pub fn closed_rows(&self) -> impl Iterator<Item = &ClaudeRow> {
+        self.working_rows()
+            .filter(|_| self.config.display.show_agents)
+    }
     pub fn working(&self) -> bool {
         self.selected()
             .is_some_and(|r| r.status == ClaudeStatus::Working)
@@ -1367,11 +1376,12 @@ impl Dashboard {
         // A timer has to be heard even while something covers the notch.
         let timer = matches!(notice, Notice::Timer(_));
         if (visible || timer) && self.paused.is_none() && self.config.general.sounds {
-            self.send(if timer {
-                Command::Chime
-            } else {
-                Command::Sound
-            });
+            self.send(Command::Sound(match &notice {
+                Notice::Timer(_) => Tone::Timer,
+                Notice::Session(SessionNotice::Done { .. }) => Tone::Done,
+                Notice::Limit(alert) if alert.kind == LimitAlertKind::Reset => Tone::Done,
+                _ => Tone::Attention,
+            }));
         }
         if (visible && self.paused.is_none()) || notice.waits() {
             self.queue.push(notice);
@@ -1788,9 +1798,8 @@ impl Dashboard {
             .filter(|(g, _)| *g == generation)
             .map_or(volume, |(_, value)| value);
         self.volume_drag = Some((generation, target));
-        let delta = target - current;
-        if delta != 0.0 {
-            self.send(Command::Media(generation, MediaCommand::Volume(delta)));
+        if target != current {
+            self.send(Command::Media(generation, MediaCommand::Level(target)));
         }
     }
     pub fn target(&self, mode: NotchMode, page: Page, x: f32, y: f32) -> Option<Action> {
@@ -2271,10 +2280,10 @@ mod tests {
         let mut d = Dashboard::default();
         d.audio.can_toggle = true;
         d.audio.app = "Player".into();
-        assert_eq!(d.panel(Page::Music), NotchMode::Panel(280));
+        assert_eq!(d.panel(Page::Music), NotchMode::Panel(288));
         d.notice = Some(Notice::Session(SessionNotice::Failed { session: 1 }));
         let mode = d.panel(Page::Music);
-        assert_eq!(mode, NotchMode::Panel(320));
+        assert_eq!(mode, NotchMode::Panel(328));
         assert!(matches!(
             d.target(mode, Page::Music, 270.0, 62.0),
             Some(Action::Banner(_))
@@ -2541,9 +2550,9 @@ mod tests {
         assert!(d.weather.is_some() && !at(&d));
         let week = d.target(d.panel(Page::Weather), Page::Weather, 210.0, 66.0);
         assert!(week == Some(Action::Span(Span::Week)));
-        assert!(d.weather_closed(2000).is_none());
-        d.config.weather.show_closed = true;
         assert!(d.weather_closed(2000).is_some() && d.weather_closed(11_800).is_none());
+        d.config.weather.show_closed = false;
+        assert!(d.weather_closed(2000).is_none());
     }
 
     #[test]
@@ -2680,12 +2689,12 @@ mod tests {
     fn no_invisible_controls_when_pages_or_transport_are_disabled() {
         let mut d = Dashboard::default();
         assert!(
-            d.target(NotchMode::Panel(280), Page::Music, 270.0, 185.0)
+            d.target(NotchMode::Panel(288), Page::Music, 270.0, 185.0)
                 .is_none()
         );
         d.audio.can_toggle = true;
         assert!(matches!(
-            d.target(NotchMode::Panel(280), Page::Music, 270.0, 185.0),
+            d.target(NotchMode::Panel(288), Page::Music, 270.0, 185.0),
             Some(Action::Player(_, Control::Toggle))
         ));
         d.config.audio.enabled = false;
@@ -2922,16 +2931,16 @@ mod tests {
         d.audio.app = "Player".into();
         d.look_up();
         assert!(d.unknown && d.patience.is_none());
-        assert_eq!(d.panel(Page::Music), NotchMode::Panel(280));
+        assert_eq!(d.panel(Page::Music), NotchMode::Panel(288));
 
         d.audio.title = "Song".into();
         d.audio.artist = "Band".into();
         d.audio.duration = Some(180.0);
         d.look_up();
         assert!(!d.unknown && d.track.is_some());
-        assert_eq!(d.panel(Page::Music), NotchMode::Panel(280));
+        assert_eq!(d.panel(Page::Music), NotchMode::Panel(288));
         d.words = Words::Offline;
-        assert_eq!(d.panel(Page::Music), NotchMode::Panel(280));
+        assert_eq!(d.panel(Page::Music), NotchMode::Panel(288));
         d.words = Words::Found(Lyrics::Plain(vec!["sample".into()]));
         assert_eq!(d.panel(Page::Music), NotchMode::Panel(380));
     }
@@ -2950,7 +2959,7 @@ mod tests {
             "names stay on this PC until lyrics are on"
         );
         d.config.audio.online_lyrics = true;
-        assert_eq!(d.panel(Page::Music), NotchMode::Panel(280));
+        assert_eq!(d.panel(Page::Music), NotchMode::Panel(288));
         d.look_up();
         assert!(d.track.is_some());
 
@@ -3013,9 +3022,9 @@ mod tests {
         assert!(d.track.is_some() && !d.unknown);
 
         d.words = Words::Found(Lyrics::Missing);
-        assert_eq!(d.panel(Page::Music), NotchMode::Panel(280));
+        assert_eq!(d.panel(Page::Music), NotchMode::Panel(288));
         d.toggle_lyrics();
-        assert_eq!(d.panel(Page::Music), NotchMode::Panel(280));
+        assert_eq!(d.panel(Page::Music), NotchMode::Panel(288));
         d.toggle_lyrics();
 
         d.words = Words::Found(Lyrics::Plain(vec![String::new(); 5]));

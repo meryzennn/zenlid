@@ -158,7 +158,7 @@ impl Notch {
         self.change_mode(hwnd, mode)?;
         if self.animate.get() {
             if self.hidden.get() {
-                self.motion.set(NotchMotion::new(self.concealed_mode()));
+                self.motion.set(NotchMotion::emerge(self.concealed_mode()));
                 self.motion_time.set(Instant::now());
             }
             self.steer(|motion| motion.retarget(mode));

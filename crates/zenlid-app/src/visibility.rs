@@ -472,7 +472,8 @@ mod tests {
                 primary.top + client.top,
                 client.right - client.left,
                 client.bottom - client.top,
-                SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW,
+                // Windows keeps a captioned window within one screen unless it is not asked.
+                SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW | SWP_NOSENDCHANGING,
             )
             .unwrap();
             assert_eq!(

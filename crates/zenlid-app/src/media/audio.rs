@@ -18,8 +18,6 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::{Interface, PWSTR, Result};
 
-use super::MediaCommand;
-
 pub(super) struct Stream {
     pub key: u64,
     pub id: String,
@@ -98,22 +96,13 @@ impl Stream {
         }
     }
 
-    pub fn adjust(&self, command: MediaCommand) {
-        let Some((level, muted)) = self.levels() else {
-            return;
-        };
+    /// An app that has quit ignores this.
+    pub fn set_levels(&self, level: f32, muted: bool) {
         let Some(volume) = &self.volume else { return };
-        // SAFETY: The caller revalidated the session instance. Null means no event context.
+        // SAFETY: Only this app's own session changes. Null means no event context.
         unsafe {
-            match command {
-                MediaCommand::Mute => {
-                    let _ = volume.SetMute(!muted, ptr::null());
-                }
-                MediaCommand::Volume(delta) if delta.is_finite() => {
-                    let _ = volume.SetMasterVolume((level + delta).clamp(0.0, 1.0), ptr::null());
-                }
-                _ => {}
-            }
+            let _ = volume.SetMasterVolume(level.clamp(0.0, 1.0), ptr::null());
+            let _ = volume.SetMute(muted, ptr::null());
         }
     }
 }
@@ -260,9 +249,10 @@ mod tests {
         assert_eq!(sources.choose(2), Some(1));
         sources.streams.remove(0);
         assert_eq!(sources.choose(1), Some(2));
-        assert!(sources.volume_target(2).is_some());
+        assert_eq!(sources.volume_targets(2).count(), 1);
         sources.streams.push(stream(6, "BRAVE.exe", 0.1));
-        assert!(sources.volume_target(2).is_none());
+        assert_eq!(sources.volume_targets(2).count(), 2);
+        assert_eq!(sources.volume_targets(9).count(), 0);
         sources.streams.retain(|s| s.key != 2 && s.key != 6);
         assert_eq!(sources.count(), 0);
         assert_eq!(sources.choose(2), None);

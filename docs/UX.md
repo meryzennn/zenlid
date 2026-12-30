@@ -90,10 +90,10 @@ Scroll pada daftar panjang, volume atau slider menang atas perpindahan halaman. 
 
 ### Settings
 
-Gunakan jendela native terpisah dengan sidebar berikon, judul bagian dan kartu yang mengelompokkan baris terkait. General, Display, Tabs, Agents, Claude Code, Other agents, Alerts, Music, Timer, Shelf, System dan Weather ada di atas; About ada di bawah. Halaman Tabs memindah urutan dengan tombol Up dan Down, dan fokus mengikuti tab yang dipindah. Tampilkan hanya kategori yang berfungsi. Pertahankan satuan, nilai, pesan validasi, Reload dan Save. Kartu monitor menjelaskan bahwa Zenlid mengikuti monitor utama; diagram bukan pemilih monitor. Jangan tampilkan badge berbayar atau kontrol dari versi yang belum dibuat.
+Gunakan jendela native terpisah dengan sidebar berikon, judul bagian dan kartu yang mengelompokkan baris terkait. General, Display, Tabs, Agents, Claude Code, Other agents, Alerts, Music, Timer, Shelf, System dan Weather ada di atas; About ada di bawah. Halaman Tabs memindah urutan dengan seret atau Alt+Up/Alt+Down. Tampilkan hanya kategori yang berfungsi. Pertahankan satuan, nilai, dan pesan validasi. Simpan otomatis, tanpa tombol Save. Kartu monitor menjelaskan bahwa Zenlid mengikuti monitor utama; diagram bukan pemilih monitor. Jangan tampilkan badge berbayar atau kontrol dari versi yang belum dibuat.
 
 ### Warna, gerak dan aksesibilitas
 
-Gunakan token warna PRD bagian 4.6. Teks penting selalu disertai angka atau label. Sematkan nama aksesibel pada tiap ikon dan state toggle. Jaga keterbacaan saat kontras tinggi dan skala teks berubah. Gunakan font sistem Segoe UI Variable dan angka tabular bila tersedia. Saat animasi Windows mati, ubah geometri langsung, cukup fade 150 ms dan gunakan indikator kerja statis. Uji keyboard melalui Settings tanpa memasang hook keyboard global.
+Gunakan token warna PRD bagian 4.6. Teks penting selalu disertai angka atau label. Sematkan nama aksesibel pada tiap ikon dan state toggle. Jaga keterbacaan saat kontras tinggi dan skala teks berubah. Gunakan Geist dan JetBrains Mono dan angka tabular bila tersedia. Saat animasi Windows mati, ubah geometri langsung, cukup fade 150 ms dan gunakan indikator kerja statis. Uji keyboard melalui Settings tanpa memasang hook keyboard global.
 
 **Skenario review visual** gunakan judul sangat panjang, dua permintaan bersamaan, folder Unicode, perubahan monitor saat panel terbuka dan perubahan kuota dari 69 ke 90. Pastikan angka tidak bergeser, isi lama tidak menimpa isi baru dan aplikasi di bawah tetap menerima input.

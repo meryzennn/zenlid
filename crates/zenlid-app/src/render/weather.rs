@@ -326,6 +326,14 @@ impl Renderer {
         self.write([270.0, 153.0], 460.0, hint, (12.0, 500, ink), Middle);
     }
 
+    /// Width of the icon and the temperature in the closed notch.
+    pub(super) fn weather_width(&self, d: &Dashboard) -> f32 {
+        d.weather_closed(unix_now()).map_or(0.0, |f| {
+            let text = degrees(f.temperature, d.config.weather.unit == "f");
+            21.0 + self.fonts.measure(&text, 14.0, 600).ceil()
+        })
+    }
+
     pub(super) fn weather_compact(&self, d: &Dashboard, left: f32, width: f32) {
         let Some(f) = d.weather_closed(unix_now()) else {
             return;

@@ -3,16 +3,19 @@ use std::mem::size_of;
 use windows::{
     Win32::{
         Foundation::HWND,
+        System::LibraryLoader::GetModuleHandleW,
         UI::{
             HiDpi::GetSystemMetricsForDpi,
             Shell::{
                 NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
                 Shell_NotifyIconW,
             },
-            WindowsAndMessaging::{CreateIcon, DestroyIcon, HICON, SM_CXSMICON, WM_APP},
+            WindowsAndMessaging::{
+                DestroyIcon, HICON, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, SM_CXSMICON, WM_APP,
+            },
         },
     },
-    core::{Result, w},
+    core::{PCWSTR, Result, w},
 };
 
 /// `lParam` carries the mouse message, as in the original notification icon protocol.
@@ -27,15 +30,22 @@ fn data(hwnd: HWND) -> NOTIFYICONDATAW {
     }
 }
 
-/// An accent ring and dot, matching the activity ring in the notch.
+/// The Zenlid mark from the resources of this program.
 fn icon(dpi: u32) -> Result<HICON> {
-    // SAFETY: This only reads a system metric.
-    let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) }.max(16);
-    let color = zenlid_core::icons::mark(size as u32);
-    // Mask rows are padded to 16 bits. The color alpha decides transparency.
-    let mask = vec![0u8; ((size + 15) / 16 * 2 * size) as usize];
-    // SAFETY: Both buffers match the requested size and depth and outlive the call.
-    unsafe { CreateIcon(None, size, size, 1, 32, mask.as_ptr(), color.as_ptr()) }
+    // SAFETY: The module is this running program, and 1 is the ID of its only icon.
+    unsafe {
+        let size = GetSystemMetricsForDpi(SM_CXSMICON, dpi).max(16);
+        let module = GetModuleHandleW(None)?;
+        let handle = LoadImageW(
+            Some(module.into()),
+            PCWSTR(1 as _),
+            IMAGE_ICON,
+            size,
+            size,
+            LR_DEFAULTCOLOR,
+        )?;
+        Ok(HICON(handle.0))
+    }
 }
 
 /// Add the icon, or refresh it when Explorer still has it after a DPI change.

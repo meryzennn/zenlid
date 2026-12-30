@@ -406,6 +406,11 @@ impl Notch {
             self.mode.get(),
             hidden,
         ));
+        // Come back the way it left, unless a peek has already set the notch in motion.
+        if !hidden && self.animate.get() && !self.preview.fixed() && !self.motion.get().moving() {
+            self.motion.set(NotchMotion::emerge(self.mode.get()));
+            self.motion_time.set(Instant::now());
+        }
         if let Some(cell) = &self.dashboard {
             let mut d = cell.borrow_mut();
             d.cancel_motion();

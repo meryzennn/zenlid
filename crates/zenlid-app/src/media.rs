@@ -34,7 +34,10 @@ pub enum MediaCommand {
     Repeat,
     Seek(f64),
     Mute,
+    /// A step up or down, from the wheel.
     Volume(f32),
+    /// The exact volume, from the slider.
+    Level(f32),
     Cycle,
     Resume,
     Visible(bool),
@@ -535,10 +538,13 @@ impl Worker {
         let stream = self.sources.stream(self.selected);
         self.binding = stream.map(|s| s.key);
         self.state.peak = stream.map_or(0.0, |s| s.peak);
+        // What is heard comes first when an app has several streams.
         let levels = self
             .sources
-            .volume_target(self.selected)
-            .and_then(audio::Stream::levels);
+            .volume_targets(self.selected)
+            .filter_map(|stream| Some((stream.active, stream.levels()?)))
+            .max_by_key(|(active, _)| *active)
+            .map(|(_, levels)| levels);
         self.state.volume = levels.map(|v| v.0);
         self.state.muted = levels.is_some_and(|v| v.1);
         if self.selection.is_none() {
@@ -594,18 +600,21 @@ impl Worker {
                 self.sources.cycle(self.selected);
                 self.choose();
             }
-            MediaCommand::Mute | MediaCommand::Volume(_) => {
-                let Some(bound) = self.binding else { return };
-                let key = self.selected;
-                self.sources.scan_audio(&self.ignored);
-                self.choose();
-                if self.selected == key
-                    && let Some(stream) = self.sources.volume_target(key)
-                    && stream.key == bound
-                {
-                    stream.adjust(cmd);
+            MediaCommand::Mute | MediaCommand::Volume(_) | MediaCommand::Level(_) => {
+                let Some(level) = self.state.volume else {
+                    return;
+                };
+                let (level, muted) = match cmd {
+                    MediaCommand::Volume(step) => (level + step, self.state.muted),
+                    MediaCommand::Level(level) => (level, self.state.muted),
+                    _ => (level, !self.state.muted),
+                };
+                if level.is_finite() {
+                    for stream in self.sources.volume_targets(self.selected) {
+                        stream.set_levels(level, muted);
+                    }
+                    self.levels();
                 }
-                self.choose();
             }
             _ => {
                 if let Some(p) = self.sources.player(self.selected) {

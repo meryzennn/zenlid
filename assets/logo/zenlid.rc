@@ -1,0 +1,2 @@
+// rc.exe /fo zenlid.res zenlid.rc
+1 ICON "zenlid.ico"

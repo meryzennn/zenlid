@@ -22,6 +22,7 @@ use windows::Win32::{
 };
 use zenlid_core::{
     agents::Links,
+    chime::Tone,
     config::Config,
     lyrics::{Lyrics, Track},
     system::Sample,
@@ -31,7 +32,7 @@ use zenlid_core::{
 use zenlid_hook::{
     config, connection, links,
     pipe::{Listener, LiveChannel, LiveEvent},
-    sound::{self, Sound},
+    sound,
 };
 
 pub const DATA: u32 = WM_APP + 19;
@@ -41,8 +42,7 @@ pub enum Command {
     Resume,
     ClockChanged,
     Settings,
-    Sound,
-    Chime,
+    Sound(Tone),
     Visible(bool),
     Artwork(u32),
     Select(Option<String>, Option<i64>),
@@ -424,14 +424,9 @@ fn run(rx: Receiver<Command>, out: Publisher) {
                     out.post(Change::Error("Cannot open Zenlid Settings"));
                 }
             }
-            Command::Sound | Command::Chime => {
+            Command::Sound(tone) => {
                 if let Some(cfg) = &previous {
-                    let sound = if matches!(cmd, Command::Chime) {
-                        Sound::Timer
-                    } else {
-                        Sound::Alert(cfg.general.sound_file.clone())
-                    };
-                    sound::play(sound, cfg.general.sound_volume);
+                    sound::play(tone, &cfg.general);
                 }
             }
             Command::ClockChanged => {

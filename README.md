@@ -46,11 +46,13 @@ Hover over the notch to open it. Click the left side for Music and the right sid
 | **System** | Shows CPU, memory, GPU and disk with a graph of the last minute. |
 | **Weather** | Shows the forecast for a place that you choose. |
 
+Settings saves every change by itself. Close it with the red button, and drag its top edge to move it.
+
 In **Settings › Tabs**, drag the pages into the order you want. With the keyboard, select one and press Alt+Up or Alt+Down. Turning a page off also stops its background work.
 
 ### Music and lyrics
 
-Click the app name to switch players and drag the timeline to seek. Click the speaker to mute, or roll the wheel over it for the volume of that app. Unsupported controls are hidden or dimmed.
+Click the app name to switch players and drag the timeline to seek. Click the speaker to mute, or drag its slider for the volume of that app. In a browser this covers every tab, and the slider inside the player itself does not move. Unsupported controls are hidden or dimmed.
 
 Turn on **Show lyrics** in **Settings › Music** to follow the words below the player, or click the speech bubble on the Music page. This sends the title, artist, album and length of each song to [LRCLIB](https://lrclib.net). Click a line to jump to it. Choose 3 or 7 lines, and use **Lyrics timing** if the words run early or late. Lyrics without timestamps can be scrolled, but do not follow playback.
 
@@ -68,11 +70,11 @@ Weather needs a city, coordinates or Windows location from Settings. It then ask
 
 ### Alerts and sounds
 
-**Settings › Alerts** decides what may interrupt you: permission requests, finished or failed work, and usage limits. Set the **Volume** for alerts and the timer there. **Choose…** replaces the Windows alert sound with your own MP3, WAV or WMA file. Alerts play up to 10 seconds of it. The timer keeps its own tone. If the file is moved or cannot be played, you hear the Windows sound again.
+**Settings › Alerts** decides what may interrupt you: permission requests, finished or failed work, and usage limits. Set the **Volume** for alerts and the timer there. Zenlid has one sound for work that is finished and another for an agent that needs you; **Play** lets you hear both. You can also pick the Windows sound or **My file**, an MP3, WAV or WMA of your own. Alerts play up to 10 seconds of it. The timer keeps its own tone. If the file is moved or cannot be played, you hear the Zenlid sound.
 
 ### Size and appearance
 
-**Settings › Display** changes the size of the notch and its distance from the top. If the text is hard to read, raise **Size** to 110–125%. **Minimal notch** shrinks the closed notch while nothing plays, and **Date & time** hides its clock.
+**Settings › Display** changes the size of the notch and its distance from the top. If the text is hard to read, raise **Size** to 110–125%. **Minimal notch** shrinks the closed notch while nothing plays. **Show in the closed notch** picks what it contains: music, date and time, weather, and the agent with its limit.
 
 ### Connect your agents
 
@@ -116,7 +118,7 @@ Scroll over the compact demo card or the cards in **Agents** to cycle sessions i
 
 Clicking during a rotation selects the card whose text was visible when you pressed the mouse button. If both labels were hidden, the panel shows **Choose a session** instead. Releasing over a different control cancels the click.
 
-The notch follows the main display selected in Windows and shrinks to a clock and status when idle. With **Hide when maximized or full-screen** on, the notch stays for about a second after an app covers the screen, then slides away. Hold the pointer at the top center to reveal it without changing focus; move away to hide it again. The notch also hides after 5 minutes without playing music, active agents or alerts, and returns on new activity. Change the delay or turn it off with **Hide when idle** in Settings. Windows display power-off always hides the notch. Exclusive fullscreen may prevent the overlay from appearing. Pending notices stay queued when hidden.
+The notch follows the main display selected in Windows and shrinks to a clock and status when idle. With **Hide when maximized or full-screen** on, the notch stays for about a second after an app covers the screen, then slides away. It slides back when the screen is free. Hold the pointer at the top center to reveal it without changing focus; move away to hide it again. The notch also hides after 5 minutes without playing music, active agents or alerts, and returns on new activity. Change the delay or turn it off with **Hide when idle** in Settings. Windows display power-off always hides the notch. Exclusive fullscreen may prevent the overlay from appearing. Pending notices stay queued when hidden.
 
 After the PC wakes, the notch checks the main display again. It stays hidden if the display is still off. When it returns, it shows the oldest pending request or the compact notch; the last tab is still available when you reopen the panel.
 
@@ -195,4 +197,4 @@ See the [product specification](PRD-Zenlid.md), [architecture](docs/ARSITEKTUR.m
 
 ## License
 
-Zenlid is available under the [MIT License](LICENSE).
+Zenlid is available under the [MIT License](LICENSE). The bundled fonts, [Geist](assets/fonts/Geist-OFL.txt) and [JetBrains Mono](assets/fonts/JetBrainsMono-OFL.txt), are under the SIL Open Font License 1.1.

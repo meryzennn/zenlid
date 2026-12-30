@@ -52,7 +52,8 @@ pub enum Action {
 
 pub enum Outcome {
     Loaded(Box<Config>, io::Result<bool>, Option<ClaudeIcon>),
-    Saved(Box<Config>, Option<bool>),
+    /// The last part tells whether someone else had changed the file in the meantime.
+    Saved(Box<Config>, Option<bool>, bool),
     Inspected(Diagnostics),
     Agents(SetupStates),
     SetupChanged(Box<Config>, SetupStates, Setup),
@@ -109,7 +110,18 @@ impl Action {
                 } else {
                     None
                 };
-                if let Err(error) = config::save_if_unchanged(&previous, &draft) {
+                let mut merged = false;
+                let saved = config::save_if_unchanged(&previous, &draft).or_else(|error| {
+                    // The notch saves too, for example the length of a focus session.
+                    let latest = config::load()?;
+                    if latest == *previous {
+                        return Err(error);
+                    }
+                    *draft = Config::merged(&previous, &draft, &latest)?;
+                    merged = true;
+                    config::save_if_unchanged(&latest, &draft)
+                });
+                if let Err(error) = saved {
                     if let Some(was_enabled) = restore
                         && startup(Some(was_enabled)).is_err()
                     {
@@ -121,7 +133,7 @@ impl Action {
                 }
                 draft.recovered = false;
                 notify();
-                Ok(Outcome::Saved(draft, startup_change))
+                Ok(Outcome::Saved(draft, startup_change, merged))
             }
             Self::Inspect { cli, check_version } => Ok(Outcome::Inspected(Diagnostics::read(
                 cli.as_deref(),

@@ -10,14 +10,14 @@ use windows::{
         Foundation::{HWND, LPARAM, WPARAM},
         UI::{
             Controls::{EM_SETLIMITTEXT, TBM_SETPAGESIZE, TBM_SETPOS, TBM_SETRANGE},
-            Input::KeyboardAndMouse::{EnableWindow, SetFocus},
+            Input::KeyboardAndMouse::EnableWindow,
             WindowsAndMessaging::*,
         },
     },
     core::{HSTRING, Result, w},
 };
 use zenlid_core::{
-    config::{Config, Weather},
+    config::{Config, General, Weather},
     weather::{Place, valid_place},
 };
 use zenlid_hook::links::{SetupState, SetupStates};
@@ -38,8 +38,8 @@ pub const WEATHER: i32 = 19;
 pub const ABOUT: i32 = 20;
 pub const HEADING: i32 = 21;
 pub const MESSAGE: i32 = 22;
-pub const SAVE: i32 = 23;
-pub const RELOAD: i32 = 24;
+/// Windows sends this ID for Esc as well.
+pub const CLOSE: i32 = IDCANCEL.0;
 pub const STARTUP: i32 = 30;
 const FULLSCREEN: i32 = 31;
 const SOUNDS: i32 = 32;
@@ -102,11 +102,14 @@ pub const LAST_TAB: i32 = TAB + 5;
 const SOUND_NAME: i32 = 92;
 pub const SOUND_PLAY: i32 = 93;
 pub const SOUND_CHOOSE: i32 = 94;
-pub const SOUND_DEFAULT: i32 = 95;
+const SOUND_KIND: i32 = 95;
+pub const SOUND_FILE: i32 = SOUND_KIND + 101;
 const VOLUME: i32 = 96;
 const VOLUME_VALUE: i32 = 97;
 const LYRICS: i32 = 104;
 const CLOSED_LYRICS: i32 = 105;
+const NOTCH_MUSIC: i32 = 106;
+const NOTCH_AGENTS: i32 = 107;
 /// One status row per supported agent.
 const LINK_STATE: i32 = 120;
 const SETUP_STATE: i32 = 117;
@@ -148,10 +151,18 @@ const IDLE_DELAYS: [(u32, i32); 4] = [
 
 const UNITS: [(&str, i32); 2] = [("c", UNIT), ("f", UNIT + 100)];
 
+const ALERT_SOUNDS: [(&str, i32); 3] = [
+    ("zenlid", SOUND_KIND),
+    ("windows", SOUND_KIND + 100),
+    ("file", SOUND_FILE),
+];
+
 pub const SIZE: (i32, i32) = (652, 552);
 pub const SIDEBAR: i32 = 192;
 pub const PANE: [i32; 2] = [214, 418];
-pub const FOOTER: i32 = 494;
+pub const FOOTER: i32 = 510;
+/// The strip at the top that moves the window.
+pub const CAPTION: i32 = 40;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
@@ -201,7 +212,7 @@ const CONTROLS: &[Spec] = &[
     (0, SHELF, Button, [10, 330, 172, 30], "Shelf"),
     (0, SYSTEM, Button, [10, 362, 172, 30], "System"),
     (0, WEATHER, Button, [10, 394, 172, 30], "Weather"),
-    (0, ABOUT, Button, [10, 508, 172, 30], "About"),
+    (0, ABOUT, Button, [10, 516, 172, 30], "About"),
     (0, HEADING, Label, [214, 20, 418, 26], "General"),
 
     (GENERAL, SECTION, Label, section(64), "Startup"),
@@ -284,38 +295,44 @@ const CONTROLS: &[Spec] = &[
     (MORE, SECTION, Label, section(462), "Prompts, answers and permission decisions stay in the agent."),
 
     (ALERTS, SECTION, Label, section(64), "Agent activity"),
-    (ALERTS, PERMISSION, Toggle, row(82, 44), "Permission requested\nAnswer in the agent itself"),
-    (ALERTS, DONE, Toggle, row(126, 34), "Work completed"),
-    (ALERTS, 0, Label, [228, 168, 280, 20], "Minimum work time (seconds)"),
-    (ALERTS, MINIMUM, Edit, [530, 163, 88, 30], ""),
-    (ALERTS, FAILED, Toggle, row(196, 34), "Work failed"),
-    (ALERTS, SECTION, Label, section(236), "Usage limits"),
-    (ALERTS, LIMIT, Toggle, row(254, 34), "Limit threshold reached"),
-    (ALERTS, 0, Label, [228, 296, 250, 20], "Thresholds (% used, e.g. 70, 90)"),
-    (ALERTS, THRESHOLDS, Edit, [490, 291, 128, 30], ""),
-    (ALERTS, RESET, Toggle, row(324, 34), "Limit reset confirmed"),
-    (ALERTS, SECTION, Label, section(364), "Sound"),
-    (ALERTS, SOUNDS, Toggle, row(382, 34), "Play a sound with alerts and the timer"),
-    (ALERTS, 0, Label, [228, 422, 90, 20], "Volume"),
-    (ALERTS, VOLUME, Slider, [330, 420, 236, 24], "Volume"),
-    (ALERTS, VOLUME_VALUE, Value, [572, 422, 46, 20], ""),
-    (ALERTS, 0, Label, [228, 457, 84, 20], "Alert sound"),
-    (ALERTS, SOUND_NAME, Value, [314, 457, 110, 20], ""),
-    (ALERTS, SOUND_PLAY, Button, [434, 453, 48, 28], "Play"),
-    (ALERTS, SOUND_CHOOSE, Button, [486, 453, 70, 28], "Choose…"),
-    (ALERTS, SOUND_DEFAULT, Button, [560, 453, 58, 28], "Default"),
+    (ALERTS, PERMISSION, Toggle, row(82, 42), "Permission requested\nAnswer in the agent itself"),
+    (ALERTS, DONE, Toggle, row(124, 32), "Work completed"),
+    (ALERTS, 0, Label, [228, 164, 280, 20], "Minimum work time (seconds)"),
+    (ALERTS, MINIMUM, Edit, [530, 159, 88, 30], ""),
+    (ALERTS, FAILED, Toggle, row(192, 32), "Work failed"),
+    (ALERTS, SECTION, Label, section(230), "Usage limits"),
+    (ALERTS, LIMIT, Toggle, row(248, 32), "Limit threshold reached"),
+    (ALERTS, 0, Label, [228, 288, 250, 20], "Thresholds (% used, e.g. 70, 90)"),
+    (ALERTS, THRESHOLDS, Edit, [490, 283, 128, 30], ""),
+    (ALERTS, RESET, Toggle, row(316, 32), "Limit reset confirmed"),
+    (ALERTS, SECTION, Label, section(354), "Sound"),
+    (ALERTS, SOUNDS, Toggle, row(372, 32), "Play a sound with alerts and the timer"),
+    (ALERTS, 0, Label, [228, 409, 90, 20], "Volume"),
+    (ALERTS, VOLUME, Slider, [330, 407, 236, 24], "Volume"),
+    (ALERTS, VOLUME_VALUE, Value, [572, 409, 46, 20], ""),
+    (ALERTS, 0, Label, [228, 442, 150, 20], "Alert sound"),
+    (ALERTS, SOUND_KIND, Segment, [391, 439, 74, 26], "Zenlid"),
+    (ALERTS, SOUND_KIND + 100, Segment, [466, 439, 74, 26], "Windows"),
+    (ALERTS, SOUND_FILE, Segment, [541, 439, 74, 26], "My file"),
+    (ALERTS, SOUND_NAME, Value, [228, 477, 256, 20], ""),
+    (ALERTS, SOUND_PLAY, Button, [492, 473, 50, 28], "Play"),
+    (ALERTS, SOUND_CHOOSE, Button, [546, 473, 72, 28], "Choose…"),
 
-    (DISPLAY, SECTION, Label, section(64), "Notch"),
-    (DISPLAY, 0, Label, [228, 94, 280, 20], "Size (100–150%)"),
-    (DISPLAY, SCALE, Edit, [530, 89, 88, 30], ""),
-    (DISPLAY, 0, Label, [228, 138, 280, 20], "Distance from the top (0–120 DIP)"),
-    (DISPLAY, OFFSET, Edit, [530, 133, 88, 30], ""),
-    (DISPLAY, MINIMAL, Toggle, row(170, 48), "Minimal notch\nA smaller pill when nothing is playing"),
-    (DISPLAY, CLOCK, Toggle, row(218, 48), "Date & time\nThe clock and date in the closed notch"),
-    (DISPLAY, OUTLINE, Toggle, row(266, 48), "Contrast outline\nThin edge for dark wallpapers"),
-    (DISPLAY, SECTION, Label, section(322), "Notch screen"),
-    (DISPLAY, 0, Label, [228, 350, 244, 20], "Windows primary display"),
-    (DISPLAY, HINT, Label, [228, 374, 244, 64], "Centered on the primary display.\nPreview compares dark and light wallpapers."),
+    (DISPLAY, SECTION, Label, section(64), "Size and position"),
+    (DISPLAY, 0, Label, [228, 93, 280, 20], "Size (100–150%)"),
+    (DISPLAY, SCALE, Edit, [530, 88, 88, 30], ""),
+    (DISPLAY, 0, Label, [228, 135, 280, 20], "Distance from the top (0–120 DIP)"),
+    (DISPLAY, OFFSET, Edit, [530, 130, 88, 30], ""),
+    (DISPLAY, MINIMAL, Toggle, row(166, 42), "Minimal notch\nA smaller pill when nothing is playing"),
+    (DISPLAY, OUTLINE, Toggle, row(208, 42), "Contrast outline\nThin edge for dark wallpapers"),
+    (DISPLAY, SECTION, Label, section(258), "Show in the closed notch"),
+    (DISPLAY, NOTCH_MUSIC, Toggle, row(276, 36), "Music"),
+    (DISPLAY, CLOCK, Toggle, row(312, 36), "Date and time"),
+    (DISPLAY, CLOSED, Toggle, row(348, 36), "Weather"),
+    (DISPLAY, NOTCH_AGENTS, Toggle, row(384, 36), "Agent and its limit"),
+    (DISPLAY, SECTION, Label, section(428), "Screen"),
+    (DISPLAY, 0, Label, [228, 455, 244, 20], "Windows primary display"),
+    (DISPLAY, HINT, Label, [228, 475, 244, 18], "Shown on dark and light wallpapers"),
 
     (MUSIC, SECTION, Label, section(64), "Playback"),
     (MUSIC, AUDIO, Toggle, row(82, 42), "Show Music\nSee and control what Windows is playing"),
@@ -356,22 +373,21 @@ const CONTROLS: &[Spec] = &[
 
     (WEATHER, SECTION, Label, section(64), "Forecast"),
     (WEATHER, SHOW_WEATHER, Toggle, row(82, 48), "Show Weather\nSends the area below to Open-Meteo.com twice an hour"),
-    (WEATHER, CLOSED, Toggle, row(130, 38), "Show the temperature in the closed notch"),
-    (WEATHER, 0, Label, [228, 178, 158, 20], "Temperature"),
-    (WEATHER, UNIT, Segment, [391, 174, 112, 26], "Celsius"),
-    (WEATHER, UNIT + 100, Segment, [504, 174, 111, 26], "Fahrenheit"),
-    (WEATHER, SECTION, Label, section(220), "Location"),
-    (WEATHER, WINDOWS_PLACE, Toggle, row(238, 48), "Use Windows location\nWorks only if Windows lets desktop apps see it"),
-    (WEATHER, 0, Label, [228, 296, 100, 20], "City"),
-    (WEATHER, CITY, Edit, [330, 291, 288, 30], ""),
-    (WEATHER, 0, Label, [228, 337, 70, 20], "Latitude"),
-    (WEATHER, LATITUDE, Edit, [300, 332, 110, 30], ""),
-    (WEATHER, 0, Label, [432, 337, 76, 20], "Longitude"),
-    (WEATHER, LONGITUDE, Edit, [508, 332, 110, 30], ""),
-    (WEATHER, SECTION, Label, section(380), "Type a city to search on Open-Meteo.com"),
-    (WEATHER, RESULT, Button, [214, 401, 418, 27], ""),
-    (WEATHER, RESULT + 1, Button, [214, 431, 418, 27], ""),
-    (WEATHER, RESULT + 2, Button, [214, 461, 418, 27], ""),
+    (WEATHER, 0, Label, [228, 140, 158, 20], "Temperature"),
+    (WEATHER, UNIT, Segment, [391, 137, 112, 26], "Celsius"),
+    (WEATHER, UNIT + 100, Segment, [504, 137, 111, 26], "Fahrenheit"),
+    (WEATHER, SECTION, Label, section(182), "Location"),
+    (WEATHER, WINDOWS_PLACE, Toggle, row(200, 48), "Use Windows location\nWorks only if Windows lets desktop apps see it"),
+    (WEATHER, 0, Label, [228, 258, 100, 20], "City"),
+    (WEATHER, CITY, Edit, [330, 253, 288, 30], ""),
+    (WEATHER, 0, Label, [228, 299, 70, 20], "Latitude"),
+    (WEATHER, LATITUDE, Edit, [300, 294, 110, 30], ""),
+    (WEATHER, 0, Label, [432, 299, 76, 20], "Longitude"),
+    (WEATHER, LONGITUDE, Edit, [508, 294, 110, 30], ""),
+    (WEATHER, SECTION, Label, section(342), "Type a city to search on Open-Meteo.com"),
+    (WEATHER, RESULT, Button, [214, 363, 418, 27], ""),
+    (WEATHER, RESULT + 1, Button, [214, 393, 418, 27], ""),
+    (WEATHER, RESULT + 2, Button, [214, 423, 418, 27], ""),
 
     (ABOUT, SECTION, Label, section(64), "Application"),
     (ABOUT, 0, Label, [228, 95, 210, 20], "Zenlid for Windows"),
@@ -383,10 +399,10 @@ const CONTROLS: &[Spec] = &[
     (ABOUT, 0, Label, [228, 231, 390, 20], "Where the numbers come from"),
     (ABOUT, HINT, Label, [228, 257, 390, 56], "Claude Code supplies session events and usage limits. Token counts come from local logs. API cost estimates use Anthropic’s published rates."),
     (ABOUT, HINT, Label, [228, 319, 390, 62], "Windows supplies media controls and artwork. Lyrics by LRCLIB.net. Weather by Open-Meteo.com, licensed under CC BY 4.0. Zenlid does not send diagnostics automatically."),
+    (ABOUT, SECTION, Label, section(401), "Fonts: Geist and JetBrains Mono, under the SIL Open Font License."),
 
-    (0, MESSAGE, Label, [214, 502, 228, 44], "Loading settings…"),
-    (0, RELOAD, Button, [454, 510, 82, 32], "Reload"),
-    (0, SAVE, Button, [544, 510, 88, 32], "Save"),
+    (0, MESSAGE, Label, [220, 516, 406, 34], "Loading settings…"),
+    (0, CLOSE, Button, [12, 10, 22, 22], "Close"),
 ];
 
 type Group = (i32, i32, i32, &'static [i32]);
@@ -404,11 +420,12 @@ const GROUPS: &[Group] = &[
     (CLAUDE, 409, 457, &[]),
     (MORE, 82, 294, &[113, 143, 173, 203, 233, 263]),
     (MORE, 326, 451, &[]),
-    (ALERTS, 82, 230, &[126, 160, 196]),
-    (ALERTS, 254, 358, &[288, 324]),
-    (ALERTS, 382, 486, &[416, 448]),
-    (DISPLAY, 82, 314, &[126, 170, 218, 266]),
-    (DISPLAY, 342, 460, &[]),
+    (ALERTS, 82, 224, &[124, 156, 192]),
+    (ALERTS, 248, 348, &[280, 316]),
+    (ALERTS, 372, 504, &[404, 434, 470]),
+    (DISPLAY, 82, 250, &[124, 166, 208]),
+    (DISPLAY, 276, 420, &[312, 348, 384]),
+    (DISPLAY, 446, 504, &[]),
     (MUSIC, 82, 166, &[124]),
     (MUSIC, 192, 362, &[234, 276, 314]),
     (MUSIC, 388, 486, &[]),
@@ -417,12 +434,13 @@ const GROUPS: &[Group] = &[
     (SHELF, 82, 218, &[130, 170]),
     (SYSTEM, 82, 130, &[]),
     (ABOUT, 82, 187, &[]),
-    (WEATHER, 82, 208, &[130, 168]),
-    (WEATHER, 238, 368, &[286, 327]),
+    (WEATHER, 82, 170, &[130]),
+    (WEATHER, 200, 330, &[248, 288]),
     (ABOUT, 218, 389, &[]),
 ];
-const SEGMENTS: [(i32, [i32; 4]); 3] = [
-    (WEATHER, [388, 171, 230, 32]),
+const SEGMENTS: [(i32, [i32; 4]); 4] = [
+    (WEATHER, [388, 134, 230, 32]),
+    (ALERTS, [388, 436, 230, 32]),
     (GENERAL, [388, 210, 230, 32]),
     (AGENTS, [388, 417, 230, 32]),
 ];
@@ -503,7 +521,7 @@ impl Form {
                 ),
                 Segment => {
                     // The first option starts the group that arrow keys move within.
-                    let first = if matches!(id, METER | IDLE | UNIT) {
+                    let first = if matches!(id, METER | IDLE | UNIT | SOUND_KIND) {
                         WS_GROUP | WS_TABSTOP
                     } else {
                         WINDOW_STYLE::default()
@@ -615,8 +633,8 @@ impl Form {
         for (hwnd, _, id, kind, _) in self.widgets() {
             let enabled = match kind {
                 Label | Value | Readout => continue,
-                Button if (MORE..=ABOUT).contains(&id) => true,
-                Button if matches!(id, LOGS | RELEASES | GUIDE | RELOAD) => !busy,
+                Button if (MORE..=ABOUT).contains(&id) || id == CLOSE => true,
+                Button if matches!(id, LOGS | RELEASES | GUIDE) => !busy,
                 _ => !busy && writable && (id != STARTUP || startup_known),
             };
             // SAFETY: The live controls are owned by the window on this thread.
@@ -782,17 +800,32 @@ impl Form {
         self.set(VOLUME_VALUE, &format!("{}%", self.volume()));
     }
 
-    pub fn sound(&self) -> Option<String> {
-        self.sound.borrow().clone()
+    /// The sound settings on the page, for a trial before they are saved.
+    pub fn sound(&self, general: &mut General) {
+        general.sound_volume = self.volume();
+        general.sound_file.clone_from(&self.sound.borrow());
+        for (name, id) in ALERT_SOUNDS {
+            if self.checked(id) {
+                general.alert_sound = name.into();
+            }
+        }
     }
 
-    pub fn set_sound(&self, file: Option<String>) {
-        let name = file.as_deref().map(|file| {
+    pub fn has_sound_file(&self) -> bool {
+        self.sound.borrow().is_some()
+    }
+
+    pub fn show_sound(&self, general: &General) {
+        for (name, id) in ALERT_SOUNDS {
+            self.check(id, name == general.alert_sound);
+        }
+        let name = general.sound_file.as_deref().map(|file| {
             let name = Path::new(file).file_name();
             name.map_or(file.into(), |name| name.to_string_lossy())
         });
-        self.set(SOUND_NAME, name.as_deref().unwrap_or("Windows"));
-        self.sound.replace(file);
+        let name = name.as_deref().unwrap_or("No file chosen");
+        self.set(SOUND_NAME, name);
+        self.sound.replace(general.sound_file.clone());
     }
 
     /// Each feature has a switch on its own page and one on the Tabs page. Asking for the
@@ -907,17 +940,6 @@ impl Form {
         send(self.handle(id), BM_GETCHECK, 0, 0) == 1
     }
 
-    pub fn invalid(&self, (id, reason): Invalid) -> i32 {
-        let page = CONTROLS.iter().find(|c| c.1 == id).map_or(GENERAL, |c| c.0);
-        self.page(page);
-        self.set(MESSAGE, &reason);
-        // SAFETY: The failing field is visible and owned by this window.
-        unsafe {
-            let _ = SetFocus(Some(self.handle(id)));
-        }
-        page
-    }
-
     pub fn load(&self, cfg: &Config, startup: Option<bool>) {
         let notify = &cfg.claude.notify;
         let shown = |id: &str| !cfg.tabs.hidden.iter().any(|hidden| hidden == id);
@@ -927,6 +949,8 @@ impl Form {
             (SOUNDS, cfg.general.sounds),
             (MINIMAL, cfg.display.minimal),
             (CLOCK, cfg.display.clock),
+            (NOTCH_MUSIC, cfg.display.show_music),
+            (NOTCH_AGENTS, cfg.display.show_agents),
             (OUTLINE, cfg.display.outline),
             (SHOW_AGENTS, cfg.agents.enabled && shown("agents")),
             (ROTATE, cfg.agents.rotation == "auto"),
@@ -968,7 +992,7 @@ impl Form {
             cfg.general.sound_volume as isize,
         );
         self.show_volume();
-        self.set_sound(cfg.general.sound_file.clone());
+        self.show_sound(&cfg.general);
         for (id, value) in [
             (DWELL, cfg.agents.dwell_ms),
             (TRANSITION, cfg.agents.transition_ms),
@@ -1056,6 +1080,8 @@ impl Form {
         cfg.general.hide_in_fullscreen = self.checked(FULLSCREEN);
         cfg.display.minimal = self.checked(MINIMAL);
         cfg.display.clock = self.checked(CLOCK);
+        cfg.display.show_music = self.checked(NOTCH_MUSIC);
+        cfg.display.show_agents = self.checked(NOTCH_AGENTS);
         cfg.display.outline = self.checked(OUTLINE);
         cfg.general.hide_when_idle_minutes = IDLE_DELAYS
             .iter()
@@ -1063,8 +1089,7 @@ impl Form {
             .ok_or_else(|| (IDLE, "Choose when to hide the idle notch.".into()))?
             .0;
         cfg.general.sounds = self.checked(SOUNDS);
-        cfg.general.sound_volume = self.volume();
-        cfg.general.sound_file = self.sound();
+        self.sound(&mut cfg.general);
         // A tab can also be hidden by hand in the file. Leave that alone until it is turned on.
         let hidden = &original.tabs.hidden;
         let on = |id: &str, switch, before: bool| {

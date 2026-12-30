@@ -46,10 +46,12 @@ pub enum Icon {
     Pi,
     Restart,
     Bolt,
+    /// The closed eyes of the app's mark.
+    Zenlid,
 }
 
 /// Every icon, in the order of its discriminant.
-pub const ALL: [Icon; 42] = [
+pub const ALL: [Icon; 43] = [
     Icon::Agents,
     Icon::Music,
     Icon::Settings,
@@ -92,6 +94,7 @@ pub const ALL: [Icon; 42] = [
     Icon::Pi,
     Icon::Restart,
     Icon::Bolt,
+    Icon::Zenlid,
 ];
 
 #[derive(Clone, Copy)]
@@ -796,6 +799,12 @@ impl Icon {
                 Line(17.6, 7.5),
                 Line(13.3, 7.5),
             ]],
+            Self::Zenlid => &[&[
+                Move(10.4, 10.0),
+                Arc(2.0, 10.0, 4.6, 4.6, false),
+                Move(22.0, 10.0),
+                Arc(13.6, 10.0, 4.6, 4.6, false),
+            ]],
             Self::Timer => &[&[
                 Move(12.0, 7.0),
                 Arc(12.0, 22.0, 7.5, 7.5, false),
@@ -860,24 +869,6 @@ impl Icon {
             ]],
         }
     }
-}
-
-/// The accent ring and dot as straight-alpha BGRA rows for a square icon.
-#[must_use]
-pub fn mark(size: u32) -> Vec<u8> {
-    let scale = size as f32 / 16.0;
-    let center = (size as f32 - 1.0) / 2.0;
-    let mut pixels = Vec::with_capacity((size * size * 4) as usize);
-    for y in 0..size {
-        for x in 0..size {
-            let distance = (x as f32 - center).hypot(y as f32 - center);
-            let ring = scale - (distance - 6.0 * scale).abs();
-            let dot = 2.25 * scale - distance;
-            let alpha = (ring.max(dot) + 0.5).clamp(0.0, 1.0) * 255.0;
-            pixels.extend_from_slice(&[0x45, 0x9f, 0xff, alpha as u8]);
-        }
-    }
-    pixels
 }
 
 #[cfg(test)]

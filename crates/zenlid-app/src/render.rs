@@ -445,11 +445,11 @@ impl Renderer {
             composition.Commit()?;
             let brush = target.CreateSolidColorBrush(&color(WHITE), None)?;
             let text: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let own = r#type::Type::new()?;
             Ok(Self {
                 icons: icons::Icons::new(&target)?,
                 notch_outline: None,
                 spinner: spin::Spinner::new(&target)?,
-                fonts: r#type::Type::new()?,
                 target,
                 swap_chain,
                 _composition_target: composition_target,
@@ -459,17 +459,34 @@ impl Renderer {
                 pictures: Vec::new(),
                 contrast: Contrast::read(),
                 brush,
-                body: label_format(&text, 13.0, DWRITE_FONT_WEIGHT_NORMAL)?,
-                heading: label_format(&text, 20.0, DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
-                centered_body: centered_label_format(&text, 12.0, DWRITE_FONT_WEIGHT_NORMAL)?,
-                centered_heading: centered_label_format(&text, 16.0, DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
-                notice_heading: label_format(&text, 16.0, DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
-                notice_subtitle: label_format(&text, 12.0, DWRITE_FONT_WEIGHT_NORMAL)?,
+                body: label_format(&text, &own.fonts, 13.0, DWRITE_FONT_WEIGHT_NORMAL)?,
+                heading: label_format(&text, &own.fonts, 20.0, DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
+                centered_body: centered_label_format(
+                    &text,
+                    &own.fonts,
+                    12.0,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                )?,
+                centered_heading: centered_label_format(
+                    &text,
+                    &own.fonts,
+                    16.0,
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                )?,
+                notice_heading: label_format(
+                    &text,
+                    &own.fonts,
+                    16.0,
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                )?,
+                notice_subtitle: label_format(&text, &own.fonts, 12.0, DWRITE_FONT_WEIGHT_NORMAL)?,
                 notice_action: right_centered_label_format(
                     &text,
+                    &own.fonts,
                     13.0,
                     DWRITE_FONT_WEIGHT_SEMI_BOLD,
                 )?,
+                fonts: own,
                 dpi,
             })
         }
@@ -610,7 +627,6 @@ impl Renderer {
                 bind_back_buffer(&self.target, &self.swap_chain)?;
                 self.dpi = view.dpi;
             }
-            self.fonts.fit(view.dpi);
             self.target.SetDpi(view.dpi as f32, view.dpi as f32);
             self.target.BeginDraw();
             self.target.Clear(None);
@@ -1494,10 +1510,11 @@ impl Renderer {
 
 fn right_centered_label_format(
     factory: &IDWriteFactory,
+    fonts: &IDWriteFontCollection2,
     size: f32,
     weight: DWRITE_FONT_WEIGHT,
 ) -> Result<IDWriteTextFormat> {
-    let format = label_format(factory, size, weight)?;
+    let format = label_format(factory, fonts, size, weight)?;
     // SAFETY: The format is a live object created by this DirectWrite factory.
     unsafe {
         format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING)?;
@@ -1508,10 +1525,11 @@ fn right_centered_label_format(
 
 fn centered_label_format(
     factory: &IDWriteFactory,
+    fonts: &IDWriteFontCollection2,
     size: f32,
     weight: DWRITE_FONT_WEIGHT,
 ) -> Result<IDWriteTextFormat> {
-    let format = label_format(factory, size, weight)?;
+    let format = label_format(factory, fonts, size, weight)?;
     // SAFETY: The format is a live object created by this DirectWrite factory.
     unsafe {
         format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
@@ -1522,6 +1540,7 @@ fn centered_label_format(
 
 fn label_format(
     factory: &IDWriteFactory,
+    fonts: &IDWriteFontCollection2,
     size: f32,
     weight: DWRITE_FONT_WEIGHT,
 ) -> Result<IDWriteTextFormat> {
@@ -1529,12 +1548,8 @@ fn label_format(
     // options are valid for the calls. The format retains the trimming sign.
     unsafe {
         let format = factory.CreateTextFormat(
-            if size < 18.0 {
-                w!("Segoe UI Variable Text")
-            } else {
-                w!("Segoe UI Variable Display")
-            },
-            None,
+            w!("Geist"),
+            fonts,
             weight,
             DWRITE_FONT_STYLE_NORMAL,
             DWRITE_FONT_STRETCH_NORMAL,
@@ -1561,11 +1576,12 @@ fn long_labels_trim_without_wrapping_and_short_labels_fit() -> Result<()> {
     // input and writable metrics buffer remain live for their respective calls.
     unsafe {
         let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+        let own = r#type::Type::new()?;
         for (size, weight, width, height) in [
             (13.0, DWRITE_FONT_WEIGHT_NORMAL, 127.0, 21.0),
             (20.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, 386.0, 30.0),
         ] {
-            let format = label_format(&factory, size, weight)?;
+            let format = label_format(&factory, &own.fonts, size, weight)?;
             for (label, trimmed) in [
                 ("Midnight Signal", false),
                 (
@@ -1775,7 +1791,9 @@ pub(crate) fn panel_footer_top(mode: NotchMode) -> f32 {
 
 /// Fixed window and buffer size, with room for the spring to overshoot.
 pub fn canvas_size(dpi: u32) -> (i32, i32) {
-    let (width, height, margin) = notch_dimensions(NotchMode::Panel(MAX_PANEL_HEIGHT), dpi);
+    // The closed notch is wider than the panel, and the panel is taller.
+    let (width, ..) = notch_dimensions(NotchMode::Compact, dpi);
+    let (_, height, margin) = notch_dimensions(NotchMode::Panel(MAX_PANEL_HEIGHT), dpi);
     let shoulder = (SHOULDER * f64::from(dpi) / 96.0).round() as i32;
     (width + margin + 2 * shoulder, height + margin)
 }

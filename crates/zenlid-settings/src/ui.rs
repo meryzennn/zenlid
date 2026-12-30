@@ -22,7 +22,7 @@ use windows::{
                     GetOpenFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY,
                     OFN_NOCHANGEDIR, OPENFILENAMEW,
                 },
-                ICC_BAR_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx,
+                ICC_BAR_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx, TB_ENDTRACK,
             },
             HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext},
             Input::KeyboardAndMouse::{GetFocus, SetFocus, VK_RETURN},
@@ -32,13 +32,14 @@ use windows::{
     core::{Error, HSTRING, PCWSTR, PWSTR, Result, w},
 };
 use zenlid_core::{
-    config::Config,
+    chime::Tone,
+    config::{Config, General},
     weather::{Place, SEARCH_HOST, places, search_path},
 };
 use zenlid_hook::{
     http,
     links::{Setup, SetupState},
-    sound::{self, Sound},
+    sound,
 };
 
 const CLASS: PCWSTR = w!("Zenlid.Settings");
@@ -48,6 +49,7 @@ const LAYOUT: u32 = WM_APP + 2;
 const FOUND: u32 = WM_APP + 3;
 /// A tab row moves. The low word is its ID, the high word is one of the following.
 const MOVE_TAB: u32 = WM_APP + 4;
+const SAVED: u32 = WM_APP + 5;
 const TAB_DRAGGED: usize = 0;
 const TAB_DROPPED: usize = 1;
 const TAB_UP: usize = 2;
@@ -55,8 +57,13 @@ const TAB_DOWN: usize = 3;
 const SEARCH_TIMER: usize = 1;
 const PAGE_TIMER: usize = 2;
 const TAB_TIMER: usize = 3;
+const SAVE_TIMER: usize = 4;
 const FRAME_MS: u32 = 10;
 const SEARCH_DELAY_MS: u32 = 300;
+/// A click settles at once, a number may still get another digit.
+const CLICK_DELAY_MS: u32 = 120;
+const TYPING_DELAY_MS: u32 = 800;
+const HINT: &str = "Changes save automatically.";
 
 // State never leaves the owning GUI thread. Native control callbacks can be reentrant.
 thread_local! { static UI: RefCell<Option<Settings>> = const { RefCell::new(None) }; }
@@ -71,6 +78,12 @@ struct Settings {
     current: Option<Box<Config>>,
     startup: Option<bool>,
     pending: Option<Receiver<io::Result<Outcome>>>,
+    /// A save runs beside everything else, so the controls stay usable.
+    saving: Option<Receiver<io::Result<Outcome>>>,
+    /// Whether the message explains why something is not saved.
+    unsaved: bool,
+    closing: bool,
+    trial: Tone,
     /// The latest city search. A newer one replaces it.
     search: Option<Receiver<Option<Vec<Place>>>>,
     places: Vec<Place>,
@@ -121,6 +134,7 @@ impl Settings {
         }
         if self.held.is_none() {
             self.form.stack_tabs(None);
+            self.touch(CLICK_DELAY_MS);
         }
         if !self.animate(TAB_TIMER) {
             self.form.settle_tabs(self.held, true);
@@ -150,37 +164,167 @@ impl Settings {
         };
         // SAFETY: The sized structure, its static strings and the path buffer live through
         // the modal dialog, which terminates the path.
-        if unsafe { GetOpenFileNameW(&mut dialog) }.as_bool() {
+        let chosen = unsafe { GetOpenFileNameW(&mut dialog) }.as_bool();
+        let mut general = self.sound();
+        if chosen {
             let len = path.iter().position(|unit| *unit == 0).unwrap_or_default();
-            self.form
-                .set_sound(Some(String::from_utf16_lossy(&path[..len])));
+            general.sound_file = Some(String::from_utf16_lossy(&path[..len]));
+            general.alert_sound = "file".into();
             self.form
                 .set(form::MESSAGE, "Alerts play up to 10 seconds of this file.");
+        } else if general.sound_file.is_none() {
+            general.alert_sound = "zenlid".into();
         }
+        self.form.show_sound(&general);
+        self.touch(CLICK_DELAY_MS);
     }
 
-    fn start(&mut self, action: Action, progress: &str) {
+    fn sound(&self) -> General {
+        let mut general = General::default();
+        self.form.sound(&mut general);
+        general
+    }
+
+    /// Plays both of Zenlid's sounds in turn. The other choices have only one.
+    fn try_sound(&mut self) {
+        let general = self.sound();
+        let zenlid = general.alert_sound == "zenlid";
+        if zenlid {
+            self.form.set(
+                form::MESSAGE,
+                if self.trial == Tone::Attention {
+                    "This plays when an agent needs you."
+                } else {
+                    "This plays when work is finished."
+                },
+            );
+        }
+        sound::play(self.trial, &general);
+        self.trial = if zenlid && self.trial == Tone::Attention {
+            Tone::Done
+        } else {
+            Tone::Attention
+        };
+    }
+
+    fn volume(&mut self, released: bool) {
+        self.form.show_volume();
+        sound::set_volume(self.form.volume());
+        if released && !sound::playing() {
+            sound::play(Tone::Done, &self.sound());
+        }
+        self.touch(CLICK_DELAY_MS);
+    }
+
+    fn run(&self, action: Action, done: u32) -> io::Result<Receiver<io::Result<Outcome>>> {
         let (tx, rx) = mpsc::sync_channel(1);
         let window = self.hwnd.0 as usize;
-        let worker = thread::Builder::new()
+        thread::Builder::new()
             .name("settings-io".into())
             .spawn(move || {
                 if tx.send(action.execute()).is_ok() {
                     // SAFETY: No data or pointers cross this message. Close waits for the pending reply.
                     unsafe {
-                        let _ =
-                            PostMessageW(Some(HWND(window as _)), COMPLETED, WPARAM(0), LPARAM(0));
+                        let _ = PostMessageW(Some(HWND(window as _)), done, WPARAM(0), LPARAM(0));
                     }
                 }
-            });
-        match worker {
-            Ok(_) => {
+            })?;
+        Ok(rx)
+    }
+
+    fn start(&mut self, action: Action, progress: &str) {
+        match self.run(action, COMPLETED) {
+            Ok(rx) => {
                 self.pending = Some(rx);
                 self.form
                     .enable(self.writable(), self.startup.is_some(), true);
                 self.form.set(form::MESSAGE, progress);
             }
             Err(error) => self.error(&error),
+        }
+    }
+
+    /// Saves a little later, so that one word or one drag is one save.
+    fn touch(&self, delay: u32) {
+        // SAFETY: This timer posts to our live window and has no callback.
+        unsafe {
+            SetTimer(Some(self.hwnd), SAVE_TIMER, delay, None);
+        }
+    }
+
+    fn save(&mut self) {
+        // SAFETY: This timer belongs to the live Settings window on this thread.
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), SAVE_TIMER);
+        }
+        if self.pending.is_some() || self.saving.is_some() {
+            return self.touch(CLICK_DELAY_MS);
+        }
+        let Some(original) = self.current.clone().filter(|cfg| !cfg.read_only()) else {
+            return self.finish();
+        };
+        let startup_change = self.form.startup_change(self.startup);
+        match self.form.draft(&original, self.startup) {
+            Err((_, reason)) => {
+                let question = format!("{reason}\n\nClose without saving this value?");
+                if self.closing && self.confirm(&question) {
+                    return self.finish();
+                }
+                self.closing = false;
+                self.unsaved = true;
+                self.form
+                    .set(form::MESSAGE, &format!("Not saved. {reason}"));
+            }
+            Ok(draft) if draft == *original && startup_change.is_none() => {
+                if std::mem::take(&mut self.unsaved) {
+                    self.form.set(form::MESSAGE, HINT);
+                }
+                self.finish();
+            }
+            Ok(draft) => {
+                let action = Action::Save {
+                    previous: original,
+                    draft: Box::new(draft),
+                    startup_change,
+                };
+                match self.run(action, SAVED) {
+                    Ok(rx) => self.saving = Some(rx),
+                    Err(error) => self.error(&error),
+                }
+            }
+        }
+    }
+
+    fn saved(&mut self) {
+        let Some(result) = self.saving.as_ref().and_then(|rx| rx.try_recv().ok()) else {
+            return;
+        };
+        self.saving = None;
+        match result {
+            Ok(outcome) => {
+                self.outcome(outcome);
+                // Something may have changed again in the meantime.
+                if self.closing {
+                    self.save();
+                }
+            }
+            Err(error) => {
+                self.closing = false;
+                self.error(&error);
+                // Show what is really in effect, together with the reason.
+                let reason = actions::clean(&error.to_string());
+                self.unsaved = true;
+                self.start(Action::Load, &reason);
+            }
+        }
+    }
+
+    fn finish(&self) {
+        if self.closing {
+            // SAFETY: This is our top-level window on its creating thread, with no operation pending.
+            unsafe {
+                let _ = DestroyWindow(self.hwnd);
+            }
         }
     }
 
@@ -201,7 +345,7 @@ impl Settings {
                 Action::Inspect { cli, check_version },
                 "Checking Claude Code…",
             ),
-            Err(invalid) => self.page = self.form.invalid(invalid),
+            Err((_, reason)) => self.form.set(form::MESSAGE, &reason),
         }
     }
 
@@ -217,7 +361,18 @@ impl Settings {
         self.pending = None;
         match result {
             Err(error) => self.error(&error),
-            Ok(Outcome::Loaded(cfg, startup, icon)) => {
+            Ok(outcome) => self.outcome(outcome),
+        }
+        self.form.enable(
+            self.writable(),
+            self.startup.is_some(),
+            self.pending.is_some(),
+        );
+    }
+
+    fn outcome(&mut self, outcome: Outcome) {
+        match outcome {
+            Outcome::Loaded(cfg, startup, icon) => {
                 skin::set_claude_icon(self.form.handle(form::CLAUDE), icon);
                 self.startup = startup.as_ref().ok().copied();
                 self.form.load(&cfg, self.startup);
@@ -233,11 +388,8 @@ impl Settings {
                     );
                 } else if let Err(error) = startup {
                     self.error(&error);
-                } else {
-                    self.form.set(
-                        form::MESSAGE,
-                        "Save applies changes to the notch without restarting.",
-                    );
+                } else if !std::mem::take(&mut self.unsaved) {
+                    self.form.set(form::MESSAGE, HINT);
                 }
                 self.form.setup(&cfg);
                 self.current = Some(cfg);
@@ -247,26 +399,34 @@ impl Settings {
                     self.inspect_agents();
                 }
             }
-            Ok(Outcome::Saved(cfg, startup)) => {
+            Outcome::Saved(cfg, startup, merged) => {
                 self.startup = startup.or(self.startup);
-                let reconnect = self.current.as_ref().is_some_and(|old| {
-                    old.claude.statusline_fallback != cfg.claude.statusline_fallback
-                });
+                self.unsaved = false;
+                if merged {
+                    self.form.load(&cfg, self.startup);
+                }
+                let changed = |part: fn(&Config) -> (bool, Option<&str>)| {
+                    let old = self.current.as_deref();
+                    old.is_some_and(|old| part(old) != part(&cfg))
+                };
+                let reconnect = changed(|cfg| (cfg.claude.statusline_fallback, None));
+                let moved = changed(|cfg| (false, cfg.claude.cli_path.as_deref()));
+                let agents = changed(|cfg| (cfg.agents.enabled, None));
                 self.current = Some(cfg);
                 if reconnect {
                     self.form.set(
                         form::MESSAGE,
                         "Saved. Open Agent setup and scan again to update the status line.",
                     );
-                } else if self.page == form::CLAUDE {
+                } else if moved && self.page == form::CLAUDE && self.pending.is_none() {
                     self.inspect(false);
-                } else if self.page == form::MORE {
+                } else if agents && self.page == form::MORE && self.pending.is_none() {
                     self.inspect_agents();
                 } else {
-                    self.form.set(form::MESSAGE, "Settings saved.");
+                    self.form.set(form::MESSAGE, "Saved.");
                 }
             }
-            Ok(Outcome::Inspected(info)) => {
+            Outcome::Inspected(info) => {
                 self.form.set(form::PATH, &info.path);
                 self.form
                     .set(form::VERSION, &format!("Version: {}", info.version));
@@ -281,11 +441,11 @@ impl Settings {
                     },
                 );
             }
-            Ok(Outcome::Agents(states)) => {
+            Outcome::Agents(states) => {
                 self.form.links(states);
                 self.form.set(form::MESSAGE, "Agent status checked.");
             }
-            Ok(Outcome::SetupChanged(cfg, states, mode)) => {
+            Outcome::SetupChanged(cfg, states, mode) => {
                 self.form.setup(&cfg);
                 self.form.links(states);
                 self.current = Some(cfg);
@@ -300,13 +460,8 @@ impl Settings {
                 };
                 self.form.set(form::MESSAGE, message);
             }
-            Ok(Outcome::Opened) => self.form.set(form::MESSAGE, "Opened in Windows."),
+            Outcome::Opened => self.form.set(form::MESSAGE, "Opened in Windows."),
         }
-        self.form.enable(
-            self.writable(),
-            self.startup.is_some(),
-            self.pending.is_some(),
-        );
     }
 
     fn show_places(&mut self, places: Vec<Place>) {
@@ -318,7 +473,7 @@ impl Settings {
         self.search = None;
         self.show_places(Vec::new());
         let Some(query) = self.form.query() else {
-            return;
+            return self.touch(CLICK_DELAY_MS);
         };
         let (tx, rx) = mpsc::sync_channel(1);
         let window = self.hwnd.0 as usize;
@@ -365,31 +520,15 @@ impl Settings {
         }
     }
 
-    fn discard(&self) -> bool {
-        let Some(original) = self.current.as_deref().filter(|cfg| !cfg.read_only()) else {
-            return true;
-        };
-        (self.form.startup_change(self.startup).is_none()
-            && self
-                .form
-                .draft(original, self.startup)
-                .is_ok_and(|draft| &draft == original))
-            || self.confirm("Discard unsaved changes?")
-    }
-
     fn command(&mut self, id: i32) {
+        if id == form::CLOSE {
+            self.closing = true;
+            return self.save();
+        }
         if self.pending.is_some() {
             return;
         }
         match id {
-            id if id == IDCANCEL.0 => {
-                if self.discard() {
-                    // SAFETY: This is our top-level window on its creating thread, with no operation pending.
-                    unsafe {
-                        let _ = DestroyWindow(self.hwnd);
-                    }
-                }
-            }
             form::MORE..=form::ABOUT => {
                 let leaving = matches!(self.page, form::CLAUDE | form::MORE) && id != self.page;
                 if self.page != id {
@@ -402,10 +541,7 @@ impl Settings {
                     } else if id == form::MORE {
                         self.inspect_agents();
                     } else if leaving {
-                        self.form.set(
-                            form::MESSAGE,
-                            "Save applies changes to the notch without restarting.",
-                        );
+                        self.form.set(form::MESSAGE, HINT);
                     }
                 }
             }
@@ -414,10 +550,7 @@ impl Settings {
                     self.form.choose(Some(place.clone()));
                     self.form.prefer_city();
                     self.show_places(Vec::new());
-                    self.form.set(
-                        form::MESSAGE,
-                        "Save applies changes to the notch without restarting.",
-                    );
+                    self.touch(CLICK_DELAY_MS);
                 }
             }
             form::SETUP_AGENTS | form::REMOVE_AGENT_HOOKS if self.writable() => {
@@ -434,39 +567,16 @@ impl Settings {
                     self.start(Action::Setup(cfg.clone(), Setup::Enable), "Setting up agents…");
                 }
             }
-            form::SOUND_CHOOSE if self.writable() => self.choose_sound(),
-            form::SOUND_DEFAULT => self.form.set_sound(None),
-            form::SOUND_PLAY => {
-                sound::play(Sound::Alert(self.form.sound()), self.form.volume());
-            }
-            form::RELOAD if self.discard() => self.start(Action::Load, "Reloading settings…"),
+            form::SOUND_CHOOSE => self.choose_sound(),
+            form::SOUND_FILE if !self.form.has_sound_file() => self.choose_sound(),
+            form::SOUND_PLAY => self.try_sound(),
             form::LOGS => self.start(Action::OpenLogs, "Opening logs…"),
             form::RELEASES => self.start(Action::Releases, "Opening GitHub…"),
             form::GUIDE => self.start(Action::InstallGuide, "Opening the Claude Code guide…"),
             form::CHECK if self.writable() => self.inspect(true),
-            form::SAVE if self.writable() => {
-                let Some(original) = self.current.as_deref() else {
-                    return;
-                };
-                let draft = match self.form.draft(original, self.startup) {
-                    Ok(draft) => draft,
-                    Err(invalid) => {
-                        self.page = self.form.invalid(invalid);
-                        return;
-                    }
-                };
-                let startup_change = self.form.startup_change(self.startup);
-                self.start(
-                    Action::Save {
-                        previous: Box::new(original.clone()),
-                        draft: Box::new(draft),
-                        startup_change,
-                    },
-                    "Saving settings…",
-                );
-            }
             _ => {
                 self.form.mirror(id);
+                self.touch(CLICK_DELAY_MS);
                 if id == form::OUTLINE {
                     // SAFETY: The parent window is live on this UI thread.
                     unsafe {
@@ -518,16 +628,34 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                 }
                 let _ = PostMessageW(Some(hwnd), LAYOUT, WPARAM(0), LPARAM(0));
             }
+            WM_NCCALCSIZE if w.0 != 0 => {
+                // The page fills the whole window, so there is no title bar above it.
+                return LRESULT(0);
+            }
+            WM_NCACTIVATE => return DefWindowProcW(hwnd, msg, w, LPARAM(-1)),
+            WM_NCHITTEST => {
+                let mut at = RECT::default();
+                let _ = GetWindowRect(hwnd, &mut at);
+                let y = i32::from((l.0 >> 16) as i16) - at.top;
+                let caption = y < skin::px(form::CAPTION);
+                return LRESULT(if caption { HTCAPTION } else { HTCLIENT } as isize);
+            }
             WM_COMMAND if matches!((w.0 >> 16) as u32, EN_SETFOCUS | EN_KILLFOCUS) => {
                 skin::field_focus(hwnd);
+                if (w.0 >> 16) as u32 == EN_KILLFOCUS {
+                    SetTimer(Some(hwnd), SAVE_TIMER, CLICK_DELAY_MS, None);
+                }
             }
             WM_COMMAND
                 if (w.0 >> 16) as u32 == EN_CHANGE && (w.0 & 0xffff) as i32 == form::CITY =>
             {
                 SetTimer(Some(hwnd), SEARCH_TIMER, SEARCH_DELAY_MS, None);
             }
+            WM_COMMAND if (w.0 >> 16) as u32 == EN_CHANGE => {
+                SetTimer(Some(hwnd), SAVE_TIMER, TYPING_DELAY_MS, None);
+            }
             WM_COMMAND if w.0 >> 16 != BN_CLICKED as usize => return LRESULT(0),
-            WM_COMMAND | WM_CLOSE | WM_TIMER | WM_HSCROLL | COMPLETED | LAYOUT | FOUND
+            WM_COMMAND | WM_CLOSE | WM_TIMER | WM_HSCROLL | COMPLETED | LAYOUT | FOUND | SAVED
             | MOVE_TAB => {
                 if msg == WM_TIMER && w.0 == SEARCH_TIMER {
                     let _ = KillTimer(Some(hwnd), SEARCH_TIMER);
@@ -541,16 +669,18 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                         COMPLETED => ui.completed(),
                         WM_TIMER if w.0 == PAGE_TIMER => ui.page_frame(),
                         WM_TIMER if w.0 == TAB_TIMER => ui.tab_frame(),
+                        WM_TIMER if w.0 == SAVE_TIMER => ui.save(),
                         WM_TIMER => ui.find_city(),
+                        SAVED => ui.saved(),
                         FOUND => ui.found_city(),
-                        WM_HSCROLL => ui.form.show_volume(),
+                        WM_HSCROLL => ui.volume((w.0 & 0xffff) as u32 == TB_ENDTRACK),
                         MOVE_TAB => ui.move_tab((w.0 & 0xffff) as i32, w.0 >> 16, l.0 as i32),
                         LAYOUT => {
                             if let Err(error) = ui.fonts.layout(hwnd, &ui.form, false) {
                                 ui.form.set(form::MESSAGE, &error.to_string());
                             }
                         }
-                        WM_CLOSE => ui.command(IDCANCEL.0),
+                        WM_CLOSE => ui.command(form::CLOSE),
                         _ => ui.command((w.0 & 0xffff) as i32),
                     }
                 });
@@ -610,6 +740,7 @@ pub fn run() -> Result<()> {
         // A click needs no focus frame. The first Tab press brings it back.
         let hide = UIS_SET | UISF_HIDEFOCUS << 16;
         SendMessageW(hwnd, WM_CHANGEUISTATE, Some(WPARAM(hide as usize)), None);
+        skin::load_font()?;
         let form = Form::new(hwnd)?;
         let mut fonts = skin::Fonts::default();
         fonts.layout(hwnd, &form, true)?;
@@ -623,6 +754,10 @@ pub fn run() -> Result<()> {
             current: None,
             startup: None,
             pending: None,
+            saving: None,
+            unsaved: false,
+            closing: false,
+            trial: Tone::Attention,
             search: None,
             held: None,
             places: Vec::new(),
@@ -655,9 +790,8 @@ pub fn run() -> Result<()> {
                     id,
                     form::MORE
                         ..=form::ABOUT
-                            | form::SOUND_PLAY..=form::SOUND_DEFAULT
-                            | form::SAVE
-                            | form::RELOAD
+                            | form::SOUND_PLAY..=form::SOUND_CHOOSE
+                            | form::CLOSE
                             | form::SETUP_AGENTS
                             | form::REMOVE_AGENT_HOOKS
                             | form::CHECK

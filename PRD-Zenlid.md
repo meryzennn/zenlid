@@ -125,8 +125,8 @@ Tabel memakai DIP pada grid desain. Tampilan live pada setelan ukuran 100% memak
 | Kondisi | Lebar | Tinggi | Radius sudut bawah |
 | --- | --- | --- | --- |
 | Tersembunyi | 0 | 0 | 0 |
-| Tertutup | 244 saat tidak ada pemutar atau sesi aktif; 500 saat aktif ([K38](docs/KEPUTUSAN.md)) | 32 | 14 |
-| Tertutup, **Minimal notch** | 136 saat tidak ada musik atau timer | 28 | 12 |
+| Tertutup | 276 saat tidak ada pemutar atau sesi aktif; 600 saat aktif ([K44](docs/KEPUTUSAN.md)) | 38 | 16 |
+| Tertutup, **Minimal notch** | 140 saat tidak ada musik atau timer | 34 | 14 |
 | Kabar | 480 | 72, atau lebih kalau perintahnya panjang | 22 |
 | Terbuka | 540 | Ikut isi, maksimal 420 | 22 |
 
@@ -244,7 +244,7 @@ Gunakan `Review in Codex` atau `Review in Claude` sesuai sumber yang terverifika
 | `critical` | `#FF5A4F` |
 
 - Limit: di bawah 70% putih, 70 sampai 89% `accent`, 90% ke atas `critical`. Selalu disertai angka, jadi tidak bergantung pada warna saja.
-- Huruf Segoe UI Variable. Ukuran 12, 13, 16. Angka memakai lebar tetap supaya tidak bergoyang.
+- Geist untuk teks, JetBrains Mono untuk jam, persen dan durasi supaya angka tidak bergoyang. Ukuran 12, 13, 16.
 - Cincin Zenlid: lingkaran abu dengan busur `accent` seperempat putaran dan titik di tengah.
 
 ### 4.7 Animasi
@@ -596,20 +596,20 @@ OCR layar, hitung cepat dan kurs, terjemahan, Google Calendar, pengingat minum, 
 
 ## 7. Pengaturan
 
-`zenlid-settings.exe` dibuka dari ikon gir, ikon tray, atau menu klik kanan. Tata letaknya daftar halaman di kiri dan kartu di kanan. Jendela muncul dari tengah dan isi halaman naik sedikit sambil memudar masuk; keduanya menghormati preferensi animasi Windows. Jam notch tertutup tetap tepat di tengah, dengan bobot lebih tebal; jam pada header hover mengikuti pusat area isi. Perubahan disimpan ke `config.json` dan langsung berlaku di notch tanpa restart.
+`zenlid-settings.exe` dibuka dari ikon gir, ikon tray, atau menu klik kanan. Tata letaknya daftar halaman di kiri dan kartu di kanan. Jendela muncul dari tengah dan isi halaman naik sedikit sambil memudar masuk; keduanya menghormati preferensi animasi Windows. Jam notch tertutup tetap tepat di tengah, dengan bobot lebih tebal; jam pada header hover mengikuti pusat area isi. Setiap perubahan disimpan otomatis ke `config.json` dan langsung berlaku di notch tanpa restart; nilai yang tidak sah dijelaskan dan tidak disimpan. Jika notch menyimpan setelan lain pada saat yang sama, keduanya digabung. Jendela tidak punya bilah judul: tombol tutup merah ada di kiri atas dan bagian atas jendela bisa diseret.
 
 | Halaman | Isi | Versi |
 | --- | --- | --- |
 | General | Jalan saat Windows nyala, sembunyi saat aplikasi dimaksimalkan atau layar penuh, bahasa | v0.1 |
-| Alerts | Kabar yang aktif, ambang limit, bunyi, volume, dan file bunyi sendiri | v0.1 |
+| Alerts | Kabar yang aktif, ambang limit, bunyi (Zenlid, Windows atau file sendiri), dan volume | v0.1 |
 | Agents | Daftar host, status sambungan dan meter per host, pilihan meter ringkas global, pin dan kecepatan rotasi | v0.1 bertahap |
 | Agent setup | Persetujuan setup bersama, pemeriksaan ulang, status per host, hapus hook Zenlid | v0.1 |
 | Claude Code | Status hook, diagnostik, path CLI dan status line cadangan | v0.1 |
-| Display | Monitor, ukuran, jarak dari atas, outline kontras | v0.1 |
+| Display | Ukuran, jarak dari atas, outline kontras, isi notch tertutup (Music, tanggal dan jam, cuaca, agen) | v0.1 |
 | Appearance | Gaya notch atau pil, tema, warna aksen | v1.0 |
 | Tabs | Urutan lewat seret atau Alt+Up/Alt+Down, dan tab yang disembunyikan | v0.5 |
 | Music and lyrics | App yang diabaikan (v0.1), jumlah baris lirik, dan lirik di notch tertutup (v0.5) | v0.1 dan v0.5 |
-| Weather | Lokasi, satuan, tampil di notch tertutup | v0.5 |
+| Weather | Lokasi dan satuan | v0.5 |
 | Prayer times | Lokasi, metode, pengingat | v1.0 |
 | Timer | Durasi fokus dan istirahat, jumlah sesi, mulai otomatis, bunyi | v0.5 |
 | Shelf and clipboard | Hapus setelah diseret, isi maksimal. Clipboard menyusul di v1.0 | v0.5 |
@@ -629,7 +629,7 @@ Contoh `config.json` lintas versi. [USUL] Lirik daring awalnya mati sampai pengg
     "respect_reduced_motion": true, "show_project_names": false,
     "providers": { "codex": false, "antigravity": false, "gemini_cli": false, "copilot_cli": false }
   },
-  "general": { "start_with_windows": true, "hide_in_fullscreen": true, "hide_when_idle_minutes": 5, "sounds": true, "sound_volume": 100, "sound_file": null, "language": "en" },
+  "general": { "start_with_windows": true, "hide_in_fullscreen": true, "hide_when_idle_minutes": 5, "sounds": true, "sound_volume": 100, "alert_sound": "zenlid", "sound_file": null, "language": "en" },
   "display": { "monitor": "primary", "scale": 125, "offset_top": 0, "style": "notch", "outline": true },
   "claude": {
     "enabled": true,

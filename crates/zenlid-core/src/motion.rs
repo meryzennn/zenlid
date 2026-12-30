@@ -33,6 +33,14 @@ impl NotchMotion {
         }
     }
 
+    /// Starts at the edge of the screen, where `tuck` ends, and grows into the mode.
+    pub fn emerge(mode: NotchMode) -> Self {
+        let mut motion = Self::new(mode);
+        let [width, _, radius] = motion.position;
+        motion.position = [width * TUCKED_WIDTH, TUCKED_HEIGHT, radius];
+        motion
+    }
+
     pub fn retarget(&mut self, mode: NotchMode) {
         self.aim(mode.shape());
     }
@@ -189,13 +197,23 @@ mod tests {
         let mut back = motion;
         back.retarget(NotchMode::Compact);
         back.advance(Duration::from_secs(1));
-        assert!(!back.tucking() && back.dimensions(96) == (500, 32, 14));
+        assert!(!back.tucking() && back.dimensions(96) == (600, 38, 16));
 
         for _ in 0..40 {
             motion.advance(Duration::from_millis(8));
             assert!(motion.dimensions_dip().into_iter().all(|size| size > 0.0));
         }
         assert!(motion.tucked(), "gone within 400 ms");
+    }
+
+    #[test]
+    fn returning_notch_grows_out_of_the_edge() {
+        let mut motion = NotchMotion::emerge(NotchMode::Compact);
+        assert!(motion.moving() && motion.dimensions(96).1 == 1);
+        motion.advance(Duration::from_millis(100));
+        assert!((2..38).contains(&motion.dimensions(96).1));
+        motion.advance(Duration::from_secs(1));
+        assert!(!motion.moving() && motion.dimensions(96) == (600, 38, 16));
     }
 
     #[test]
@@ -207,13 +225,13 @@ mod tests {
         let (width, ..) = motion.dimensions(96);
         assert!(motion.moving(), "source-end close remains in motion");
         assert!(
-            (244..500).contains(&width),
+            (276..600).contains(&width),
             "intermediate width was {width}"
         );
 
         motion.advance(Duration::from_millis(600));
         assert!(!motion.moving(), "source-end close settles within 800 ms");
-        assert_eq!(motion.dimensions(96), (244, 32, 14));
+        assert_eq!(motion.dimensions(96), (276, 38, 16));
     }
 
     #[test]

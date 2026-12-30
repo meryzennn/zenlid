@@ -286,18 +286,19 @@ impl Sources {
             .or_else(|| self.players.iter().max_by_key(|p| p.recent).map(|p| p.key))
     }
 
-    pub fn volume_target(&self, key: u64) -> Option<&Stream> {
-        let stream = self.stream(key)?;
-        // An audio-only source has an instance ID, but two entries with the same
-        // visible app name are indistinguishable to the person clicking Mute.
-        if self.player(key).is_none()
-            && self.streams.iter().any(|other| {
-                stream.key != other.key && stream.name().eq_ignore_ascii_case(other.name())
-            })
-        {
-            return None;
-        }
-        Some(stream)
+    /// Everything that the app of this source plays. A browser has one stream per output
+    /// or profile, and turning down only one of them would seem to do nothing.
+    pub fn volume_targets(&self, key: u64) -> impl Iterator<Item = &Stream> {
+        let app = self.player(key).map(|player| player.app.as_str());
+        let name = self
+            .streams
+            .iter()
+            .find(|stream| stream.key == key)
+            .map(Stream::name);
+        self.streams.iter().filter(move |stream| match app {
+            Some(app) => stream.matches(app),
+            None => name.is_some_and(|name| stream.name().eq_ignore_ascii_case(name)),
+        })
     }
 
     pub fn stream(&self, key: u64) -> Option<&Stream> {
