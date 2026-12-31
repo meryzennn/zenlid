@@ -6,7 +6,7 @@ use windows::{
     core::{HSTRING, PCWSTR, w},
 };
 
-const LIMIT: usize = 256 * 1024;
+const LIMIT: usize = 2 * 1024 * 1024;
 const TIMEOUT_MS: i32 = 10_000;
 
 struct Handle(*mut c_void);

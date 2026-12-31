@@ -4,8 +4,9 @@ use serde::Deserialize;
 use std::cmp::Ordering;
 
 pub const HOST: &str = "api.github.com";
-/// Previews count as well, which `releases/latest` would leave out.
-pub const PATH: &str = "/repos/meryzennn/zenlid/releases?per_page=8";
+/// Previews count as well, which `releases/latest` would leave out. GitHub sorts the names as
+/// text, so beta.10 comes after beta.2 and only the whole page is sure to have the newest.
+pub const PATH: &str = "/repos/meryzennn/zenlid/releases?per_page=100";
 /// The file that every release brings along.
 pub const INSTALLER: &str = "Zenlid-Setup.exe";
 const DOWNLOADS: &str = "https://github.com/meryzennn/zenlid/releases/download/";
