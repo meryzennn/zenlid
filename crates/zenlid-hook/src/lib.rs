@@ -13,6 +13,9 @@ pub mod pipe;
 pub mod sound;
 
 #[cfg(windows)]
+pub mod startup;
+
+#[cfg(windows)]
 pub mod update;
 
 #[cfg(windows)]

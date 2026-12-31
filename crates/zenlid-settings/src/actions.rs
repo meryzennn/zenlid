@@ -9,11 +9,7 @@ use std::{
 };
 use windows::{
     Win32::{
-        Foundation::{ERROR_FILE_NOT_FOUND, LPARAM, WPARAM},
-        System::Registry::{
-            HKEY_CURRENT_USER, REG_SZ, RRF_NOEXPAND, RRF_RT_REG_SZ, RegDeleteKeyValueW,
-            RegGetValueW, RegSetKeyValueW,
-        },
+        Foundation::{LPARAM, WPARAM},
         UI::{
             Shell::{ExtractIconExW, ShellExecuteW},
             WindowsAndMessaging::{
@@ -28,6 +24,7 @@ use zenlid_core::config::Config;
 use zenlid_hook::{
     config, connection,
     links::{self, Setup, SetupStates},
+    startup,
     update::{self, Release},
 };
 
@@ -205,63 +202,16 @@ fn open(target: impl windows::core::Param<PCWSTR>) -> io::Result<Outcome> {
     Ok(Outcome::Opened)
 }
 
-// Writes only after an explicit change. Never change another installation's Run command.
+/// Returns what it was. Writes only after an explicit change, and never over another copy.
 fn startup(change: Option<bool>) -> io::Result<bool> {
-    const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-    const NAME: PCWSTR = w!("Zenlid");
     let app = env::current_exe()?.with_file_name("zenlid.exe");
-    let app_path = app
-        .to_str()
-        .ok_or_else(|| io::Error::other("Invalid Zenlid path."))?;
-    let command = HSTRING::from(format!("\"{app_path}\""));
-    let size = ((command.len() + 1) * 2) as u32;
-    let mut data = [0u16; 261];
-    let mut bytes = size_of_val(&data) as u32;
-    // SAFETY: HKCU is predefined. The read buffer has `bytes` bytes, and the write includes the trailing NUL.
-    unsafe {
-        let result = RegGetValueW(
-            HKEY_CURRENT_USER,
-            RUN,
-            NAME,
-            RRF_RT_REG_SZ | RRF_NOEXPAND,
-            None,
-            Some(data.as_mut_ptr().cast()),
-            Some(&mut bytes),
-        );
-        let installed = result != ERROR_FILE_NOT_FOUND;
-        if installed {
-            result.ok().map_err(io::Error::other)?;
-            if bytes != size || data.get(..command.len()) != Some(&command[..]) {
-                return Err(io::Error::other(
-                    "A different startup command uses the name Zenlid. Nothing changed.",
-                ));
-            }
-        }
-        match change {
-            Some(true) if !installed => {
-                if !app.is_file() || command.len() > 260 {
-                    return Err(io::Error::other(
-                        "Windows startup needs zenlid.exe beside Settings and a path under 260 characters.",
-                    ));
-                }
-                RegSetKeyValueW(
-                    HKEY_CURRENT_USER,
-                    RUN,
-                    NAME,
-                    REG_SZ.0,
-                    Some(command.as_ptr().cast()),
-                    size,
-                )
-                .ok()
-                .map_err(io::Error::other)?;
-            }
-            Some(false) if installed => RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, NAME)
-                .ok()
-                .map_err(io::Error::other)?,
-            _ => {}
-        }
-        Ok(installed)
+    let before = startup::enabled(&app)?;
+    match change {
+        Some(true) if !before => startup::enable(&app)?,
+        Some(false) if before => startup::disable()?,
+        _ => {}
     }
+    Ok(before)
 }
 
 pub struct Diagnostics {

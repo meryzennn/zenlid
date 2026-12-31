@@ -18,8 +18,8 @@ use windows::{
                 CoUninitialize, IPersistFile,
             },
             Registry::{
-                HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW,
-                RegDeleteTreeW, RegGetValueW, RegSetKeyValueW,
+                HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RRF_RT_REG_SZ, RegDeleteTreeW, RegGetValueW,
+                RegSetKeyValueW,
             },
             Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject},
         },
@@ -33,13 +33,12 @@ use windows::{
 use zenlid_hook::{
     config,
     links::{self, Setup},
+    startup,
 };
 
 const APP: &str = "zenlid.exe";
 const UNINSTALLER: &str = "uninstall.exe";
-const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const ENTRY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Zenlid");
-const NAME: PCWSTR = w!("Zenlid");
 const PATIENCE: Duration = Duration::from_secs(10);
 
 fn base(variable: &str) -> io::Result<PathBuf> {
@@ -269,7 +268,7 @@ fn link(path: &Path, target: &Path) -> io::Result<()> {
 }
 
 /// An update keeps the choice about starting with Windows.
-pub fn install(payload: &Payload<'_>, folder: &Path, startup: Option<bool>) -> io::Result<()> {
+pub fn install(payload: &Payload<'_>, folder: &Path, starts: Option<bool>) -> io::Result<()> {
     fs::create_dir_all(folder)?;
     close_all()?;
     let mut files = payload.files.clone();
@@ -277,10 +276,10 @@ pub fn install(payload: &Payload<'_>, folder: &Path, startup: Option<bool>) -> i
     replace(folder, &files)?;
     register(folder, files.iter().map(|(_, content)| content.len()).sum())?;
     let app = folder.join(APP);
-    match startup {
-        Some(true) => write(RUN, NAME, &quoted(&app))?,
+    match starts {
+        Some(true) => startup::enable(&app)?,
         Some(false) => forget_startup(&app),
-        None => {}
+        None => startup::renew(&app),
     }
     let shortcut = shortcut()?;
     if let Some(menu) = shortcut.parent() {
@@ -295,11 +294,8 @@ pub fn open() -> io::Result<()> {
 
 /// Another copy of Zenlid may have its own entry, which stays.
 fn forget_startup(app: &Path) {
-    if text(RUN, NAME).is_some_and(|entry| entry == quoted(app)) {
-        // SAFETY: Both names are terminated.
-        unsafe {
-            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, NAME);
-        }
+    if startup::enabled(app).is_ok_and(|on| on) {
+        let _ = startup::disable();
     }
 }
 
