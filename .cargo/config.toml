@@ -1,0 +1,7 @@
+# Windows does not come with VCRUNTIME140.dll, so the programs carry that code themselves. The
+# rest of the C runtime is a part of Windows and stays there.
+[target.x86_64-pc-windows-msvc]
+rustflags = [
+    "-C", "target-feature=+crt-static",
+    "-C", "link-args=/NODEFAULTLIB:libucrt.lib /DEFAULTLIB:ucrt.lib",
+]

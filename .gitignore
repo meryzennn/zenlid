@@ -3,6 +3,10 @@
 /cache/
 /.cache/
 /config.local.json
-/.cargo/config.toml
+# Notes of the owner. The README needs the rest.
+/docs/*
+!/docs/images/
+!/docs/PRIVASI.md
+!/docs/DEVELOPMENT.md
 /fixtures/raw/
 *.log

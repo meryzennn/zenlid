@@ -1,6 +1,6 @@
 # Privacy and security
 
-[Home](../README.md) · [Data contract](KONTRAK-DATA.md)
+[Home](../README.md)
 
 This document defines implementation requirements. Every public privacy claim must be checked against the release build.
 
@@ -42,7 +42,7 @@ Zenlid does not need inbound ports or telemetry. A `/usage` request can cause th
 
 Use a different profile context for each adapter. Do not read auth.json, copy keys, scan the text of conversations or record the screen. Glass lets Windows blur what is behind the notch; Zenlid never receives that picture. Discard prompts, model answers, tool arguments and personal identities at the receiving boundary. Every quota request through a CLI or App Server can trigger network traffic from that application. Explain this before opt-in. Do not access an account just to discover the host type.
 
-The owner allows lyrics search for songs from Spotify (K35). Songs without an artist or duration are not searched. Avoid a permanent cover cache and separate player data from agent events. See the [source limits](MUSIK-DAN-LIRIK.md).
+The owner allows lyrics search for songs from Spotify (K35). Songs without an artist or duration are not searched. Avoid a permanent cover cache and separate player data from agent events.
 
 ## Permission decisions for Claude v0.5 only
 

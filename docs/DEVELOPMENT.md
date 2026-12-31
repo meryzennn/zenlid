@@ -104,7 +104,7 @@ cargo +stable-x86_64-pc-windows-msvc clippy --locked --workspace --all-targets -
 cargo +stable-x86_64-pc-windows-msvc test --locked --workspace
 ```
 
-On Windows, the workspace tests create and draw all three notch shapes, verify the window regions, and check that the helper exits silently. The local transport tests cover malformed input, stalled clients, duplicate state changes, and cancellation on shutdown. See the [validation log](temuan.md) for results.
+On Windows, the workspace tests create and draw all three notch shapes, verify the window regions, and check that the helper exits silently. The local transport tests cover malformed input, stalled clients, duplicate state changes, and cancellation on shutdown.
 
 ## Package it
 
@@ -137,5 +137,5 @@ An installed copy looks for updates in the [GitHub releases](https://github.com/
 
 The renderer uses Direct2D, DirectWrite, and DirectComposition. The app is designed to redraw on changes and stop presenting frames when idle. The idle targets of 15 MB or less and under 0.1% CPU, along with smooth animation at 165 Hz, still require measurement.
 
-See the [product specification](../PRD-Zenlid.md), [architecture](ARSITEKTUR.md), [roadmap](ROADMAP.md), [Phase 0 plan](FASE-0.md), and [contributor instructions](../AGENTS.md).
+See the [product specification](../PRD-Zenlid.md) and the [contributor instructions](../AGENTS.md).
 

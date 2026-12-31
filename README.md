@@ -21,6 +21,8 @@ You start a coding agent, put on a song and move to another window. A minute lat
 
 It is written in Rust straight on Win32, Direct2D and DirectComposition. There is no browser inside: the three programs together are about 4 MB.
 
+<a href="https://zenlid.0x5zen.dev/#video"><img src="docs/images/video.jpg" alt="Watch Zenlid in 40 seconds" width="100%"></a>
+
 ## What it does
 
 <img src="docs/images/pages.png" alt="Agents, music, timer, system, weather, prayer times and to-do, and the menu of a right click" width="100%">
@@ -101,6 +103,10 @@ Every change saves by itself.
 <br clear="both">
 
 ## Install
+
+You need **Windows 11** on a 64-bit PC (x64) and about 5 MB of space. There is nothing else to install and no account to make. Zenlid was tested on version 23H2 so far. It was not made for Windows 10, and nobody has tried it on a PC with an ARM processor.
+
+> Does Windows say that `VCRUNTIME140.dll` was not found? Beta 5 and older need the [Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe) from Microsoft, which most PCs have already.
 
 1. Download **[Zenlid-Setup.exe](https://github.com/meryzennn/zenlid/releases/download/v0.1.0-beta.5/Zenlid-Setup.exe)**, or pick a version from [Releases](https://github.com/meryzennn/zenlid/releases). `Zenlid-Portable.zip` runs without installing.
 2. Run it and choose **Install Zenlid**, or **Choose another folder** first. It installs for your user only and needs no administrator.
