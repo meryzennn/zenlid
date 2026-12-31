@@ -49,9 +49,8 @@ pub use notices::{Call, LIFETIME as NOTICE_LIFETIME, Moment, Notice, NoticeQueue
 pub enum NotchMode {
     /// The closed notch at its widest.
     Compact,
-    /// The closed notch as wide as its content, and how far its middle is to the right of the
-    /// middle of the screen, in DIP.
-    Fitted(u16, i16),
+    /// The closed notch as wide as its content, in DIP up to `MAX_CLOSED_WIDTH`.
+    Fitted(u16),
     /// The clock before anything has been measured.
     CompactIdle,
     /// Only a clock, for people who want the notch out of sight.
@@ -72,14 +71,14 @@ impl NotchMode {
     pub const fn is_compact(self) -> bool {
         matches!(
             self,
-            Self::Compact | Self::Fitted(..) | Self::CompactIdle | Self::CompactMinimal
+            Self::Compact | Self::Fitted(_) | Self::CompactIdle | Self::CompactMinimal
         )
     }
 
     /// Returns whether the closed notch shows media, a timer or an agent.
     #[must_use]
     pub const fn is_wide(self) -> bool {
-        matches!(self, Self::Compact | Self::Fitted(..))
+        matches!(self, Self::Compact | Self::Fitted(_))
     }
 
     /// Returns whether this mode shows an interactive panel.
@@ -92,8 +91,8 @@ impl NotchMode {
 /// Radius in DIP of the curves that join the notch to the edge of the screen.
 pub const SHOULDER: f64 = 10.0;
 
-/// The most that the closed notch reaches to one side of the middle of the screen, in DIP.
-pub const LONGEST_SIDE: u16 = 400;
+/// Widest closed notch in DIP.
+pub const MAX_CLOSED_WIDTH: u16 = 800;
 
 /// Tallest panel in DIP.
 pub const MAX_PANEL_HEIGHT: u16 = 420;
@@ -104,18 +103,10 @@ pub fn notch_dimensions(mode: NotchMode, dpi: u32) -> (i32, i32, i32) {
 }
 
 impl NotchMode {
-    /// How far its middle is to the right of the middle of the screen, in DIP.
-    pub fn lean(self) -> i16 {
-        match self {
-            Self::Fitted(_, lean) => lean,
-            _ => 0,
-        }
-    }
-
     fn shape(self) -> [f64; 3] {
         match self {
             Self::Compact => [600.0, 38.0, 16.0],
-            Self::Fitted(width, _) => [f64::from(width), 38.0, 16.0],
+            Self::Fitted(width) => [f64::from(width), 38.0, 16.0],
             Self::CompactIdle => [276.0, 38.0, 16.0],
             Self::CompactMinimal => [140.0, 34.0, 14.0],
             Self::Notice => [480.0, 72.0, 22.0],

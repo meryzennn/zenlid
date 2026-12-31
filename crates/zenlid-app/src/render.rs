@@ -25,7 +25,7 @@ use windows::Win32::{
 use windows::core::{Error, Interface, Result, w};
 use zenlid_core::{
     CARD_TRANSITION_MS, ClaudeSnapshot, ClaudeStatus, ClaudeTool, DEMO_SESSIONS, DemoSession,
-    DemoSessions, LONGEST_SIDE, MAX_PANEL_HEIGHT, NotchMode, SHOULDER, card_frame,
+    DemoSessions, MAX_CLOSED_WIDTH, MAX_PANEL_HEIGHT, NotchMode, SHOULDER, card_frame,
     notch_dimensions, theme::Theme,
 };
 
@@ -271,9 +271,9 @@ pub(crate) struct NotchShape {
 }
 
 impl NotchShape {
-    pub(crate) fn new(dimensions: [f64; 4], dpi: u32, pill: bool) -> Self {
-        let [width, height, radius, lean] = dimensions.map(|dip| dip as f32);
-        let center = canvas_size(dpi).0 as f32 * 48.0 / dpi as f32 + lean;
+    pub(crate) fn new(dimensions: [f64; 3], dpi: u32, pill: bool) -> Self {
+        let [width, height, radius] = dimensions.map(|dip| dip as f32);
+        let center = canvas_size(dpi).0 as f32 * 48.0 / dpi as f32;
         let radius = radius.min(height / 2.0);
         Self {
             left: center - width / 2.0,
@@ -497,7 +497,7 @@ impl View<'_> {
             }
             NotchMode::Notice
             | NotchMode::Mascot
-            | NotchMode::Fitted(..)
+            | NotchMode::Fitted(_)
             | NotchMode::CompactIdle
             | NotchMode::CompactMinimal => None,
         }
@@ -2051,11 +2051,11 @@ pub(crate) fn panel_footer_top(mode: NotchMode) -> f32 {
 
 /// Fixed window and buffer size, with room for the spring to overshoot.
 pub fn canvas_size(dpi: u32) -> (i32, i32) {
-    // The closed notch reaches further to a side than the panel, and the panel is taller.
-    let side = (u32::from(LONGEST_SIDE) * dpi).div_ceil(96) as i32;
+    // The closed notch can be wider than the panel, and the panel is taller.
+    let (width, ..) = notch_dimensions(NotchMode::Fitted(MAX_CLOSED_WIDTH), dpi);
     let (_, height, margin) = notch_dimensions(NotchMode::Panel(MAX_PANEL_HEIGHT), dpi);
     let shoulder = (SHOULDER * f64::from(dpi) / 96.0).round() as i32;
-    (2 * side + margin + 2 * shoulder, height + margin)
+    (width + margin + 2 * shoulder, height + margin)
 }
 
 fn bind_back_buffer(target: &ID2D1DeviceContext, swap_chain: &IDXGISwapChain1) -> Result<()> {

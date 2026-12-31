@@ -479,17 +479,11 @@ pub struct Fit {
     pub center: f32,
     /// Where the side of the agent starts.
     pub split: f32,
-    /// What stands in the middle of the screen: the clock, or the middle without one.
-    pub pivot: f32,
 }
 
 impl Fit {
-    fn places(self) -> [f32; 4] {
-        [f32::from(self.width), self.center, self.split, self.pivot]
-    }
-
-    fn lean(self) -> i16 {
-        (f32::from(self.width) / 2.0 - self.pivot).round() as i16
+    fn places(self) -> [f32; 3] {
+        [f32::from(self.width), self.center, self.split]
     }
 }
 
@@ -500,7 +494,6 @@ impl Default for Fit {
             width: 264,
             center: 138.0,
             split: 188.0,
-            pivot: 138.0,
         }
     }
 }
@@ -509,7 +502,7 @@ impl Default for Fit {
 pub struct Dashboard {
     pub fit: Fit,
     /// Where everything in the closed notch was before it started to move.
-    unfit: [f32; 4],
+    unfit: [f32; 3],
     pub runtime: Option<Runtime>,
     pub config: Config,
     pub links: Links,
@@ -1171,9 +1164,8 @@ impl Dashboard {
             self.fx.fit = self.fx.begin(now).filter(|_| glide);
         }
     }
-    /// The width of the closed notch, its clock, its second side and what stands in the middle
-    /// of the screen, at this moment.
-    pub fn placed(&self, now: Instant) -> [f32; 4] {
+    /// The width of the closed notch, its clock and its second side at this moment.
+    pub fn placed(&self, now: Instant) -> [f32; 3] {
         let t = eased(self.fx.fit, FIT, now);
         let mut places = self.fit.places();
         for (place, old) in places.iter_mut().zip(self.unfit) {
@@ -1186,7 +1178,7 @@ impl Dashboard {
         if small && (self.paused.is_some() || self.left().is_none()) {
             NotchMode::CompactMinimal
         } else {
-            NotchMode::Fitted(self.fit.width, self.fit.lean())
+            NotchMode::Fitted(self.fit.width)
         }
     }
 
@@ -3096,14 +3088,13 @@ mod tests {
             width,
             center: 120.0,
             split: 170.0,
-            pivot: 120.0,
         };
         d.fx.enabled = true;
         d.refit(fit(240), now, true);
-        assert_eq!(d.compact_mode(), NotchMode::Fitted(240, 0));
+        assert_eq!(d.compact_mode(), NotchMode::Fitted(240));
         // The content starts from its old place and arrives together with the edges.
         assert_eq!(d.placed(now)[0], 264.0);
-        assert_eq!(d.placed(now + FIT), [240.0, 120.0, 170.0, 120.0]);
+        assert_eq!(d.placed(now + FIT), [240.0, 120.0, 170.0]);
         assert!(matches!(
             d.target(d.compact_mode(), Page::Agents, 210.0, 16.0),
             Some(Action::Open(None))
@@ -3114,7 +3105,7 @@ mod tests {
             Some(Action::Page(Page::Music))
         ));
         d.config.display.minimal = true;
-        assert_eq!(d.compact_mode(), NotchMode::Fitted(240, 0));
+        assert_eq!(d.compact_mode(), NotchMode::Fitted(240));
         d.paused = Some(now + Duration::from_secs(1));
         assert_eq!(d.compact_mode(), NotchMode::CompactMinimal);
     }
@@ -3196,7 +3187,7 @@ mod tests {
         assert_eq!(d.left(), None);
         d.timer_control(TimerControl::Toggle);
         assert_eq!(d.left(), Some(Page::Timer));
-        assert_eq!(d.compact_mode(), NotchMode::Fitted(264, -6));
+        assert_eq!(d.compact_mode(), NotchMode::Fitted(264));
         assert_eq!(d.idle_after(), None);
         assert!(matches!(at(&d), Some(Action::Page(Page::Timer))));
         d.audio.app = "Player".into();

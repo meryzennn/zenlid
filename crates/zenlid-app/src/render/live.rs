@@ -338,8 +338,8 @@ fn weather_first(d: &Dashboard) -> bool {
         && (closed_label(d).is_some() || (d.config.display.show_agents && d.selected().is_some()))
 }
 
-/// Measures what the closed notch shows now. The clock stands in the middle of the screen, and
-/// each side reaches only as far as its own content.
+/// Measures what the closed notch shows now. The clock stands in the middle, so both sides are
+/// as wide as the one with more to show.
 fn fit(fonts: &super::r#type::Type, d: &Dashboard, clock: &Clock) -> Fit {
     let measure = |text: &str, size, weight| fonts.measure(text, size, weight).ceil();
     let mut weather = weather::compact_width(fonts, d);
@@ -447,18 +447,19 @@ fn fit(fonts: &super::r#type::Type, d: &Dashboard, clock: &Clock) -> Fit {
         (0.0, COMPACT_MARGIN - COMPACT_GAP)
     };
     // Even widths keep both edges on whole pixels while the notch stays centered.
-    let width = ((split + COMPACT_GAP + right) / 4.0).ceil() * 4.0;
-    let side = f32::from(LONGEST_SIDE);
-    let width = if shows_clock {
-        width.min(center + side)
+    let whole = |width: f32| (width / 4.0).ceil() * 4.0;
+    let width = whole(split + COMPACT_GAP + right);
+    let most = f32::from(MAX_CLOSED_WIDTH);
+    let (width, moved) = if shows_clock {
+        let width = whole(2.0 * center.max(width - center)).min(most);
+        (width, width / 2.0 - center)
     } else {
-        width.min(2.0 * side)
+        (width.min(most), 0.0)
     };
     Fit {
         width: width as u16,
-        center,
-        split,
-        pivot: if shows_clock { center } else { width / 2.0 },
+        center: center + moved,
+        split: split + moved,
     }
 }
 
@@ -489,10 +490,10 @@ impl Renderer {
                 self.live_minimal(v, d);
                 self.nudge(0.0, -COMPACT_LOWER);
             }
-            NotchMode::Compact | NotchMode::Fitted(..) | NotchMode::CompactIdle => {
+            NotchMode::Compact | NotchMode::Fitted(_) | NotchMode::CompactIdle => {
                 // Everything glides to its new place while the edges move.
-                let [width, center, split, pivot] = d.placed(v.now);
-                let shift = d.fit.pivot - pivot;
+                let [width, center, split] = d.placed(v.now);
+                let shift = (f32::from(d.fit.width) - width) / 2.0;
                 self.nudge(shift, COMPACT_LOWER);
                 self.live_compact(v, d, [width, center, split]);
                 self.nudge(-shift, -COMPACT_LOWER);
@@ -955,6 +956,12 @@ impl Renderer {
                     .measure(heading, 13.0, weight)
                     .ceil()
                     .min(end - x);
+                let beside = if weather && weather_first(d) {
+                    11.0 + temperature
+                } else {
+                    0.0
+                };
+                x += ((end - x - width - beside) / 2.0).max(0.0);
                 self.write([x, 21.0], width, heading, (13.0, weight, color), Start);
                 x += width + 11.0;
             }
@@ -973,7 +980,24 @@ impl Renderer {
         }
         // An agent only appears here while it has a session. Its limits stay in the panel.
         let Some(row) = row else {
-            let center = (split + COMPACT_GAP + width - COMPACT_MARGIN) / 2.0;
+            let start = split + COMPACT_GAP;
+            let mut center = (start + right) / 2.0;
+            // A song or a timer takes the place of the date, which moves here if it fits.
+            let tail = if weather { temperature } else { 26.0 };
+            let line = right - tail - COMPACT_GAP;
+            let date = self.fonts.measure(&v.clock.date, 13.0, 500).ceil();
+            if clock && left.is_some() && start + date + COMPACT_GAP <= line {
+                let middle = (split + line) / 2.0;
+                self.divider(line);
+                self.write(
+                    [middle, 21.0],
+                    date,
+                    &v.clock.date,
+                    (13.0, 500, SOFT),
+                    Middle,
+                );
+                center = right - tail / 2.0;
+            }
             if weather {
                 self.weather_compact(d, center - temperature / 2.0, temperature);
             } else {
@@ -1036,7 +1060,7 @@ impl Renderer {
             let mut x = if count > 1 {
                 agent_left
             } else {
-                (end - whole).max(agent_left)
+                ((agent_left + end - whole) / 2.0).max(agent_left)
             };
             if row.status == ClaudeStatus::Working {
                 s.orbit([x + AGENT_RING, 14.0], AGENT_RING, color, true);
@@ -1887,17 +1911,15 @@ fn closed_notch_is_as_wide_as_its_content() {
     };
     let mut d = Dashboard::benchmark(false, false);
     let idle = fit(&fonts, &d, &clock);
-    assert!(idle.width < 280, "{}", idle.width);
+    assert!(idle.width < 320, "{}", idle.width);
     d.audio.app = "Player".into();
     let mut song = |title: &str, artist: &str, most: u32| {
         (d.audio.title, d.audio.artist) = (title.into(), artist.into());
         d.config.display.title_width = most;
         let fit = fit(&fonts, &d, &clock);
-        // The clock keeps the middle of the screen, and the right side fits exactly.
+        // The clock keeps the middle, with room for its own content on each side.
         assert!(SONG_LEFT < fit.center && fit.center < fit.split);
-        assert_eq!(fit.pivot, fit.center);
-        let right = f32::from(fit.width) - fit.split - COMPACT_GAP - COMPACT_MARGIN;
-        assert!((0.0..30.0).contains(&right), "{right}");
+        assert_eq!(fit.center, f32::from(fit.width) / 2.0);
         fit.width
     };
     assert!(song("Jungle", "", 130) < song("Jungle Remix", "", 130));
