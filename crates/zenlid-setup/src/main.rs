@@ -34,21 +34,22 @@ fn run() -> std::io::Result<()> {
         return Ok(());
     }
     if first == Some("--update") {
-        let result = steps::install(&payload, None);
+        let result = steps::folder().and_then(|folder| steps::install(&payload, &folder, None));
         // Even after a failure the old version comes back.
         steps::open()?;
         return result;
     }
     let quiet = first == Some("--quiet");
-    let startup = if quiet {
-        Some(true)
+    let folder = steps::folder()?;
+    let answer = if quiet {
+        Some((folder, true))
     } else {
-        dialog::welcome()?
+        dialog::welcome(folder, steps::installed().is_some())?
     };
-    let Some(startup) = startup else {
+    let Some((folder, startup)) = answer else {
         return Ok(());
     };
-    steps::install(&payload, Some(startup))?;
+    steps::install(&payload, &folder, Some(startup))?;
     if !quiet && dialog::done()? {
         steps::open()?;
     }

@@ -1,9 +1,14 @@
+use std::rc::Rc;
 use windows::Win32::{
     Foundation::{E_FAIL, HMODULE, HWND, POINT},
     Graphics::{
         Direct2D::{Common::*, *},
         Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP},
-        Direct3D11::{D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11CreateDevice},
+        Direct3D11::{
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS, D3D11_SDK_VERSION,
+            D3D11CreateDevice,
+        },
         DirectComposition::{
             DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR, DCompositionCreateDevice,
             IDCompositionDevice, IDCompositionTarget, IDCompositionVisual,
@@ -294,17 +299,67 @@ struct NotchOutline {
     geometry: ID2D1PathGeometry,
 }
 
+/// What every window of the program can share. Making it takes a tenth of a second and most of
+/// the memory, so the menu borrows it from the notch.
+#[derive(Clone)]
+struct Shared {
+    dxgi: IDXGIDevice1,
+    gpu: ID2D1Device,
+    fonts: Rc<r#type::Type>,
+    icons: Rc<icons::Icons>,
+}
+
+impl Shared {
+    fn new() -> Result<Self> {
+        // SAFETY: The output slot is valid for the call, and this thread uses the devices alone.
+        unsafe {
+            // The driver keeps threads and buffers for heavy scenes. Without them a drawing takes
+            // as long and the program needs a few megabytes less.
+            let flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT
+                | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
+            let mut d3d = None;
+            let mut create_d3d = |driver| {
+                D3D11CreateDevice(
+                    None,
+                    driver,
+                    HMODULE::default(),
+                    flags,
+                    None,
+                    D3D11_SDK_VERSION,
+                    Some(&mut d3d),
+                    None,
+                    None,
+                )
+            };
+            create_d3d(D3D_DRIVER_TYPE_HARDWARE).or_else(|_| create_d3d(D3D_DRIVER_TYPE_WARP))?;
+            let d3d = d3d.ok_or_else(|| Error::new(E_FAIL, "No Direct3D device was returned"))?;
+            let dxgi: IDXGIDevice1 = d3d.cast()?;
+            // Three waiting frames would make everything trail behind the pointer.
+            dxgi.SetMaximumFrameLatency(1)?;
+            let gpu = D2D1CreateDevice(&dxgi, None)?;
+            let target = gpu.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
+            Ok(Self {
+                dxgi,
+                gpu,
+                fonts: Rc::new(r#type::Type::new()?),
+                icons: Rc::new(icons::Icons::new(&target)?),
+            })
+        }
+    }
+}
+
 pub struct Renderer {
+    shared: Shared,
     target: ID2D1DeviceContext,
     swap_chain: IDXGISwapChain1,
     _composition_target: IDCompositionTarget,
     composition: IDCompositionDevice,
     root: IDCompositionVisual,
     spinner: spin::Spinner,
-    fonts: r#type::Type,
+    fonts: Rc<r#type::Type>,
     artwork: Option<(std::sync::Arc<crate::media::Artwork>, ID2D1BitmapBrush1)>,
     pictures: Vec<(std::sync::Arc<crate::media::Artwork>, ID2D1BitmapBrush1)>,
-    icons: icons::Icons,
+    icons: Rc<icons::Icons>,
     notch_outline: Option<NotchOutline>,
     contrast: Option<Contrast>,
     hwnd: HWND,
@@ -451,7 +506,15 @@ impl View<'_> {
 
 impl Renderer {
     pub fn new(hwnd: HWND, dpi: u32) -> Result<Self> {
-        let (width, height) = canvas_size(dpi);
+        Self::with(Shared::new()?, hwnd, dpi, canvas_size(dpi))
+    }
+
+    /// Draws another window of this thread, `size` pixels large.
+    pub(crate) fn beside(&self, hwnd: HWND, dpi: u32, [width, height]: [i32; 2]) -> Result<Self> {
+        Self::with(self.shared.clone(), hwnd, dpi, (width, height))
+    }
+
+    fn with(shared: Shared, hwnd: HWND, dpi: u32, (width, height): (i32, i32)) -> Result<Self> {
         let description = DXGI_SWAP_CHAIN_DESC1 {
             Width: width as u32,
             Height: height as u32,
@@ -467,30 +530,18 @@ impl Renderer {
             AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
             ..Default::default()
         };
-        // SAFETY: This thread owns the live HWND and all device objects. The
-        // descriptor and device output slot are valid for their respective calls.
+        // SAFETY: This thread owns the live HWND and all device objects. The descriptor is
+        // valid for its call.
         unsafe {
-            let mut d3d = None;
-            let mut create_d3d = |driver| {
-                D3D11CreateDevice(
-                    None,
-                    driver,
-                    HMODULE::default(),
-                    D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                    None,
-                    D3D11_SDK_VERSION,
-                    Some(&mut d3d),
-                    None,
-                    None,
-                )
-            };
-            create_d3d(D3D_DRIVER_TYPE_HARDWARE).or_else(|_| create_d3d(D3D_DRIVER_TYPE_WARP))?;
-            let d3d = d3d.ok_or_else(|| Error::new(E_FAIL, "No Direct3D device was returned"))?;
-            let dxgi: IDXGIDevice = d3d.cast()?;
+            let Shared {
+                dxgi,
+                gpu,
+                fonts: own,
+                icons,
+            } = shared.clone();
             let factory: IDXGIFactory2 = dxgi.GetAdapter()?.GetParent()?;
-            let swap_chain = factory.CreateSwapChainForComposition(&d3d, &description, None)?;
-            let target = D2D1CreateDevice(&dxgi, None)?
-                .CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
+            let swap_chain = factory.CreateSwapChainForComposition(&dxgi, &description, None)?;
+            let target = gpu.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
             bind_back_buffer(&target, &swap_chain)?;
             let composition: IDCompositionDevice = DCompositionCreateDevice(&dxgi)?;
             let composition_target = composition.CreateTargetForHwnd(hwnd, true)?;
@@ -500,9 +551,9 @@ impl Renderer {
             composition.Commit()?;
             let brush = target.CreateSolidColorBrush(&color(WHITE), None)?;
             let text: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            let own = r#type::Type::new()?;
             Ok(Self {
-                icons: icons::Icons::new(&target)?,
+                shared,
+                icons,
                 notch_outline: None,
                 spinner: spin::Spinner::new(&target)?,
                 target,

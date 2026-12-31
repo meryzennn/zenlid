@@ -226,7 +226,7 @@ impl Notch {
                 None,
             )?;
             SetWindowLongPtrW(menu, GWLP_USERDATA, std::ptr::from_ref(&input) as isize);
-            let choice = self.run_menu(menu, at, area, entries, &input);
+            let choice = self.run_menu(owner, menu, at, area, entries, &input);
             SetWindowLongPtrW(menu, GWLP_USERDATA, 0);
             let _ = DestroyWindow(menu);
             choice
@@ -235,6 +235,7 @@ impl Notch {
 
     fn run_menu(
         &self,
+        owner: HWND,
         menu: HWND,
         at: POINT,
         area: RECT,
@@ -244,14 +245,20 @@ impl Notch {
         let Some(cell) = &self.dashboard else {
             return Ok(0);
         };
-        let blur = self
-            .renderer
-            .borrow()
-            .as_ref()
-            .is_some_and(Renderer::has_glass);
-        let mut renderer = Renderer::new(menu, input.dpi)?;
-        let size = renderer.menu_size(entries);
+        let mut notch = self.renderer.borrow_mut();
+        if notch.is_none() {
+            // It was not drawn yet, or the graphics device went away.
+            *notch = Some(Renderer::new(owner, self.dpi.get())?);
+        }
+        let notch_renderer = notch.as_ref().expect("renderer initialized");
+        let blur = notch_renderer.has_glass();
+        let size = notch_renderer.menu_size(entries);
         let pixels = size.map(|dip| (dip * input.dpi as f32 / 96.0).ceil() as i32);
+        let mut renderer = notch_renderer.beside(menu, input.dpi, pixels)?;
+        // The notch goes on drawing below the menu.
+        drop(notch);
+        let clock = FrameTimer::new()?;
+        let mut due = None;
         let (place, up) = place(at, pixels, area);
         let animate = self.animate.get();
         let count = entries.len();
@@ -311,7 +318,7 @@ impl Notch {
                 light[0] = goal;
             }
             let share = if animate {
-                1.0 - (-step / 0.045).exp()
+                1.0 - (-step / 0.022).exp()
             } else {
                 1.0
             };
@@ -350,8 +357,19 @@ impl Notch {
             let gliding = (goal - light[0]).abs() > 0.1 || (level - light[1]).abs() > 0.01;
             let moves =
                 animate && (fresh || waves || gliding || picked.is_some() || folding.is_some());
-            if !self.menu_messages(menu, moves)? {
+            // The notch has its own pace, and its message loop waits for this one.
+            due = self.frame_interval().map(|interval| {
+                let now = Instant::now();
+                due.map_or_else(|| now + interval, |due: Instant| due.min(now + interval))
+            });
+            if !self.menu_messages(menu, moves, due.map(|due| (&clock, due)))? {
                 break 0;
+            }
+            if let (Some(at), Some(interval)) = (due, self.frame_interval())
+                && Instant::now() >= at
+            {
+                due = Some(next_frame(at, interval, Instant::now()));
+                self.tick(owner)?;
             }
         };
         // SAFETY: Windows checks both handles. Whoever came forward meanwhile stays there.
@@ -363,17 +381,31 @@ impl Notch {
         Ok(choice)
     }
 
-    /// Handles what came in. Waits for something first when nothing moves. Returns whether
-    /// the program goes on.
-    fn menu_messages(&self, menu: HWND, moves: bool) -> Result<bool> {
-        // SAFETY: Only this thread's queue and its own window are used.
+    /// Handles what came in. Waits first when the menu stands still, at most until the next
+    /// frame of the notch. Returns whether the program goes on.
+    fn menu_messages(
+        &self,
+        menu: HWND,
+        moves: bool,
+        frame: Option<(&FrameTimer, Instant)>,
+    ) -> Result<bool> {
+        // SAFETY: Only this thread's queue, its own window and a live timer are used.
         unsafe {
             let front = GetForegroundWindow() == menu;
             if !moves {
                 // Windows may refuse to bring the menu forward. Then nobody reports a click
                 // elsewhere, so it has to look.
                 let wait = if front { INFINITE } else { 60 };
-                MsgWaitForMultipleObjectsEx(None, wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                if let Some((timer, at)) = frame {
+                    timer.arm(at.saturating_duration_since(Instant::now()))?;
+                }
+                let handle = frame.map(|(timer, _)| timer.0);
+                MsgWaitForMultipleObjectsEx(
+                    Some(handle.as_slice()),
+                    wait,
+                    QS_ALLINPUT,
+                    MWMO_INPUTAVAILABLE,
+                );
             }
             let mut msg = MSG::default();
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {

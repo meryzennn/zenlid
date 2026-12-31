@@ -860,3 +860,17 @@ Open: NU started Rajab 1448 a day after the ministry, and Muhammadiyah expects E
 **A6 · Menu of a right click (K72).** Rendered in twelve states on five themes. In a running notch on a separate desktop, in Black and Glass, it appeared 37 to 41 ms after the click, and Esc closed it in 0.16 seconds. Arrow keys with Enter, a first letter, and a click on Quit did what they should. That desktop has no foreground window, so taking the keyboard, giving it back, and closing on a click elsewhere were left to the owner, who used the menu on his display and approved it. Format, Clippy, 273 tests and the release build passed.
 
 **A7 · Warning at the first start.** Microsoft Defender 4.18.26110.10 scanned the installer, the ZIP and the three programs of beta 4 on 31 December 2026 and found no threats. What people see is SmartScreen, which [warns about every unsigned file](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) and starts again with each version. A signature lets that trust carry over, but does not remove the warning at once. For this project, [SignPath Foundation](https://signpath.org/terms.html) is free but asks for a known project; Azure Artifact Signing is not open to individuals in Indonesia. Other antivirus programs were not tried.
+
+**A6 · Tour, menu and memory after beta 4.** The owner reported that the tour crashed on **Connect agents**, **Choose pages** and **Choose a look**, that the menu of a right click was slow, and that Zenlid used 35 MB. The crash was a second borrow of the dashboard while the first was still open. On a separate desktop the three buttons now open Settings and Zenlid keeps running.
+
+Every menu used to create a graphics device, fonts and icons of its own. They now belong to the notch and the menu shares them:
+
+| RTX 3050, 165 Hz, release build | Before | After |
+| --- | --- | --- |
+| Preparing the menu | 105 to 127 ms, 364 ms the first time | 2 to 10 ms |
+| Memory left behind by each menu | 2 to 3 MB | About 0.1 MB, and it levels off |
+| Private working set of a renderer on its own | 18.5 to 18.8 MB | 14.8 MB |
+
+The last row comes from a driver flag that leaves out worker threads. The running program used 18.9 MB at rest and 21.3 MB after 12 menus, with an isolated profile and without agents. The owner's beta 4 used 28.5 to 33.7 MB with his agents, so the two are not the same load. At rest and closed it took 16 ms of processor time in 10 seconds. About 9 MB belong to Direct3D and its NVIDIA driver alone. Releasing caches with `Trim` gave back 0.2 MB, so it was left out. The notch also moves on while a menu is open: its outline went from closed to the panel in 0.3 seconds. The owner still has to judge the menu on his display.
+
+**R1 · Folder of the installer (K74).** With a temporary registry and profile on a separate desktop, Zenlid was installed into a chosen folder and updated there, with its shortcut and startup entry. Cancelling the folder dialog leads back to the question. Removing Zenlid from such a folder was not run; it now only deletes files with names that the installer writes.

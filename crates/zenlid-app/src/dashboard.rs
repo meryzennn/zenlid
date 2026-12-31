@@ -951,6 +951,19 @@ impl Dashboard {
             self.end_tour();
         }
     }
+    pub fn tour_control(&mut self, tour: Tour, now: Instant) {
+        match tour {
+            Tour::Close => self.end_tour(),
+            Tour::Back => self.show_tour(-1, now),
+            Tour::Next => self.show_tour(1, now),
+            Tour::Link => {
+                if let Some((_, page)) = self.tour.and_then(|(stop, _)| STOPS[stop].link) {
+                    self.send(Command::SettingsAt(page));
+                }
+            }
+        }
+    }
+
     pub fn end_tour(&mut self) {
         self.tour = None;
         self.send(Command::Toured);

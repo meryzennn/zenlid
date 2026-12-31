@@ -116,7 +116,7 @@ This builds the workspace and writes `Zenlid-Setup.exe`, `Zenlid-Portable.zip` a
 
 | Command | What it does |
 | --- | --- |
-| `Zenlid-Setup.exe` | Asks, then installs to `%LOCALAPPDATA%\Programs\Zenlid` |
+| `Zenlid-Setup.exe` | Asks, then installs to `%LOCALAPPDATA%\Programs\Zenlid` or the chosen folder |
 | `Zenlid-Setup.exe --quiet` | Installs without questions and starts Zenlid with Windows |
 | `Zenlid-Setup.exe --update` | Closes Zenlid, replaces it and opens it again |
 | `uninstall.exe --quiet` | Removes Zenlid without questions and keeps the settings |

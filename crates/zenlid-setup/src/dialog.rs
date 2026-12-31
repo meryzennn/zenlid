@@ -1,10 +1,17 @@
 //! The few questions, asked with the dialogs of Windows.
 
-use std::io;
+use crate::steps;
+use std::{io, path::PathBuf};
 use windows::{
     Win32::{
         Foundation::HINSTANCE,
-        System::LibraryLoader::GetModuleHandleW,
+        System::{
+            Com::{
+                CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+                CoTaskMemFree, CoUninitialize,
+            },
+            LibraryLoader::GetModuleHandleW,
+        },
         UI::{
             Controls::{
                 TASKDIALOG_BUTTON, TASKDIALOG_COMMON_BUTTON_FLAGS, TASKDIALOGCONFIG,
@@ -13,6 +20,10 @@ use windows::{
                 TDF_VERIFICATION_FLAG_CHECKED, TaskDialogIndirect,
             },
             HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext},
+            Shell::{
+                FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog,
+                SIGDN_FILESYSPATH,
+            },
             WindowsAndMessaging::{MB_ICONERROR, MessageBoxW},
         },
     },
@@ -20,23 +31,31 @@ use windows::{
 };
 
 const CHOSEN: i32 = 100;
+const SECOND: i32 = 101;
 
 struct Question<'a> {
     title: &'a str,
     text: &'a str,
     button: &'a str,
+    second: Option<&'a str>,
     check: Option<(&'a str, bool)>,
     other: TASKDIALOG_COMMON_BUTTON_FLAGS,
 }
 
-/// Returns the state of the checkbox once the button is chosen, and nothing otherwise.
+/// Returns the state of the checkbox once the first button is chosen, and nothing otherwise.
 fn ask(question: &Question<'_>) -> io::Result<Option<bool>> {
+    show(question).map(|(pressed, checked)| (pressed == CHOSEN).then_some(checked))
+}
+
+/// Returns the button and the state of the checkbox.
+fn show(question: &Question<'_>) -> io::Result<(i32, bool)> {
     let [title, text, button] = [question.title, question.text, question.button].map(HSTRING::from);
     let check = HSTRING::from(question.check.map_or("", |(check, _)| check));
-    let button = [TASKDIALOG_BUTTON {
-        nButtonID: CHOSEN,
-        pszButtonText: PCWSTR(button.as_ptr()),
-    }];
+    let second = HSTRING::from(question.second.unwrap_or_default());
+    let buttons = [(CHOSEN, &button), (SECOND, &second)].map(|(id, text)| TASKDIALOG_BUTTON {
+        nButtonID: id,
+        pszButtonText: PCWSTR(text.as_ptr()),
+    });
     let mut flags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_USE_COMMAND_LINKS | TDF_SIZE_TO_CONTENT;
     if question.check.is_some_and(|(_, on)| on) {
         flags |= TDF_VERIFICATION_FLAG_CHECKED;
@@ -57,8 +76,8 @@ fn ask(question: &Question<'_>) -> io::Result<Option<bool>> {
             },
             pszMainInstruction: PCWSTR(title.as_ptr()),
             pszContent: PCWSTR(text.as_ptr()),
-            cButtons: 1,
-            pButtons: button.as_ptr(),
+            cButtons: 1 + u32::from(question.second.is_some()),
+            pButtons: buttons.as_ptr(),
             nDefaultButton: CHOSEN,
             pszVerificationText: if check.is_empty() {
                 PCWSTR::null()
@@ -69,19 +88,75 @@ fn ask(question: &Question<'_>) -> io::Result<Option<bool>> {
         };
         TaskDialogIndirect(&config, Some(&mut pressed), None, Some(&mut checked))?;
     }
-    Ok((pressed == CHOSEN).then_some(checked.as_bool()))
+    Ok((pressed, checked.as_bool()))
 }
 
-/// Whether Zenlid should start with Windows, or nothing when the user does not want it.
-pub fn welcome() -> io::Result<Option<bool>> {
+/// Where Zenlid goes and whether it starts with Windows, or nothing when the user does not want
+/// it. The hooks of the agents name the folder, so an installed Zenlid stays where it is.
+pub fn welcome(mut folder: PathBuf, installed: bool) -> io::Result<Option<(PathBuf, bool)>> {
     let title = concat!("Install Zenlid ", env!("CARGO_PKG_VERSION"), "?");
-    ask(&Question {
-        title,
-        text: "A notch for Windows with your music, coding agents, timer, files, weather and PC.",
-        button: "Install Zenlid\nJust for you. No administrator needed.",
-        check: Some(("Start Zenlid with Windows", true)),
-        other: TDCBF_CANCEL_BUTTON,
-    })
+    let mut startup = true;
+    loop {
+        let place = folder.display();
+        let text = if installed {
+            format!(
+                "This replaces the Zenlid in {place}\n\nTo move it, remove it in Windows \
+                 Settings first. Your settings stay."
+            )
+        } else {
+            format!(
+                "A notch for Windows with your music, coding agents, timer, files, weather and \
+                 PC.\n\nFolder: {place}"
+            )
+        };
+        let (pressed, checked) = show(&Question {
+            title,
+            text: &text,
+            button: "Install Zenlid\nJust for you. No administrator needed.",
+            second: (!installed).then_some("Choose another folder"),
+            check: Some(("Start Zenlid with Windows", startup)),
+            other: TDCBF_CANCEL_BUTTON,
+        })?;
+        startup = checked;
+        match pressed {
+            CHOSEN => return Ok(Some((folder, startup))),
+            SECOND => {
+                if let Some(chosen) = pick()? {
+                    match steps::inside(&chosen) {
+                        Ok(inside) => folder = inside,
+                        Err(reason) => error(&reason.to_string()),
+                    }
+                }
+            }
+            _ => return Ok(None),
+        }
+    }
+}
+
+/// A folder from the dialog of Windows, or nothing when the user goes back.
+fn pick() -> io::Result<Option<PathBuf>> {
+    // SAFETY: COM is started for this thread and stopped after the last object is gone. The
+    // path belongs to this call and is copied before Windows gets it back.
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        let choose = || -> windows::core::Result<Option<PathBuf>> {
+            let dialog: IFileOpenDialog =
+                CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+            dialog.SetOptions(dialog.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)?;
+            dialog.SetTitle(w!("Where should Zenlid go?"))?;
+            // Closing the dialog is an error for Windows, but not for us.
+            if dialog.Show(None).is_err() {
+                return Ok(None);
+            }
+            let path = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+            let text = path.to_hstring();
+            CoTaskMemFree(Some(path.0.cast()));
+            Ok(Some(PathBuf::from(text.to_os_string())))
+        };
+        let chosen = choose();
+        CoUninitialize();
+        Ok(chosen?)
+    }
 }
 
 /// Whether to open Zenlid now.
@@ -90,6 +165,7 @@ pub fn done() -> io::Result<bool> {
         title: "Zenlid is installed",
         text: "Look at the top center of your screen. A right click on the tray icon opens Settings.",
         button: "Open Zenlid",
+        second: None,
         check: None,
         other: TDCBF_CLOSE_BUTTON,
     })?;
@@ -102,6 +178,7 @@ pub fn remove() -> io::Result<Option<bool>> {
         title: "Remove Zenlid?",
         text: "This also takes Zenlid’s hooks out of your agents. Their own settings stay.",
         button: "Remove Zenlid",
+        second: None,
         check: Some(("Delete my Zenlid settings too", false)),
         other: TDCBF_CANCEL_BUTTON,
     })
@@ -112,6 +189,7 @@ pub fn removed() -> io::Result<()> {
         title: "Zenlid is removed",
         text: "Thank you for giving it a try.",
         button: "Close",
+        second: None,
         check: None,
         other: TASKDIALOG_COMMON_BUTTON_FLAGS(0),
     })

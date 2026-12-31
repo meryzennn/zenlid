@@ -3,7 +3,6 @@ use crate::render::menu::Entry;
 use crate::{
     dashboard::{
         DRAFT, SLIDE, TILES, TIMELINE, TODO_ROW, TODO_ROWS, TODO_TOP, TimerControl, TodoAction,
-        Tour,
     },
     media::MediaCommand,
     render::STOPS,
@@ -280,21 +279,8 @@ impl Notch {
             Action::Refresh => cell.borrow_mut().refresh(Instant::now()),
             Action::Settings => self.send(Command::Settings),
             Action::Tour(tour) => {
-                let mut d = cell.borrow_mut();
-                match tour {
-                    Tour::Close => d.end_tour(),
-                    Tour::Back => d.show_tour(-1, Instant::now()),
-                    Tour::Next => d.show_tour(1, Instant::now()),
-                    Tour::Link => {
-                        let stop = d.tour.and_then(|(stop, _)| STOPS[stop].link);
-                        if let Some((_, page)) = stop {
-                            self.send(Command::SettingsAt(page));
-                        }
-                    }
-                }
-                let ended = d.tour.is_none();
-                drop(d);
-                if ended {
+                cell.borrow_mut().tour_control(tour, Instant::now());
+                if cell.borrow().tour.is_none() {
                     self.update_visibility(hwnd)?;
                     self.change_mode(hwnd, self.resting_mode())?;
                 }

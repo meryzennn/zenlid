@@ -3,7 +3,7 @@
 use crate::payload::{self, Payload};
 use std::{
     env,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fs, io,
     path::{Path, PathBuf},
     process::Command,
@@ -49,8 +49,58 @@ fn base(variable: &str) -> io::Result<PathBuf> {
         .ok_or_else(|| io::Error::other(format!("Windows does not say where {variable} is.")))
 }
 
-fn folder() -> io::Result<PathBuf> {
-    Ok(base("LOCALAPPDATA")?.join("Programs").join("Zenlid"))
+/// Where Zenlid is now, if this installer put it there.
+pub fn installed() -> Option<PathBuf> {
+    text(ENTRY, w!("InstallLocation"))
+        .map(PathBuf::from)
+        .filter(|folder| folder.is_absolute() && folder.join(APP).is_file())
+}
+
+/// Where Zenlid is, or where it goes unless the user chooses another folder.
+pub fn folder() -> io::Result<PathBuf> {
+    match installed() {
+        Some(folder) => Ok(folder),
+        None => Ok(base("LOCALAPPDATA")?.join("Programs").join("Zenlid")),
+    }
+}
+
+/// The folder for Zenlid inside of the chosen one. It has to be new or empty, since removing
+/// Zenlid clears it again.
+pub fn inside(chosen: &Path) -> io::Result<PathBuf> {
+    let own = |name: &OsStr| name.eq_ignore_ascii_case("Zenlid");
+    let folder = if chosen.file_name().is_some_and(own) {
+        chosen.to_owned()
+    } else {
+        chosen.join("Zenlid")
+    };
+    let new = !folder.exists();
+    if !new && fs::read_dir(&folder)?.next().is_some() {
+        let folder = folder.display();
+        return Err(io::Error::other(format!(
+            "{folder} already has files in it. Choose another folder."
+        )));
+    }
+    let probe = folder.join("zenlid.tmp");
+    let usable = fs::create_dir_all(&folder)
+        .and_then(|()| fs::write(&probe, b""))
+        .and_then(|()| fs::remove_file(&probe));
+    if new {
+        let _ = fs::remove_dir(&folder);
+    }
+    usable.map_err(|error| {
+        let folder = folder.display();
+        io::Error::other(format!(
+            "Zenlid cannot be installed in {folder}. Choose another folder.\n\n{error}"
+        ))
+    })?;
+    Ok(folder)
+}
+
+/// Whether this installer writes a file of that name, also while it replaces one.
+fn is_part(name: &OsStr) -> bool {
+    let name = name.to_string_lossy().to_ascii_lowercase();
+    let name = name.trim_end_matches(".old").trim_end_matches(".new");
+    name.starts_with("zenlid") || ["license.txt", "third-party.txt", UNINSTALLER].contains(&name)
 }
 
 fn shortcut() -> io::Result<PathBuf> {
@@ -135,6 +185,27 @@ fn replace(folder: &Path, files: &[(&str, &[u8])]) -> io::Result<()> {
     result
 }
 
+fn text(key: PCWSTR, name: PCWSTR) -> Option<String> {
+    let mut text = [0u16; 520];
+    let mut size = size_of_val(&text) as u32;
+    let data = Some(text.as_mut_ptr().cast());
+    // SAFETY: The buffer has `size` bytes, and Windows terminates what it writes there.
+    let read = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key,
+            name,
+            RRF_RT_REG_SZ,
+            None,
+            data,
+            Some(&mut size),
+        )
+    };
+    let length = text.iter().position(|unit| *unit == 0)?;
+    read.is_ok()
+        .then(|| String::from_utf16_lossy(&text[..length]))
+}
+
 fn write(key: PCWSTR, name: PCWSTR, text: &str) -> io::Result<()> {
     let text = HSTRING::from(text);
     let size = ((text.len() + 1) * 2) as u32;
@@ -198,17 +269,13 @@ fn link(path: &Path, target: &Path) -> io::Result<()> {
 }
 
 /// An update keeps the choice about starting with Windows.
-pub fn install(payload: &Payload<'_>, startup: Option<bool>) -> io::Result<()> {
-    let folder = folder()?;
-    fs::create_dir_all(&folder)?;
+pub fn install(payload: &Payload<'_>, folder: &Path, startup: Option<bool>) -> io::Result<()> {
+    fs::create_dir_all(folder)?;
     close_all()?;
     let mut files = payload.files.clone();
     files.push((UNINSTALLER, payload.program));
-    replace(&folder, &files)?;
-    register(
-        &folder,
-        files.iter().map(|(_, content)| content.len()).sum(),
-    )?;
+    replace(folder, &files)?;
+    register(folder, files.iter().map(|(_, content)| content.len()).sum())?;
     let app = folder.join(APP);
     match startup {
         Some(true) => write(RUN, NAME, &quoted(&app))?,
@@ -228,22 +295,9 @@ pub fn open() -> io::Result<()> {
 
 /// Another copy of Zenlid may have its own entry, which stays.
 fn forget_startup(app: &Path) {
-    let mut text = [0u16; 520];
-    let mut size = size_of_val(&text) as u32;
-    let data = Some(text.as_mut_ptr().cast());
-    // SAFETY: The buffer has `size` bytes, and Windows terminates what it writes there.
-    unsafe {
-        let read = RegGetValueW(
-            HKEY_CURRENT_USER,
-            RUN,
-            NAME,
-            RRF_RT_REG_SZ,
-            None,
-            data,
-            Some(&mut size),
-        );
-        let length = text.iter().position(|unit| *unit == 0).unwrap_or(0);
-        if read.is_ok() && String::from_utf16_lossy(&text[..length]) == quoted(app) {
+    if text(RUN, NAME).is_some_and(|entry| entry == quoted(app)) {
+        // SAFETY: Both names are terminated.
+        unsafe {
             let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, NAME);
         }
     }
@@ -252,7 +306,8 @@ fn forget_startup(app: &Path) {
 pub fn uninstall(data: bool) -> io::Result<()> {
     let own = env::current_exe()?;
     let folder = folder()?;
-    if own.parent() != Some(&folder) {
+    let here = |parent: &Path| parent.as_os_str().eq_ignore_ascii_case(&folder);
+    if !own.parent().is_some_and(here) {
         return Err(io::Error::other(
             "This installer has no files. Download it again.",
         ));
@@ -263,7 +318,7 @@ pub fn uninstall(data: bool) -> io::Result<()> {
     forget_startup(&folder.join(APP));
     let _ = fs::remove_file(shortcut()?);
     for entry in fs::read_dir(&folder)?.flatten() {
-        if entry.path() != own {
+        if entry.path() != own && is_part(&entry.file_name()) {
             let _ = fs::remove_file(entry.path());
         }
     }
@@ -286,6 +341,29 @@ pub fn uninstall(data: bool) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chosen_folder_gets_its_own_and_foreign_files_are_safe() -> io::Result<()> {
+        let chosen = env::temp_dir().join(format!("zenlid folder {}", std::process::id()));
+        let own = chosen.join("Zenlid");
+        assert_eq!(inside(&chosen)?, own);
+        assert!(!own.exists());
+        fs::create_dir_all(&own)?;
+        assert_eq!(inside(&own)?, own);
+        fs::write(own.join("README.md"), b"")?;
+        assert!(inside(&own).is_err() && inside(&chosen).is_err());
+        fs::remove_dir_all(&chosen)?;
+        for name in [
+            "zenlid.exe",
+            "zenlid-hook.exe.old",
+            "LICENSE.txt",
+            "uninstall.exe",
+        ] {
+            assert!(is_part(name.as_ref()), "{name}");
+        }
+        assert!(!is_part("README.md".as_ref()) && !is_part("notes.txt".as_ref()));
+        Ok(())
+    }
 
     #[test]
     fn files_are_replaced_together_or_not_at_all() -> io::Result<()> {
