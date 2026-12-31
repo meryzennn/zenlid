@@ -18,8 +18,8 @@ use windows::{
 };
 use zenlid_core::{
     config::{
-        ACCENTS, CLOCKS, Config, FRAME_RATES, General, Prayer, REMIND_MINUTES, THEMES,
-        TITLE_WIDTHS, Weather,
+        ACCENTS, CLOCKS, Config, FRAME_RATES, Fasting, General, IMSAK_MINUTES, Prayer,
+        REMIND_MINUTES, THEMES, TITLE_WIDTHS, Weather,
     },
     theme::Theme,
     weather::{Place, valid_place},
@@ -27,6 +27,7 @@ use zenlid_core::{
 use zenlid_hook::links::{SetupState, SetupStates};
 
 /// The first page ID. IDs of pages have no gaps.
+pub const FASTING: i32 = 5;
 pub const PRAYER: i32 = 6;
 pub const LOOK: i32 = 7;
 pub const MORE: i32 = 8;
@@ -152,6 +153,13 @@ const SAVING: i32 = 304;
 pub const TOUR: i32 = 310;
 pub const SCALE_RESET: i32 = 311;
 pub const OFFSET_RESET: i32 = 312;
+const SHOW_FASTING: i32 = 320;
+/// The kinds of fasts, in the order of `fasts`.
+const FAST: i32 = 321;
+/// Automatic, then `IMSAK_MINUTES`.
+const IMSAK: i32 = 325;
+/// One day less, automatic, and one day more.
+const HIJRI: i32 = 330;
 pub const PRAYER_RESULT: i32 = 307;
 pub const LAST_PRAYER_RESULT: i32 = 309;
 const AUTO_UPDATE: i32 = 231;
@@ -276,6 +284,7 @@ const CONTROLS: &[Spec] = &[
     (0, SYSTEM, Button, [10, 394, 172, 30], "System"),
     (0, WEATHER, Button, [10, 426, 172, 30], "Weather"),
     (0, PRAYER, Button, [10, 458, 172, 30], "Prayer times"),
+    (0, FASTING, Button, [10, 490, 172, 30], "Fasting"),
     (0, ABOUT, Button, [10, 584, 172, 30], "About"),
     (0, HEADING, Label, [214, 20, 418, 26], "General"),
 
@@ -552,6 +561,29 @@ const CONTROLS: &[Spec] = &[
     (PRAYER, ADHAN_CHOOSE, Button, [488, 538, 72, 28], "Choose…"),
     (PRAYER, ADHAN_CLEAR, Button, [564, 538, 54, 28], "Reset"),
 
+    (FASTING, SECTION, Label, section(64), "Prayer times"),
+    (FASTING, SHOW_FASTING, Toggle, row(82, 46), "Show fasting\nImsak, iftar and your next fast on the Prayer times page"),
+    (FASTING, SECTION, Label, section(140), "Days that you fast"),
+    (FASTING, FAST, Toggle, row(158, 36), "Ramadan"),
+    (FASTING, FAST + 1, Toggle, row(194, 36), "Mondays and Thursdays"),
+    (FASTING, FAST + 2, Toggle, row(230, 46), "White days\nThe 13th, 14th and 15th of each Hijri month"),
+    (FASTING, FAST + 3, Toggle, row(276, 46), "Arafah and Ashura\n9 Dhul-Hijjah, and 9 and 10 Muharram"),
+    (FASTING, SECTION, Label, section(334), "Imsak"),
+    (FASTING, 0, Label, [228, 358, 156, 18], "Minutes before Fajr"),
+    (FASTING, HINT, Label, [228, 376, 156, 18], "Auto follows the country"),
+    (FASTING, IMSAK, Segment, [391, 363, 45, 26], "Auto"),
+    (FASTING, IMSAK + 1, Segment, [436, 363, 45, 26], "Off"),
+    (FASTING, IMSAK + 2, Segment, [481, 363, 45, 26], "5"),
+    (FASTING, IMSAK + 3, Segment, [526, 363, 45, 26], "10"),
+    (FASTING, IMSAK + 4, Segment, [571, 363, 44, 26], "15"),
+    (FASTING, SECTION, Label, section(410), "Hijri date"),
+    (FASTING, 0, Label, [228, 434, 156, 18], "Move the date"),
+    (FASTING, HINT, Label, [228, 452, 156, 18], "If your authority differs"),
+    (FASTING, HIJRI, Segment, [391, 439, 75, 26], "−1 day"),
+    (FASTING, HIJRI + 1, Segment, [466, 439, 74, 26], "Auto"),
+    (FASTING, HIJRI + 2, Segment, [540, 439, 75, 26], "+1 day"),
+    (FASTING, HINT, Label, [228, 482, 390, 52], "Auto follows the moon by the rule of your place: MABIMS for Indonesia, Malaysia, Singapore and Brunei, Umm al-Qura elsewhere. An official sighting can still differ by a day."),
+
     (ABOUT, SECTION, Label, section(64), "Application"),
     (ABOUT, 0, Label, [290, 95, 170, 20], "Zenlid for Windows"),
     (ABOUT, 0, Value, [460, 95, 158, 20], env!("CARGO_PKG_VERSION")),
@@ -607,6 +639,10 @@ const GROUPS: &[Group] = &[
     (PRAYER, 158, 338, &[204]),
     (PRAYER, 366, 412, &[]),
     (PRAYER, 442, 574, &[486, 530]),
+    (FASTING, 82, 128, &[]),
+    (FASTING, 158, 322, &[194, 230, 276]),
+    (FASTING, 352, 400, &[]),
+    (FASTING, 428, 540, &[476]),
     (SYSTEM, 82, 130, &[]),
     (SYSTEM, 162, 426, &[198, 234, 270, 306, 342, 378]),
     (ABOUT, 82, 195, &[]),
@@ -614,7 +650,9 @@ const GROUPS: &[Group] = &[
     (WEATHER, 200, 330, &[248, 288]),
     (ABOUT, 226, 397, &[]),
 ];
-const SEGMENTS: [(i32, [i32; 4]); 10] = [
+const SEGMENTS: [(i32, [i32; 4]); 12] = [
+    (FASTING, [388, 360, 230, 32]),
+    (FASTING, [388, 436, 230, 32]),
     (DISPLAY, [388, 490, 230, 32]),
     (DISPLAY, [418, 534, 200, 32]),
     (PRAYER, [388, 491, 230, 32]),
@@ -632,6 +670,11 @@ pub fn groups(page: i32) -> impl Iterator<Item = ([i32; 4], &'static [i32])> {
         .iter()
         .filter(move |g| g.0 == page)
         .map(|&(_, top, bottom, rows)| ([PANE[0], top, PANE[1], bottom - top], rows))
+}
+
+fn imsak_choices() -> impl Iterator<Item = (Option<u32>, i32)> {
+    let minutes = IMSAK_MINUTES.into_iter().map(Some);
+    std::iter::once(None).chain(minutes).zip(IMSAK..)
 }
 
 /// A button with a city that was found. It is only there while it has one.
@@ -725,6 +768,8 @@ impl Form {
                             | ROOM
                             | THEME
                             | REMIND
+                            | IMSAK
+                            | HIJRI
                             | FPS
                             | SAVING
                     ) {
@@ -816,7 +861,7 @@ impl Form {
         for (hwnd, page, id, _, _) in self.widgets() {
             // SAFETY: Each control belongs to this UI thread. USERDATA holds only a selection flag.
             unsafe {
-                if (PRAYER..=ABOUT).contains(&id) {
+                if (FASTING..=ABOUT).contains(&id) {
                     SetWindowLongPtrW(hwnd, GWLP_USERDATA, isize::from(id == selected));
                     let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(hwnd), None, true);
                 }
@@ -842,7 +887,7 @@ impl Form {
         for (hwnd, _, id, kind, _) in self.widgets() {
             let enabled = match kind {
                 Label | Value | Middle | Readout => continue,
-                Button if (PRAYER..=ABOUT).contains(&id) || id == CLOSE => true,
+                Button if (FASTING..=ABOUT).contains(&id) || id == CLOSE => true,
                 Button if matches!(id, LOGS | RELEASES | GUIDE | UPDATE | TOUR) => !busy,
                 _ => !busy && writable && (id != STARTUP || startup_known),
             };
@@ -1196,6 +1241,11 @@ impl Form {
             (FROM_WEATHER, cfg.prayer.use_weather_location),
             (HANAFI, cfg.prayer.hanafi),
             (PRAYER_ALERTS, cfg.prayer.alerts),
+            (SHOW_FASTING, cfg.fasting.enabled),
+            (FAST, cfg.fasting.ramadan),
+            (FAST + 1, cfg.fasting.weekly),
+            (FAST + 2, cfg.fasting.white_days),
+            (FAST + 3, cfg.fasting.arafah_ashura),
             (MINIMAL, cfg.display.minimal),
             (CLOCK, cfg.display.clock),
             (NOTCH_MUSIC, cfg.display.show_music),
@@ -1300,6 +1350,12 @@ impl Form {
         for (minutes, id) in REMIND_MINUTES.into_iter().zip(REMIND..) {
             self.check(id, minutes == cfg.prayer.remind_minutes);
         }
+        for (minutes, id) in imsak_choices() {
+            self.check(id, minutes == cfg.fasting.imsak_minutes);
+        }
+        for (shift, id) in (-1..=1).zip(HIJRI..) {
+            self.check(id, shift == cfg.fasting.hijri_shift);
+        }
         let prayer = &cfg.prayer;
         self.show_adhan(prayer.sound_file.as_deref());
         self.choose_prayer_place(prayer.lat.zip(prayer.lon).map(|(latitude, longitude)| {
@@ -1384,6 +1440,21 @@ impl Form {
         });
         self.set(ADHAN_NAME, name.as_deref().unwrap_or("Zenlid tone"));
         self.adhan.replace(file.map(str::to_owned));
+    }
+
+    fn fasting(&self, fasting: &mut Fasting) {
+        fasting.enabled = self.checked(SHOW_FASTING);
+        fasting.ramadan = self.checked(FAST);
+        fasting.weekly = self.checked(FAST + 1);
+        fasting.white_days = self.checked(FAST + 2);
+        fasting.arafah_ashura = self.checked(FAST + 3);
+        // A value from the file that is not among the choices stays.
+        if let Some((minutes, _)) = imsak_choices().find(|choice| self.checked(choice.1)) {
+            fasting.imsak_minutes = minutes;
+        }
+        if let Some((shift, _)) = (-1..=1).zip(HIJRI..).find(|choice| self.checked(choice.1)) {
+            fasting.hijri_shift = shift;
+        }
     }
 
     fn prayer(&self, prayer: &mut Prayer) -> std::result::Result<(), Invalid> {
@@ -1600,6 +1671,7 @@ impl Form {
         cfg.prayer.enabled = on("prayer", SHOW_PRAYER, original.prayer.enabled);
         cfg.tasks.enabled = on("tasks", LAST_TAB, original.tasks.enabled);
         self.prayer(&mut cfg.prayer)?;
+        self.fasting(&mut cfg.fasting);
         self.weather(&mut cfg.weather)?;
         cfg.weather.enabled = on("weather", SHOW_WEATHER, original.weather.enabled);
         cfg.audio.ignored_apps = self

@@ -32,8 +32,8 @@ pub(crate) const STOPS: [Stop; 6] = [
         title: "Point at me",
         lines: [
             "Move the mouse to the top center and I open.",
-            "Move it away and I close again. I never take",
-            "your keyboard.",
+            "Move it away and I close again. I only use",
+            "your keyboard when you type a task.",
         ],
         link: None,
     },
@@ -42,7 +42,7 @@ pub(crate) const STOPS: [Stop; 6] = [
         lines: [
             "Scroll here, or click the dots at the bottom.",
             "More pages wait in Settings: weather, prayer",
-            "times, a to-do list, and a shelf for files.",
+            "and fasting times, a to-do list, and a shelf.",
         ],
         link: Some(("Choose the pages", "tabs")),
     },
@@ -375,6 +375,7 @@ impl Renderer {
                     (Icon::System, 0x4fd1c5),
                     (Icon::CloudSun, 0x5ab8ff),
                     (Icon::Moon, 0x8ea2ff),
+                    (Icon::Fasting, 0xffb454),
                     (Icon::Tasks, 0x5fd38a),
                     (Icon::Shelf, 0xffc24b),
                 ];

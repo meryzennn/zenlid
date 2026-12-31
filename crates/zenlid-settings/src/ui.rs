@@ -614,7 +614,7 @@ impl Settings {
             return;
         }
         match id {
-            form::PRAYER..=form::ABOUT => {
+            form::FASTING..=form::ABOUT => {
                 let leaving = matches!(self.page, form::CLAUDE | form::MORE) && id != self.page;
                 if self.page != id {
                     self.page = id;
@@ -933,7 +933,7 @@ pub fn run() -> Result<()> {
                 let id = GetDlgCtrlID(focus);
                 if matches!(
                     id,
-                    form::PRAYER
+                    form::FASTING
                         ..=form::ABOUT
                             | form::SOUND_PLAY..=form::SOUND_CHOOSE
                             | form::ADHAN_PLAY..=form::ADHAN_CLEAR

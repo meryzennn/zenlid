@@ -622,6 +622,7 @@ fn nav_icon(id: i32) -> Icon {
         form::SYSTEM => Icon::System,
         form::WEATHER => Icon::CloudSun,
         form::PRAYER => Icon::Moon,
+        form::FASTING => Icon::Fasting,
         _ => Icon::About,
     }
 }
@@ -632,7 +633,7 @@ pub fn button(item: &DRAWITEMSTRUCT) {
 
 fn paint_button(dc: HDC, item: &DRAWITEMSTRUCT) {
     let id = item.CtlID as i32;
-    let nav = (form::PRAYER..=form::ABOUT).contains(&id);
+    let nav = (form::FASTING..=form::ABOUT).contains(&id);
     let has = |state: windows::Win32::UI::Controls::ODS_FLAGS| item.itemState.0 & state.0 != 0;
     // SAFETY: The selection flag belongs to this live button.
     let active = nav && unsafe { GetWindowLongPtrW(item.hwndItem, GWLP_USERDATA) } != 0;
@@ -1112,8 +1113,6 @@ unsafe extern "system" fn slider(
             }
             WM_ERASEBKGND => return LRESULT(1),
             WM_PAINT => {
-                // The native control only invalidates its own thumb when it moves.
-                let _ = InvalidateRect(Some(hwnd), None, false);
                 let mut paint = PAINTSTRUCT::default();
                 let dc = BeginPaint(hwnd, &mut paint);
                 let mut rect = RECT::default();
@@ -1139,7 +1138,6 @@ unsafe extern "system" fn slider(
                 SendMessageW(hwnd, TBM_SETPOS, Some(WPARAM(1)), Some(at));
                 let parent = GetParent(hwnd).unwrap_or_default();
                 SendMessageW(parent, WM_HSCROLL, None, Some(LPARAM(hwnd.0 as isize)));
-                let _ = InvalidateRect(Some(hwnd), None, false);
                 return LRESULT(0);
             }
             WM_LBUTTONUP => {
@@ -1148,6 +1146,12 @@ unsafe extern "system" fn slider(
                 let end = WPARAM(TB_ENDTRACK as usize);
                 SendMessageW(parent, WM_HSCROLL, Some(end), Some(LPARAM(hwnd.0 as isize)));
                 return LRESULT(0);
+            }
+            // The native control repaints only its own small thumb when it moves.
+            TBM_SETPOS | WM_KEYDOWN | WM_MOUSEWHEEL => {
+                let result = DefSubclassProc(hwnd, msg, w, l);
+                let _ = InvalidateRect(Some(hwnd), None, false);
+                return result;
             }
             WM_ENABLE | WM_SETFOCUS | WM_KILLFOCUS | WM_UPDATEUISTATE => {
                 let _ = InvalidateRect(Some(hwnd), None, false);

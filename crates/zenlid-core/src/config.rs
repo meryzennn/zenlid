@@ -1,6 +1,6 @@
 //! Versioned, platform-independent user preferences. Enabling a module never connects a host.
 
-use crate::{pomodoro::Plan, system, weather};
+use crate::{hijri::Fasts, pomodoro::Plan, system, weather};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::io;
@@ -27,6 +27,8 @@ pub const ACCENTS: [(&str, u32); 6] = [
 pub const THEMES: [&str; 7] = [
     "black", "graphite", "midnight", "forest", "plum", "light", "glass",
 ];
+/// Minutes from imsak to Fajr. Zero turns imsak off.
+pub const IMSAK_MINUTES: [u32; 4] = [0, 5, 10, 15];
 /// Minutes between a reminder and the prayer. Zero turns reminders off.
 pub const REMIND_MINUTES: [u32; 4] = [0, 5, 10, 15];
 /// Maximum number of per-recording lyric corrections kept in settings.
@@ -66,6 +68,7 @@ section!(Config {
     system: System = System::default(),
     weather: Weather = Weather::default(),
     prayer: Prayer = Prayer::default(),
+    fasting: Fasting = Fasting::default(),
     tasks: Tasks = Tasks::default(),
     #[serde(skip)]
     recovered: bool = false,
@@ -291,6 +294,33 @@ section!(Prayer {
     /// An audio file for the time of prayer. Without one, Zenlid plays its own tone.
     sound_file: Option<String> = None,
 });
+
+// Shown on the Prayer page, so it follows its switch.
+section!(Fasting {
+    enabled: bool = true,
+    /// One of `IMSAK_MINUTES`. Without one, the country decides.
+    imsak_minutes: Option<u32> = None,
+    ramadan: bool = true,
+    /// Mondays and Thursdays.
+    weekly: bool = false,
+    /// The 13th, 14th and 15th of each Hijri month.
+    white_days: bool = false,
+    arafah_ashura: bool = false,
+    /// Days added to the calculated Hijri date, for people who follow another decision.
+    hijri_shift: i32 = 0,
+});
+
+impl Fasting {
+    #[must_use]
+    pub fn fasts(&self) -> Fasts {
+        Fasts {
+            ramadan: self.ramadan,
+            weekly: self.weekly,
+            white_days: self.white_days,
+            arafah_ashura: self.arafah_ashura,
+        }
+    }
+}
 
 section!(Weather {
     enabled: bool = false,

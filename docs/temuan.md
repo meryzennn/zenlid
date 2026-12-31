@@ -839,3 +839,20 @@ CI on `c1ba941` is red because Windows limits the size of the test window on a s
 **A6 · Theme change and Glass (K68).** On Glass the eyes and the notch of the mascot became white washes, so its face was gone. Colors of pictures now stay as they are, checked in renders of the six tour stops and three pages on Glass. The blend of two themes was rendered at four moments. In a running Settings window, the cover of the circle appeared with each click and was gone after 0.75 seconds. The motion itself was not seen on a display. Between a dark theme and Light, text is hard to read for a few hundredths of a second.
 
 **A6 · Reset left an old piece of the slider.** The owner saw it after **Reset**. Windows only repaints its own small thumb when the value changes in code or with the arrow keys. In the window itself, 59 to 91 of 218 columns were stale before the fix, and 0 after it.
+
+**A6 · Beta 2 stalled Settings pages with a slider.** The first fix for the stale slider asked for a new paint inside every paint. Display, Appearance and Alerts then painted without end, which took 0.87 seconds of CPU per second and kept page changes from finishing. The owner recorded it. The slider now asks once, after its value changes. Ten page changes, including all pages with a slider, used no measurable CPU at rest, and the slider still has no stale columns after **Reset** or an arrow key. Format, Clippy, 260 tests and the release build passed.
+
+**A5 · Fasting and the Hijri date (K70).** The first version only looked for the moon from Aceh and measured Malaysia like Indonesia. A check against published sources on 31 December 2026 found both mistakes: 1 Rajab 1448 was a day late for Indonesia, and 1 Muharram and 1 Shaban 1448 a day early for Malaysia.
+
+Now the date matches all 29 checked month starts of Indonesia (decisions of the ministry from 2022 to 2026, its calendar for 2027, and public holidays from 2024 to 2026) and all 27 of Malaysia (its calendar from January 2026 to December 2027, and two months of 2025). Against the Umm al-Qura calendar of .NET, 551 of 552 months from 1425 to 1470 start on the same day. The position of the moon matches [BMKG](https://www.bmkg.go.id/tanda-waktu/hilal-gerhana) and MUIS within 0.06 degrees.
+
+| Rule | Source |
+| --- | --- |
+| Indonesia: 3 degrees high from the ground, 6.4 degrees from the sun from the center of the earth | [Regulation 1 of 2026](https://peraturan.bpk.go.id/Download/409326/permenag-no-1-tahun-2026.pdf) |
+| Malaysia, Singapore, Brunei: both from the ground | [MUIS, February 2025](https://www.muis.gov.sg/resources/media-releases/announcement-by-mufti-beginning-of-ramadan-2025-muslims-in-singapore), [IBTimes](https://ibtimes.id/neo-visibilitas-hilal-mabims-dan-awal-ramadan-1446-h) |
+| Elsewhere: Umm al-Qura since 1423 AH | [R.H. van Gent](https://webspace.science.uu.nl/~gent0113/islam/ummalqura_rules.htm) |
+| Imsak 10 minutes before Fajr | [Kemenag](https://kemenag.go.id/nasional/penjelasan-kemenag-waktu-imsak-10-menit-sebelum-subuh-3u18r0), [MUIS](https://ask.gov.sg/muis/questions/cm7x3q4s000q1y5wzcvtaiohq) |
+| No fast on both feasts and on 11 to 13 Dhul-Hijjah | [NU Online](https://islam.nu.or.id/syariah/5-hari-yang-diharamkan-berpuasa-mV3KO) |
+| Isha in Makkah 120 minutes after Maghrib, by the date of the day | [FirdawsWay, with data of KACST](https://firdawsway.app/ar/guides/umm-al-qura-ramadan-isha) |
+
+Open: NU started Rajab 1448 a day after the ministry, and Muhammadiyah expects Eid 1448 a day before it. No calculation can follow both, so people move the date by a day. Pakistan, India and Turkey have rules of their own, for which Umm al-Qura is only close. The page was rendered in nine states, and all choices in Settings › Fasting were saved. No real imsak or iftar was heard yet.

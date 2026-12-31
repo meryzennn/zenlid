@@ -12,6 +12,7 @@ mod demo_event;
 mod demo_sessions;
 pub mod digits;
 pub mod heat;
+pub mod hijri;
 pub mod icons;
 mod limits;
 pub mod lyrics;
@@ -42,7 +43,7 @@ pub use limits::{
     Reading, parse_status_line, parse_usage_line,
 };
 pub use motion::NotchMotion;
-pub use notices::{Call, LIFETIME as NOTICE_LIFETIME, Notice, NoticeQueue};
+pub use notices::{Call, LIFETIME as NOTICE_LIFETIME, Moment, Notice, NoticeQueue};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotchMode {

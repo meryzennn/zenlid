@@ -24,7 +24,16 @@ pub struct Call {
     pub prayer: Prayer,
     /// Unix seconds.
     pub at: i64,
-    pub soon: bool,
+    pub moment: Moment,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Moment {
+    /// A reminder before the prayer.
+    Soon,
+    /// Before the Fajr of a fast, when people stop eating.
+    Imsak,
+    Now,
 }
 
 impl Notice {

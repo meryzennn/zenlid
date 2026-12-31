@@ -10,11 +10,14 @@ use super::{
 };
 use crate::{
     clock,
-    dashboard::{Action, Dashboard},
+    dashboard::{Action, Dashboard, Fasting},
     runtime::unix_now,
 };
 use std::f32::consts::{PI, TAU};
-use zenlid_core::prayer::{Now, Prayer, method_at};
+use zenlid_core::{
+    hijri::Fast,
+    prayer::{Now, Prayer, method_at},
+};
 
 pub(super) const PRAYER: u32 = 0x8ea2ff;
 const SOFT: u32 = 0xcbcbd1;
@@ -106,8 +109,48 @@ fn left(seconds: i64, exact: bool) -> String {
     format!("{}h {:02}m", minutes / 60, minutes % 60)
 }
 
+/// What the page says about fasting, and how much of the day of a fast is over.
+fn fast_text(
+    fasting: &Fasting,
+    unix: i64,
+    [fajr, _, _, _, maghrib, _]: [i64; 6],
+) -> Option<(String, Option<f32>)> {
+    if let Some(fast) = fasting.today.filter(|_| unix < maghrib) {
+        let name = match fast {
+            Fast::Ramadan => format!("Ramadan {}", fasting.date.day),
+            _ => fast.name().into(),
+        };
+        let imsak = fajr - i64::from(fasting.imsak) * 60;
+        return Some(if unix < imsak {
+            let what = if fasting.imsak > 0 { "imsak" } else { "starts" };
+            let rest = left(imsak - unix, false);
+            (format!("{name}   ·   {what} in {rest}"), None)
+        } else {
+            let part = (unix - fajr) as f32 / (maghrib - fajr).max(1) as f32;
+            let rest = left(maghrib - unix, false);
+            (format!("{name}   ·   iftar in {rest}"), Some(part.max(0.0)))
+        });
+    }
+    let (days, fast) = fasting.next?;
+    let name = fast.name();
+    let text = match days {
+        1 => format!("{name} tomorrow"),
+        days => format!("{name} in {days} days"),
+    };
+    Some((text, None))
+}
+
 fn ball([x, y]: [f32; 2], r: f32) -> [f32; 4] {
     [x - r, y - r, x + r, y + r]
+}
+
+/// One time of the day. Imsak is not a prayer.
+struct Tile {
+    name: &'static str,
+    prayer: Option<Prayer>,
+    at: i64,
+    current: bool,
+    next: bool,
 }
 
 impl Renderer {
@@ -138,22 +181,88 @@ impl Renderer {
         }
         self.countdown(&now, unix, calling, d.scene_fps().is_some(), t);
 
-        for (index, (prayer, at)) in Prayer::ALL.into_iter().zip(times).enumerate() {
+        let fasting = d.fasting(unix);
+        if let Some((text, part)) = fasting.and_then(|f| fast_text(&f, unix, times)) {
+            let shown = ease((t - 0.45) / 0.4);
+            self.nudge(12.0 * (1.0 - shown), 0.0);
+            self.faded(shown, |s| s.fast(&text, part, t));
+            self.nudge(-12.0 * (1.0 - shown), 0.0);
+        }
+
+        // Imsak only matters to someone who fasts, today or tomorrow.
+        let fasts = |f: &Fasting| f.today.is_some() || f.next.is_some_and(|(days, _)| days == 1);
+        let imsak = fasting.filter(|f| f.imsak > 0 && fasts(f)).map(|f| Tile {
+            name: "Imsak",
+            prayer: None,
+            at: times[0] - i64::from(f.imsak) * 60,
+            current: false,
+            next: f.today.is_some() && unix < times[0] - i64::from(f.imsak) * 60,
+        });
+        let prayers = Prayer::ALL.into_iter().zip(times).map(|(prayer, at)| Tile {
+            name: prayer.name(),
+            prayer: Some(prayer),
+            at,
+            current: now.current == Some(prayer) && now.since == at,
+            next: now.next == prayer && now.at == at,
+        });
+        let count = if imsak.is_some() { 7 } else { 6 };
+        let step = (502.0 + 4.4) / count as f32;
+        for (index, tile) in imsak.into_iter().chain(prayers).enumerate() {
             // They come up one after the other.
             let shown = ease((t - 0.12 - 0.05 * index as f32) / 0.35);
-            let left = 19.0 + 84.4 * index as f32;
+            let left = 19.0 + step * index as f32;
             self.nudge(0.0, 9.0 * (1.0 - shown));
             self.faded(shown, |s| {
-                s.moment([left, 200.0], prayer, at, &now, unix, t)
+                s.moment([left, 200.0, left + step - 4.4, 266.0], &tile, unix, t);
             });
             self.nudge(0.0, -9.0 * (1.0 - shown));
         }
-        let text = d
+        let mut text = d
             .prayer_place()
             .map_or_else(String::new, |(name, latitude, longitude)| {
                 format!("{name}   ·   {}", method_at(latitude, longitude).name)
             });
+        if let Some(date) = fasting.map(|f| f.date) {
+            text += &format!("   ·   {} {} {}", date.day, date.month_name(), date.year);
+        }
         self.write([270.0, 283.0], 480.0, &text, (11.5, 500, MUTED), Middle);
+    }
+
+    /// The next fast, or a day of fasting that fills up until iftar.
+    fn fast(&self, text: &str, part: Option<f32>, t: f32) {
+        let wide = self.fonts.measure(text, 11.0, 650) + 36.0;
+        let [r, top, bottom] = [SCENE[2] - 7.0, 169.0, 186.0];
+        let l = r - wide;
+        let bounds = [l, top, r, bottom];
+        if self.contrast.is_none() {
+            self.fill_card(bounds, 8.5, 0x05060f | SOLID, 0.5);
+            self.fill_card(bounds, 8.5, PAPER, 0.13);
+        }
+        if let Some(part) = part.filter(|_| self.contrast.is_none()) {
+            let end = l + wide * part.min(1.0) * ease((t - 0.5) / 1.1);
+            // SAFETY: The clip is nested in the active draw batch and popped below.
+            unsafe {
+                self.target.PushAxisAlignedClip(
+                    &rect([l, top, end, bottom]),
+                    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                );
+            }
+            self.fill_card(bounds, 8.5, 0xff9a4d | SOLID, 0.62);
+            // SAFETY: Balances the clip above.
+            unsafe { self.target.PopAxisAlignedClip() };
+            let glow = 0.5 + 0.5 * (t * 2.4).sin();
+            let dot = [end.clamp(l + 5.0, r - 5.0), (top + bottom) / 2.0];
+            self.fill_card(ball(dot, 5.0 + glow), 6.0, LAMP, 0.3);
+        }
+        let middle = (top + bottom) / 2.0;
+        self.icon(Icon::Fasting, [l + 14.0, middle], 12.5, PAPER, 1.0);
+        self.write(
+            [l + 25.0, middle + 4.0],
+            wide,
+            text,
+            (11.0, 650, PAPER),
+            Start,
+        );
     }
 
     fn countdown(&self, now: &Now, unix: i64, calling: bool, exact: bool, t: f32) {
@@ -259,7 +368,7 @@ impl Renderer {
                 } else {
                     0.0
                 };
-                s.buddy([318.0 + x, HORIZON - 5.0 - hop], 9.5, mood, t);
+                s.buddy([268.0 + x, HORIZON - 5.0 - hop], 9.5, mood, t);
             }
             // The words stand on the left, also in front of a bright day.
             s.shade(
@@ -400,11 +509,16 @@ impl Renderer {
     }
 
     /// One time of the day with a small picture of its sun.
-    fn moment(&self, [l, y]: [f32; 2], prayer: Prayer, at: i64, now: &Now, unix: i64, t: f32) {
-        let bounds = [l, y, l + 80.0, y + 66.0];
-        let x = l + 40.0;
-        let current = now.current == Some(prayer) && now.since == at;
-        let next = now.next == prayer && now.at == at;
+    fn moment(&self, bounds: [f32; 4], tile: &Tile, unix: i64, t: f32) {
+        let &Tile {
+            name,
+            prayer,
+            at,
+            current,
+            next,
+        } = tile;
+        let [l, y, r, _] = bounds;
+        let (x, wide) = ((l + r) / 2.0, r - l - 4.0);
         self.card(bounds, 13.0, if current { SURFACE } else { CARD });
         if next && self.contrast.is_none() {
             let beat = 0.5 + 0.5 * (t * 2.2).sin();
@@ -414,19 +528,14 @@ impl Renderer {
         let ink = if past { MUTED } else { WHITE };
         let shown = if past { 0.45 } else { 1.0 };
         self.faded(shown, |s| s.badge([x, y + 19.0], prayer, t));
-        let name = if next || current { WHITE } else { SOFT };
-        self.write(
-            [x, y + 42.0],
-            76.0,
-            prayer.name(),
-            (11.5, 600, name),
-            Middle,
-        );
+        let bright = if next || current { WHITE } else { SOFT };
+        self.write([x, y + 42.0], wide, name, (11.5, 600, bright), Middle);
         let time = clock::local_time(at).map_or_else(String::new, |local| clock::label(&local));
-        self.write([x, y + 58.0], 76.0, &time, (13.0, 700, ink), Middle);
+        let size = if wide < 70.0 { 12.0 } else { 13.0 };
+        self.write([x, y + 58.0], wide, &time, (size, 700, ink), Middle);
     }
 
-    fn badge(&self, [x, y]: [f32; 2], prayer: Prayer, t: f32) {
+    fn badge(&self, [x, y]: [f32; 2], prayer: Option<Prayer>, t: f32) {
         let line = y + 6.0;
         let rays = |at: [f32; 2], ink: u32, from: f32, half: bool| {
             let count = if half { 5 } else { 8 };
@@ -457,6 +566,10 @@ impl Renderer {
         let ground = || {
             let ink = self.ink(MUTED);
             self.streak([x - 12.0, line], [x + 12.0, line], 1.5, ink, 1.0);
+        };
+        let Some(prayer) = prayer else {
+            self.icon(Icon::Fasting, [x, y], 21.0, 0xffb454, 1.0);
+            return;
         };
         match prayer {
             Prayer::Fajr => {
@@ -560,6 +673,7 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zenlid_core::hijri::Hijri;
 
     const TIMES: [i64; 6] = [16_000, 20_000, 43_000, 55_000, 65_000, 69_500];
 
@@ -569,6 +683,34 @@ mod tests {
         assert_eq!(left(3_601, false), "1h 01m");
         assert_eq!(left(3_661, true), "1:01:01");
         assert_eq!(left(59, true), "0:00:59");
+    }
+
+    #[test]
+    fn a_fast_counts_to_imsak_then_to_iftar_and_then_to_the_next() {
+        let date = Hijri {
+            year: 1448,
+            month: 9,
+            day: 12,
+        };
+        let mut fasting = Fasting {
+            date,
+            today: Some(Fast::Ramadan),
+            next: Some((1, Fast::Ramadan)),
+            imsak: 10,
+        };
+        let text = |f: &Fasting, unix| fast_text(f, unix, TIMES).unwrap();
+        assert_eq!(text(&fasting, 11_800).0, "Ramadan 12   ·   imsak in 1h 00m");
+        assert_eq!(
+            text(&fasting, 15_400).0,
+            "Ramadan 12   ·   iftar in 13h 47m"
+        );
+        assert_eq!(text(&fasting, 40_500).1, Some(0.5));
+        assert_eq!(text(&fasting, 65_000), ("Ramadan tomorrow".into(), None));
+        fasting.today = None;
+        fasting.next = Some((4, Fast::Monday));
+        assert_eq!(text(&fasting, 11_800).0, "Monday fast in 4 days");
+        fasting.next = None;
+        assert_eq!(fast_text(&fasting, 11_800, TIMES), None);
     }
 
     #[test]

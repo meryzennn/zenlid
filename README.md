@@ -32,7 +32,7 @@ It is written in Rust straight on Win32, Direct2D and DirectComposition. There i
 | **Timer** | Focus sessions with breaks, a stopwatch and a countdown |
 | **System** | CPU, memory, GPU with its temperature, disk and network over the last minute |
 | **Weather** | Now, tomorrow and 7 days, with a sky that moves |
-| **Prayer times** | A sky that follows the sun of your city, a countdown to the next prayer, and a reminder |
+| **Prayer times** | A sky that follows the sun of your city, a countdown to the next prayer or to iftar, and a reminder |
 | **To-do** | Type a task, tick it off, and watch it go |
 | **Shelf** | Drop files on the notch and drag them out somewhere else |
 
@@ -56,9 +56,11 @@ Rain falls, snow drifts, stars twinkle and lightning flashes behind the forecast
 
 ### Every prayer has its sky
 
-<img src="docs/images/prayer.png" alt="The Prayer page at dawn, noon, sunset and night" width="100%">
+<img src="docs/images/prayer.png" alt="The Prayer page at dawn, at noon, on a fast day before iftar, and at night" width="100%">
 
 The sun travels past the prayers of the day, and the moon takes over at night. A mosque stands below them, with waves from its minarets when it is time.
+
+**Do you fast?** The page shows imsak, fills up until iftar, and tells you when your next fast is. Choose yours in **Settings › Fasting**: Ramadan, Mondays and Thursdays, the white days, Arafah and Ashura.
 
 ### Zenlid has moods
 
@@ -99,7 +101,7 @@ Every change saves by itself.
 
 ## Install
 
-1. Download **[Zenlid-Setup.exe](https://github.com/meryzennn/zenlid/releases/download/v0.1.0-beta.2/Zenlid-Setup.exe)**, or pick a version from [Releases](https://github.com/meryzennn/zenlid/releases). `Zenlid-Portable.zip` runs without installing.
+1. Download **[Zenlid-Setup.exe](https://github.com/meryzennn/zenlid/releases/download/v0.1.0-beta.3/Zenlid-Setup.exe)**, or pick a version from [Releases](https://github.com/meryzennn/zenlid/releases). `Zenlid-Portable.zip` runs without installing.
 2. Run it and choose **Install Zenlid**. It installs for your user only and needs no administrator.
 3. Look at the top center of your screen. The tray icon opens **Settings**.
 
@@ -171,7 +173,9 @@ Weather needs a city, coordinates or Windows location from Settings. It then ask
 
 Turn them on in **Settings › Prayer times**. Zenlid calculates them on your PC. The place comes from Weather, or from another city that you type, and decides the rules: Kemenag in Indonesia, JAKIM in Malaysia, MUIS in Singapore, Umm al-Qura in Arabia, and so on. The bottom of the page says which. A reminder can come 5, 10 or 15 minutes before. At the time itself you hear a soft tone or your own adhan file, also in a full-screen game. Click the banner to stop the sound.
 
-The times match the published tables within two minutes. Check them against your local mosque, especially in the mountains and in Makkah during Ramadan, when Isha is later than Zenlid says.
+The times match the published tables within two minutes. Check them against your local mosque, especially in the mountains.
+
+**Fasting.** People start Ramadan on different days in different places. Zenlid calculates the Hijri date from the moon by the rule of your place: MABIMS for Indonesia, Malaysia, Singapore and Brunei, and the Umm al-Qura calendar elsewhere. It was checked against the official dates of Indonesia from 2022 to 2027 and the calendar of Malaysia for 2026 and 2027. If your authority or community decides otherwise, move the date by a day in **Settings › Fasting**. Imsak is 10 minutes before Fajr in those four countries and off elsewhere, and you can change that too. It only shows when you fast. On a day that you fast, you hear when imsak and iftar begin.
 
 </details>
 

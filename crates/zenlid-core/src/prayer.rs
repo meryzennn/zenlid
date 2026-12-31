@@ -8,7 +8,11 @@
 //! before sunrise or after sunset. Nights in which the angle is reached are never changed.
 //! Days on which the sun does not rise or set have no times.
 
-use crate::{notices::Call, weather::valid_place};
+use crate::{
+    hijri::{Crescent, Hijri},
+    notices::{Call, Moment},
+    weather::valid_place,
+};
 
 const MINUTE: i64 = 60;
 const DAY: i64 = 24 * 3600;
@@ -110,8 +114,7 @@ const METHODS: [Method; 8] = [
         horizon: HORIZON,
         margins: NEAREST,
     },
-    // shortcut: Isha is 90 minutes after sunset all year, but the authority publishes 120 in
-    // Ramadan. Add that once the core has the Umm al-Qura calendar.
+    // Isha is 30 minutes later in Ramadan, see `times`.
     Method {
         id: "makkah",
         name: "Umm al-Qura, Makkah",
@@ -257,7 +260,11 @@ pub fn times(
             .crossing(Side::Evening, -angle)
             .unwrap_or(sunset + night * angle / 60.0),
         // A very short night must not put Isha after the next Fajr.
-        Isha::After(seconds) => sunset + seconds.min(night / 2.0),
+        Isha::After(seconds) => {
+            let ramadan = Hijri::on(day, Crescent::UmmAlQura).month == 9;
+            let longer = if ramadan { 1_800.0 } else { 0.0 };
+            sunset + (seconds + longer).min(night / 2.0)
+        }
     };
     let dhuhr = sky.transit();
     let at_noon = (sky.latitude - Sun::at(dhuhr).declination).abs().tan();
@@ -318,36 +325,34 @@ pub fn now(
 }
 
 /// Returns the calls after `after` up to and including `until`: each prayer at its time, and
-/// once `remind` seconds earlier unless that is zero. The last value is when to look again.
+/// once before, by the seconds that `early` returns. The last value is when to look again.
 #[must_use]
 pub fn calls(
     (after, until): (i64, i64),
-    remind: i64,
+    early: impl Fn(&Now) -> Option<(i64, Moment)>,
     next: impl Fn(i64) -> Option<Now>,
 ) -> (Vec<Call>, Option<i64>) {
     let mut calls = Vec::new();
     let mut from = after;
     // A day has five prayers. More means that the PC slept, which leaves nothing to tell.
     for _ in 0..12 {
-        let Some(Now {
-            next: prayer, at, ..
-        }) = next(from)
-        else {
+        let Some(now) = next(from) else {
             return (calls, None);
         };
-        let early = at - remind;
-        if remind > 0 && early > after {
-            if early > until {
-                return (calls, Some(early));
+        let (prayer, at) = (now.next, now.at);
+        if let Some((before, moment)) = early(&now)
+            && at - before > after
+        {
+            if at - before > until {
+                return (calls, Some(at - before));
             }
-            let soon = true;
-            calls.push(Call { prayer, at, soon });
+            calls.push(Call { prayer, at, moment });
         }
         if at > until {
             return (calls, Some(at));
         }
-        let soon = false;
-        calls.push(Call { prayer, at, soon });
+        let moment = Moment::Now;
+        calls.push(Call { prayer, at, moment });
         from = at;
     }
     (calls, Some(until + MINUTE))
@@ -361,7 +366,7 @@ fn to_minute(seconds: f64) -> i64 {
 /// Unix seconds at which a mean sun would be highest, on the day the local clocks show.
 /// Some islands keep the date of the other side of the date line, so the day follows from the
 /// clocks and not from the longitude.
-fn mean_noon(day: i64, offset: i64, longitude: f64) -> f64 {
+pub(crate) fn mean_noon(day: i64, offset: i64, longitude: f64) -> f64 {
     let day_length = DAY as f64;
     let half = day_length / 2.0;
     let clock_noon = (day * DAY + DAY / 2 - offset) as f64;
@@ -370,17 +375,17 @@ fn mean_noon(day: i64, offset: i64, longitude: f64) -> f64 {
 }
 
 #[derive(Clone, Copy)]
-enum Side {
+pub(crate) enum Side {
     Morning,
     Evening,
 }
 
 /// The way of the sun over one place on one day.
-struct Sky {
+pub(crate) struct Sky {
     /// See [`mean_noon`].
-    noon: f64,
+    pub noon: f64,
     /// Radians.
-    latitude: f64,
+    pub latitude: f64,
 }
 
 impl Sky {
@@ -391,7 +396,7 @@ impl Sky {
     }
 
     /// Returns when the center of the sun passes an altitude in degrees.
-    fn crossing(&self, side: Side, altitude: f64) -> Option<f64> {
+    pub fn crossing(&self, side: Side, altitude: f64) -> Option<f64> {
         let altitude = altitude.to_radians();
         let mut time = self.noon;
         // The sun moves on until the event. Five steps leave less than a second.
@@ -783,18 +788,30 @@ mod tests {
     }
 
     #[test]
+    fn isha_in_makkah_is_later_during_ramadan() {
+        // 17 and 18 February 2026. Ramadan 1447 began on the 18th.
+        let after = |day| {
+            let times = times(day, 3 * 3600, 21.42, 39.83, method("makkah"), false).unwrap();
+            (times[5] - times[4]) / 60
+        };
+        assert_eq!((after(20_501), after(20_502)), (90, 120));
+    }
+
+    #[test]
     fn every_prayer_is_called_once_at_its_time_and_once_before() {
         let place = |unix| now(unix, 7 * 3600, -6.2, 106.8, method("kemenag"), false);
         // 1 January 2026 at midnight in Jakarta, minute by minute for a day.
         let start = 1_767_200_400;
+        let early = |remind| move |_: &Now| (remind > 0).then_some((remind, Moment::Soon));
         let walk = |remind: i64| {
             let mut all = Vec::new();
             for minute in 0..24 * 60 {
                 let from = start + minute * 60;
-                let (calls, again) = calls((from, from + 60), remind, place);
+                let (calls, again) = calls((from, from + 60), early(remind), place);
                 assert!(again.is_some_and(|at| at > from + 60));
                 for call in &calls {
-                    let due = call.at - if call.soon { remind } else { 0 };
+                    let soon = call.moment == Moment::Soon;
+                    let due = call.at - if soon { remind } else { 0 };
                     assert!((from + 1..=from + 60).contains(&due));
                 }
                 all.extend(calls);
@@ -804,14 +821,14 @@ mod tests {
         assert_eq!(walk(0).len(), 5);
         let all = walk(600);
         assert_eq!(all.len(), 10);
-        assert!(all.chunks(2).all(|pair| pair[0].soon && !pair[1].soon));
+        assert!(all.chunks(2).all(|pair| pair[0].moment != pair[1].moment));
         assert!(all.chunks(2).all(|pair| pair[0].at == pair[1].at));
         // After the reminder is due, only the time itself is left to wait for.
         let at = all[1].at;
         assert_eq!(
-            calls((at - 300, at - 200), 600, place),
+            calls((at - 300, at - 200), early(600), place),
             (Vec::new(), Some(at))
         );
-        assert_eq!(calls((0, 60), 600, |_| None), (Vec::new(), None));
+        assert_eq!(calls((0, 60), early(600), |_| None), (Vec::new(), None));
     }
 }

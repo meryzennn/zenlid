@@ -10,6 +10,7 @@ use crate::{
     weather::Report,
 };
 use std::{
+    cell::RefCell,
     collections::HashMap,
     ops::Range,
     path::PathBuf,
@@ -18,15 +19,16 @@ use std::{
 };
 use zenlid_core::{
     CARD_TRANSITION_MS, ClaudeRow, ClaudeSessions, ClaudeSnapshot, ClaudeStatus, LimitAlertKind,
-    LimitWindow, Meter, NotchMode, Notice, NoticeQueue, SessionNotice,
+    LimitWindow, Meter, Moment, NotchMode, Notice, NoticeQueue, SessionNotice,
     accounts::{Tokens, provider_host, same_account},
     agents::{Host, Links},
     card_frame,
     chime::Tone,
-    config::{Config, LYRICS_OFFSET_LIMIT_MS},
+    config::{self, Config, LYRICS_OFFSET_LIMIT_MS},
+    hijri::{self, Crescent, Fast, Hijri},
     lyrics::{self, Lyrics, Track},
     pomodoro::Phase,
-    prayer,
+    prayer::{self, Prayer},
     shelf::Shelf,
     system::{Part, System},
     theme::Theme,
@@ -195,6 +197,20 @@ const EXPANDED_LYRIC_ROW: f32 = 15.0;
 const CLOSED_COLUMNS: usize = 25;
 /// Seconds after which a temperature is too old for the closed notch.
 const WEATHER_CLOSED_AGE: i64 = 3 * 3600;
+/// What a [`Fasting`] was calculated from: the day, the choices and the rule for the moon.
+type FastKey = (i64, config::Fasting, Crescent);
+
+/// What a day means for someone who fasts.
+#[derive(Clone, Copy)]
+pub struct Fasting {
+    pub date: Hijri,
+    pub today: Option<Fast>,
+    /// The first fast after today, and the days until then.
+    pub next: Option<(i64, Fast)>,
+    /// Minutes from imsak to Fajr. Zero where nobody uses it.
+    pub imsak: u32,
+}
+
 /// How long a prayer that has started is still news, in seconds.
 const PRAYER_PATIENCE: i64 = 5 * 60;
 /// How long the mascot stays with a prayer that has started, in seconds.
@@ -532,6 +548,8 @@ pub struct Dashboard {
     /// When the next prayer is due, and until when all of them were announced.
     prayer_tick: Option<Instant>,
     prayed: Option<i64>,
+    /// The fasts around a day. The search for the next one is too slow for every frame.
+    fasts: RefCell<Option<(FastKey, Fasting)>>,
     timer_sleep: TimerSleep,
     pub shelf: Shelf,
     pub todo: Todo,
@@ -1051,10 +1069,35 @@ impl Dashboard {
         let times = prayer::times(day, offset, latitude, longitude, method, config.hanafi)?;
         Some((now, times))
     }
+    /// The Hijri date and the fasts of the day that contains a moment.
+    pub fn fasting(&self, unix: i64) -> Option<Fasting> {
+        let config = &self.config.fasting;
+        let (_, latitude, longitude) = self.prayer_place().filter(|_| config.enabled)?;
+        let crescent = Crescent::of(prayer::method_at(latitude, longitude).id);
+        let day = (unix + clock::offset(unix)).div_euclid(86_400);
+        let mut kept = self.fasts.borrow_mut();
+        if let Some(((at, choices, rule), fasting)) = &*kept
+            && (*at, choices, *rule) == (day, config, crescent)
+        {
+            return Some(*fasting);
+        }
+        let shift = i64::from(config.hijri_shift.clamp(-2, 2));
+        let date = |day| Hijri::on(day + shift, crescent);
+        let fasts = config.fasts();
+        let next = fasts.next(day + 1, date);
+        let fasting = Fasting {
+            date: date(day),
+            today: fasts.on(day, date(day)),
+            next: next.map(|(at, fast)| (at - day, fast)),
+            imsak: hijri::imsak_minutes(config.imsak_minutes, crescent),
+        };
+        *kept = Some(((day, config.clone(), crescent), fasting));
+        Some(fasting)
+    }
     /// Announces what has become due, and finds out when to look again.
     fn pray(&mut self, now: Instant, unix: i64) {
         self.queue.retain(|n| {
-            !matches!(n, Notice::Prayer(call) if unix - call.at > PRAYER_PATIENCE || (call.soon && unix >= call.at))
+            !matches!(n, Notice::Prayer(call) if unix - call.at > PRAYER_PATIENCE || (call.moment != Moment::Now && unix >= call.at))
         });
         self.prayer_tick = None;
         if !self.page_enabled(Page::Prayer) || !self.config.prayer.alerts {
@@ -1067,7 +1110,16 @@ impl Dashboard {
             .map_or(unix, |at| at.max(unix - PRAYER_PATIENCE));
         let remind = i64::from(self.config.prayer.remind_minutes) * 60;
         let next = |unix| self.prayers(unix).map(|(now, _)| now);
-        let (calls, again) = prayer::calls((after.min(unix), unix), remind, next);
+        let early = |now: &prayer::Now| {
+            let fasting = self
+                .fasting(now.at)
+                .filter(|f| now.next == Prayer::Fajr && f.today.is_some() && f.imsak > 0);
+            match fasting {
+                Some(fasting) => Some((i64::from(fasting.imsak) * 60, Moment::Imsak)),
+                None => (remind > 0).then_some((remind, Moment::Soon)),
+            }
+        };
+        let (calls, again) = prayer::calls((after.min(unix), unix), early, next);
         self.prayed = Some(unix);
         // The clock of the PC can change, so nobody sleeps through a whole night here.
         let wait = again.map(|at| (at - unix).clamp(1, 900) as u64);
@@ -1863,7 +1915,7 @@ impl Dashboard {
         if (visible || always) && self.paused.is_none() && self.config.general.sounds {
             self.send(Command::Sound(match &notice {
                 Notice::Timer(_) => Tone::Timer,
-                Notice::Prayer(call) if !call.soon => Tone::Prayer,
+                Notice::Prayer(call) if call.moment == Moment::Now => Tone::Prayer,
                 Notice::Session(SessionNotice::Done { .. }) => Tone::Done,
                 Notice::Limit(alert) if alert.kind == LimitAlertKind::Reset => Tone::Done,
                 _ => Tone::Attention,
@@ -2622,7 +2674,7 @@ mod tests {
         let told = |d: &mut Dashboard, unix| {
             d.pray(now, unix);
             let notice = d.queue.current(&d.sessions, now, true);
-            notice.is_some_and(|n| matches!(n, Notice::Prayer(call) if call.at == at && !call.soon))
+            notice.is_some_and(|n| matches!(n, Notice::Prayer(call) if call.at == at && call.moment == Moment::Now))
         };
         assert!(!told(&mut d, at - 60) && d.alarm_deadline().is_some());
         assert!(told(&mut d, at) && told(&mut d, at + 200));
@@ -2634,6 +2686,40 @@ mod tests {
         d.config.tabs.hidden = vec!["prayer".into()];
         d.pray(now, at);
         assert!(d.alarm_deadline().is_none());
+    }
+
+    #[test]
+    fn imsak_is_announced_before_a_fast_and_only_then() {
+        let now = Instant::now();
+        let mut d = Dashboard::default();
+        d.config.prayer.enabled = true;
+        d.config.prayer.use_weather_location = false;
+        d.config.prayer.city = Some("Jakarta".into());
+        // A place where the clocks of this PC are right.
+        let noon = 1_798_675_200;
+        let longitude = clock::offset(noon) as f64 / 240.0;
+        (d.config.prayer.lat, d.config.prayer.lon) = (Some(0.0), Some(longitude));
+        d.config.fasting.imsak_minutes = Some(10);
+        let (days, fast) = d.fasting(noon).unwrap().next.unwrap();
+        assert!(fast == Fast::Ramadan && d.fasting(noon).unwrap().today.is_none());
+        let fajr = |d: &Dashboard, day: i64| d.prayers(noon + day * 86_400).unwrap().1[0];
+        let told = |d: &mut Dashboard, unix| {
+            d.prayed = Some(unix - 60);
+            d.pray(now, unix);
+            match d.queue.current(&d.sessions, now, true) {
+                Some(Notice::Prayer(call)) => Some(call.moment),
+                _ => None,
+            }
+        };
+        let at = fajr(&d, days) - 600;
+        assert_eq!(told(&mut d, at), Some(Moment::Imsak));
+        let at = fajr(&d, 0) - 600;
+        assert_eq!(told(&mut d, at), Some(Moment::Soon));
+        // The answer follows a changed choice at once.
+        d.config.fasting.hijri_shift = 1;
+        assert_eq!(d.fasting(noon).unwrap().next.unwrap().0, days - 1);
+        d.config.fasting.enabled = false;
+        assert!(d.fasting(noon).is_none());
     }
 
     #[test]

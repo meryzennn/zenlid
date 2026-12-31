@@ -50,10 +50,11 @@ pub enum Icon {
     Bolt,
     /// The closed eyes of the app's mark.
     Zenlid,
+    Fasting,
 }
 
 /// Every icon, in the order of its discriminant.
-pub const ALL: [Icon; 44] = [
+pub const ALL: [Icon; 45] = [
     Icon::Agents,
     Icon::Music,
     Icon::Settings,
@@ -98,6 +99,7 @@ pub const ALL: [Icon; 44] = [
     Icon::Restart,
     Icon::Bolt,
     Icon::Zenlid,
+    Icon::Fasting,
 ];
 
 #[derive(Clone, Copy)]
@@ -203,6 +205,22 @@ impl Icon {
                 Move(6.3, 17.7),
                 Line(4.9, 19.1),
             ]],
+            // A bowl under a crescent.
+            Self::Fasting => &[
+                &[
+                    Move(3.5, 13.0),
+                    Line(20.5, 13.0),
+                    Cubic(20.5, 18.0, 17.0, 21.0, 12.0, 21.0),
+                    Cubic(7.0, 21.0, 3.5, 18.0, 3.5, 13.0),
+                    Close,
+                ],
+                &[
+                    Move(15.5, 7.6),
+                    Arc(10.6, 2.7, 3.9, 3.9, true),
+                    Move(15.5, 7.6),
+                    Arc(10.6, 2.7, 4.1, 4.1, false),
+                ],
+            ],
             Self::Moon => &[&[
                 Move(20.0, 14.5),
                 Arc(9.5, 4.0, 8.5, 8.5, true),

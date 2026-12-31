@@ -22,9 +22,10 @@ use crate::{
 use std::sync::Arc;
 use std::time::Instant;
 use zenlid_core::{
-    Freshness, LimitAlertKind, LimitWindow, Meter, Notice, SessionNotice,
+    Freshness, LimitAlertKind, LimitWindow, Meter, Moment, Notice, SessionNotice,
     agents::Host,
     lyrics::Lyrics,
+    prayer::Prayer,
     timer::Alarm,
     tokens::{Totals, compact_number},
 };
@@ -234,15 +235,27 @@ fn announcement(d: &Dashboard, notice: &Notice) -> Announcement {
         }
         Notice::Prayer(call) => {
             let name = call.prayer.name();
-            let title = if call.soon {
-                let minutes = (call.at - unix_now() + 59) / 60;
-                format!("{name} in {} min", minutes.max(1))
-            } else {
-                format!("Time for {name}")
+            let title = match call.moment {
+                Moment::Soon => {
+                    let minutes = (call.at - unix_now() + 59) / 60;
+                    format!("{name} in {} min", minutes.max(1))
+                }
+                Moment::Imsak => "Imsak, your fast begins soon".into(),
+                Moment::Now
+                    if call.prayer == Prayer::Maghrib
+                        && d.fasting(call.at).is_some_and(|f| f.today.is_some()) =>
+                {
+                    "Time to break your fast".into()
+                }
+                Moment::Now => format!("Time for {name}"),
             };
             let time = crate::clock::local_time(call.at);
             let time = time.map_or_else(String::new, |at| crate::clock::label(&at));
             let place = d.prayer_place().map_or("", |(name, ..)| name);
+            let time = match call.moment {
+                Moment::Imsak => format!("Fajr at {time}"),
+                _ => time,
+            };
             (title, format!("{time}   ·   {place}"), "Open", PRAYER)
         }
     };

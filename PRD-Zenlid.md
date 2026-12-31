@@ -611,6 +611,7 @@ Screen OCR, quick calculation and exchange rates, translation, Google Calendar, 
 | Music and lyrics | Ignored apps (v0.1), number of lyrics lines, and lyrics in the closed notch (v0.5) | v0.1 and v0.5 |
 | Weather | Location and units | v0.5 |
 | Prayer times | Location, later Asr, reminders, sound | v0.1, done early (K55) |
+| Fasting | Which fasts, imsak, Hijri date | v0.1, done early (K70) |
 | Timer | Focus and break durations, number of sessions, automatic start, sound | v0.5 |
 | Shelf and clipboard | Remove after dragging, maximum contents. Clipboard follows in v1.0 | v0.5 |
 | System | Cards shown, drives monitored | v0.5 |
@@ -648,7 +649,8 @@ Example `config.json` across versions. [PROPOSAL] Online lyrics are initially of
   "shelf": { "enabled": true, "max_items": 30, "remove_after_drag": false },
   "system": { "enabled": true, "cards": ["cpu", "ram", "gpu", "disk"], "drives": ["C:"] },
   "weather": { "enabled": true, "location_mode": "city", "city": null, "lat": null, "lon": null, "unit": "c", "show_closed": false },
-  "prayer": { "enabled": false, "use_weather_location": true, "remind_minutes": 10 }
+  "prayer": { "enabled": false, "use_weather_location": true, "remind_minutes": 10 },
+  "fasting": { "enabled": true, "imsak_minutes": null, "ramadan": true, "weekly": false, "white_days": false, "arafah_ashura": false, "hijri_shift": 0 }
 }
 ```
 
