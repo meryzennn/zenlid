@@ -21,7 +21,10 @@ use windows::{
                 HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RRF_RT_REG_SZ, RegDeleteTreeW, RegGetValueW,
                 RegSetKeyValueW,
             },
-            Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject},
+            Threading::{
+                OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess,
+                WaitForSingleObject,
+            },
         },
         UI::{
             Shell::{IShellLinkW, ShellLink},
@@ -39,7 +42,7 @@ use zenlid_hook::{
 const APP: &str = "zenlid.exe";
 const UNINSTALLER: &str = "uninstall.exe";
 const ENTRY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Zenlid");
-const PATIENCE: Duration = Duration::from_secs(10);
+const PATIENCE: Duration = Duration::from_secs(5);
 
 fn base(variable: &str) -> io::Result<PathBuf> {
     env::var_os(variable)
@@ -123,7 +126,8 @@ pub fn pack(arguments: &[OsString]) -> io::Result<()> {
     fs::write(output, payload::pack(&own, &files)?)
 }
 
-/// Asks a window to close and waits until its program has ended.
+/// Asks a window to close and waits until its program has ended. One that does not answer, such
+/// as Settings with an open question, is ended: every file it writes is replaced in one step.
 fn close(class: PCWSTR, title: PCWSTR) -> io::Result<()> {
     // SAFETY: Both strings are terminated. The process handle is closed after the wait.
     unsafe {
@@ -132,9 +136,10 @@ fn close(class: PCWSTR, title: PCWSTR) -> io::Result<()> {
         };
         let mut id = 0;
         GetWindowThreadProcessId(window, Some(&mut id));
-        let process = OpenProcess(PROCESS_SYNCHRONIZE, false, id)?;
+        let process = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, false, id)?;
         let asked = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
-        let ended = WaitForSingleObject(process, PATIENCE.as_millis() as u32) == WAIT_OBJECT_0;
+        let gone = || WaitForSingleObject(process, PATIENCE.as_millis() as u32) == WAIT_OBJECT_0;
+        let ended = gone() || (TerminateProcess(process, 0).is_ok() && gone());
         let _ = CloseHandle(process);
         asked?;
         if ended {

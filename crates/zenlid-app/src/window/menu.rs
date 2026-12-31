@@ -150,6 +150,16 @@ fn screen_reader() -> bool {
 impl Notch {
     /// Shows a menu at the pointer and returns the chosen position, counting from 1.
     pub(super) fn popup(&self, hwnd: HWND, entries: &[Entry]) -> Result<i32> {
+        if self.menu_open.get() {
+            // The loop of the open menu brought this click here. One menu is enough.
+            // SAFETY: Both strings are static, and the message has no data.
+            unsafe {
+                if let Ok(menu) = FindWindowW(CLASS, None) {
+                    let _ = PostMessageW(Some(menu), WM_CLOSE, WPARAM(0), LPARAM(0));
+                }
+            }
+            return Ok(0);
+        }
         self.cancel_timer(hwnd);
         let mut at = POINT::default();
         // SAFETY: The output slot is valid for the call. Windows refuses while another desktop
@@ -419,7 +429,8 @@ impl Notch {
             let pressed = [VK_LBUTTON, VK_RBUTTON]
                 .iter()
                 .any(|button| GetAsyncKeyState(button.0.into()) < 0);
-            if !front && pressed && !pointer_inside(menu) {
+            // A click on the notch does not take the keys from the menu either.
+            if pressed && !pointer_inside(menu) {
                 let _ = PostMessageW(Some(menu), WM_CLOSE, WPARAM(0), LPARAM(0));
             }
         }
