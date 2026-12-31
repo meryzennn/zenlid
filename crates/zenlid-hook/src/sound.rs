@@ -39,26 +39,48 @@ pub fn set_volume(percent: u32) {
     VOLUME.store(percent.min(100), Ordering::Relaxed);
 }
 
+/// A whole call to prayer, but not an album.
+const LONGEST_PRAYER: Duration = Duration::from_secs(6 * 60);
+
+/// Ends whatever plays from a file.
+pub fn stop() {
+    NEWEST.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Plays the file for a prayer to its end, or Zenlid's own tone.
+pub fn play_prayer(file: Option<&str>, volume: u32) {
+    set_volume(volume);
+    if volume > 0 {
+        start(Tone::Prayer, file.map(str::to_owned), LONGEST_PRAYER);
+    } else {
+        stop();
+    }
+}
+
 /// Plays on a thread of its own, in place of an older sound.
 pub fn play(tone: Tone, general: &General) {
     set_volume(general.sound_volume);
-    let ticket = NEWEST.fetch_add(1, Ordering::Relaxed) + 1;
     if general.sound_volume == 0 {
-        return;
+        return stop();
     }
     let file = match (tone, general.alert_sound.as_str()) {
-        (Tone::Timer, _) => None,
+        (Tone::Timer | Tone::Prayer, _) => None,
         (_, "file") => general.sound_file.clone(),
         (_, "windows") => match windows_file() {
             Some(file) => Some(file),
             // The person turned this sound off in Windows.
-            None => return,
+            None => return stop(),
         },
         _ => None,
     };
+    start(tone, file, LONGEST);
+}
+
+fn start(tone: Tone, file: Option<String>, longest: Duration) {
+    let ticket = NEWEST.fetch_add(1, Ordering::Relaxed) + 1;
     PLAYING.fetch_add(1, Ordering::Relaxed);
     let started = thread::Builder::new().name("sound".into()).spawn(move || {
-        if !file.is_some_and(|file| play_file(&file, ticket)) {
+        if !file.is_some_and(|file| play_file(&file, ticket, longest)) {
             play_tone(tone);
         }
         PLAYING.fetch_sub(1, Ordering::Relaxed);
@@ -103,7 +125,7 @@ fn windows_file() -> Option<String> {
 }
 
 /// Returns whether Windows could open the file.
-fn play_file(path: &str, ticket: u32) -> bool {
+fn play_file(path: &str, ticket: u32, longest: Duration) -> bool {
     let name = format!("zenlid{ticket}");
     // A quote cannot be part of a file name, and would end the argument early.
     if path.contains('"')
@@ -114,8 +136,8 @@ fn play_file(path: &str, ticket: u32) -> bool {
     command(&format!("set {name} time format milliseconds"));
     let length = command(&format!("status {name} length"))
         .and_then(|text| text.parse().ok())
-        .map_or(LONGEST, Duration::from_millis)
-        .min(LONGEST);
+        .map_or(longest, Duration::from_millis)
+        .min(longest);
     let mut level = VOLUME.load(Ordering::Relaxed);
     let set = |level| command(&format!("setaudio {name} volume to {}", level * 10));
     set(level);
@@ -148,7 +170,7 @@ mod tests {
 
     #[test]
     fn a_missing_or_unreadable_file_falls_back() {
-        assert!(!play_file(r"C:\zenlid\missing.mp3", 0));
-        assert!(!play_file("C:\\a\" alias other", 0));
+        assert!(!play_file(r"C:\zenlid\missing.mp3", 0, LONGEST));
+        assert!(!play_file("C:\\a\" alias other", 0, LONGEST));
     }
 }

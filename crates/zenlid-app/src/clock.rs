@@ -7,7 +7,7 @@ use windows::{
         },
         System::{
             SystemInformation::GetLocalTime,
-            Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTimeEx},
+            Time::{FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTimeEx},
         },
     },
     core::{PCWSTR, w},
@@ -121,6 +121,18 @@ pub fn local_time(unix: i64) -> Option<SYSTEMTIME> {
     Some(local)
 }
 
+/// Seconds between UTC and the local clocks at a moment.
+pub fn offset(unix: i64) -> i64 {
+    let mut shifted = FILETIME::default();
+    let local = local_time(unix);
+    // SAFETY: The input and output are distinct initialized values.
+    if local.is_none_or(|local| unsafe { SystemTimeToFileTime(&local, &mut shifted) }.is_err()) {
+        return 0;
+    }
+    let ticks = u64::from(shifted.dwHighDateTime) << 32 | u64::from(shifted.dwLowDateTime);
+    (ticks / 10_000_000) as i64 - 11_644_473_600 - unix
+}
+
 /// The local date as one number, such as 20261229.
 pub fn day(unix: i64) -> u32 {
     local_time(unix).map_or(0, |at| {
@@ -141,6 +153,13 @@ mod tests {
         // 29 December 2026 is a Tuesday, also in its last second.
         assert_eq!([weekday(1_798_502_400), weekday(1_798_588_799)], [2, 2]);
         assert_eq!(weekday(-1), 3);
+    }
+
+    #[test]
+    fn local_clocks_are_whole_quarters_away_from_utc() {
+        let offset = offset(1_798_502_400);
+        assert_eq!(offset % 900, 0);
+        assert!((-12 * 3600..=14 * 3600).contains(&offset));
     }
 
     #[test]

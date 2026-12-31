@@ -1,169 +1,169 @@
-# Log pengembangan
+# Development log
 
-Catatan singkat untuk melanjutkan kerja. Bukti lengkap ada di [temuan](../docs/temuan.md).
+Short notes for continuing the work. The full evidence is in the [findings](../docs/temuan.md).
 
-## 28 Desember 2026 — P0-04 / U04 · Drag saat kabar baru
+## 28 December 2026 — P0-04 / U04 · Drag during a new notice
 
-- Klik lama batal saat pointer meninggalkan banner. Jika kabar baru tiba di tengah drag lalu pointer kembali, tab Music dan kedua permintaan tetap utuh. Klik baru dapat membuka Agents. RTK: format workspace, Clippy aplikasi, 12 tes, build rilis dan uji startup lulus. Dua prompt awal tidak dipakai untuk aksi berizin.
-- Empty Agents cocok dengan frame 12: panel 540 × 234 DIP; screenshot release 96 DPI via Orca menunjukkan ring, judul, helper dan footer terpusat. Region HWND 540 × 234 px pada offset (11, 0); header `Demo offline` karena listener sengaja tidak ada. `--empty-preview` membuka panel kosong tanpa listener; `--idle-preview` tetap kompak untuk ukur B01. Format, app Clippy, startup test dan build release lulus. Ukur idle 5 detik valid (6 sampel, nol bentuk tak terduga), bukan B01.
-- U02: di HWND rilis kompak, titik tengah/atas memukul notch dan dua sudut bawah keluar dari hit-test region. Pointer dan fokus tetap. Belum ada klik fisik ke aplikasi latar.
-- W01: pada dua monitor aktif, HWND release `--idle-preview` berada di `DISPLAY1` utama; monitor kedua `DISPLAY2` ada di koordinat negatif. Foreground dan pointer tidak berubah; preview ditutup via pesan.
-- H04: helper Claude kini memakai counter QPC monoton lintas proses; field dan `docs/KONTRAK-DATA.md` tidak lagi menyiratkan Unix milliseconds. Format, Clippy workspace, seluruh tes workspace (11 app, 1 startup app, 26 core, 5 hook, 1 startup hook), build workspace rilis MSVC, smoke test app rilis, dan `cargo doc --locked --workspace --no-deps` lulus via RTK.
-- Status dokumen diselaraskan: Fase 0 aktif, v0.1 belum dimulai; ringkasan P0-02–P0-06 kini cocok dengan bukti tercatat. Contoh `at` juga memakai fixture counter QPC, bukan Unix milliseconds. Perubahan dokumentasi saja; tidak ada tes yang dijalankan ulang.
-- Rust stable MSVC 1.101.0 dipasang di `D:\Rust`; `CARGO_HOME` dan `RUSTUP_HOME` disetel ke sana, PATH user menunjuk `D:\Rust\cargo\bin`. Rustfmt, Clippy, Cargo dan rustc diverifikasi. Bootstrap sementara di C dibersihkan.
+- The old click is canceled when the pointer leaves the banner. If a new notice arrives in the middle of a drag and the pointer then returns, the Music tab and both requests stay intact. A new click can open Agents. RTK: workspace format, app Clippy, 12 tests, release build and startup test passed. The first two prompts were not used for permissioned actions.
+- Empty Agents matches frame 12: panel 540 × 234 DIP; a 96 DPI release screenshot via Orca shows the ring, title, helper and footer centered. HWND region 540 × 234 px at offset (11, 0); the header is `Demo offline` because the listener is deliberately absent. `--empty-preview` opens an empty panel without a listener; `--idle-preview` stays compact for measuring B01. Format, app Clippy, startup test and release build passed. The 5-second idle measurement is valid (6 samples, zero unexpected shapes), not B01.
+- U02: on the compact release HWND, the center/top points hit the notch and the two bottom corners fall outside the hit-test region. Pointer and focus stay the same. There has been no physical click to a background application yet.
+- W01: on two active monitors, the release HWND with `--idle-preview` is on the primary `DISPLAY1`; the second monitor `DISPLAY2` is at negative coordinates. Foreground and pointer did not change; the preview was closed via a message.
+- H04: the Claude helper now uses a QPC counter that is monotonic across processes; the field and `docs/KONTRAK-DATA.md` no longer imply Unix milliseconds. Format, workspace Clippy, all workspace tests (11 app, 1 app startup, 26 core, 5 hook, 1 hook startup), the MSVC release workspace build, the release app smoke test, and `cargo doc --locked --workspace --no-deps` passed via RTK.
+- Document statuses were aligned: Phase 0 active, v0.1 not started; the P0-02–P0-06 summaries now match the recorded evidence. The `at` example also uses a QPC counter fixture, not Unix milliseconds. Documentation changes only; no tests were rerun.
+- Rust stable MSVC 1.101.0 was installed in `D:\Rust`; `CARGO_HOME` and `RUSTUP_HOME` are set to it, and the user PATH points to `D:\Rust\cargo\bin`. Rustfmt, Clippy, Cargo and rustc were verified. The temporary bootstrap on C was cleaned up.
 
-## 28 Desember 2026 — P0-04 / W03 · Explorer
+## 28 December 2026 — P0-04 / W03 · Explorer
 
-- `TaskbarCreated` memulihkan posisi dan topmost di monitor utama tanpa mengambil fokus atau mengganggu tab, pin dan antrean. Sinyal sintetis serta peluncuran instance kedua lulus pada rilis Windows lewat RTK. Explorer tidak direstart.
+- `TaskbarCreated` restores the position and topmost state on the primary monitor without taking focus or disturbing the tab, pin and queue. The synthetic signal and the launch of a second instance passed on the Windows release through RTK. Explorer was not restarted.
 
-## 28 Desember 2026 — P0-04 / W03 · Suspend dan resume
+## 28 December 2026 — P0-04 / W03 · Suspend and resume
 
-- Notch berhenti saat suspend, memeriksa monitor utama lagi saat bangun, dan tidak muncul bila layar masih mati. Kabar yang masih menunggu dan tab terakhir tetap tersimpan. Alat ukur mencatat `system_suspend`. Semua diuji dengan notifikasi sintetis lewat RTK; sleep fisik belum diuji.
+- The notch stops on suspend, checks the primary monitor again on wake, and does not appear if the screen is still off. Notices that are still waiting and the last tab stay stored. The measurement tool records `system_suspend`. Everything was tested with synthetic notifications through RTK; physical sleep has not been tested.
 
-## 28 Desember 2026 — P0-04 / W03 · Pemulihan renderer
+## 28 December 2026 — P0-04 / W03 · Renderer recovery
 
-- Galat perangkat grafis yang dapat dipulihkan memicu satu percobaan menggambar ulang setelah 250 ms tanpa mereset tab, pin atau antrean. Verifikasi native tiga galat sintetis dan build rilis lewat RTK lulus. Belum diuji dengan reset GPU, sleep atau restart Explorer nyata.
+- A recoverable graphics device error triggers one redraw attempt after 250 ms without resetting the tab, pin or queue. Native verification of three synthetic errors and the release build through RTK passed. Not yet tested with a real GPU reset, sleep or Explorer restart.
 
-## 28 Desember 2026 — P0-04 / U05 · Judul panjang
+## 28 December 2026 — P0-04 / U05 · Long titles
 
-- Judul yang tidak muat dipotong dengan elipsis DirectWrite. Terlihat pada notch tertutup dan panel Music dengan judul sintetis. RTK: 12 tes aplikasi, Clippy, build rilis dan smoke test lulus. Skala teks Windows belum diuji.
+- Titles that do not fit are cut with a DirectWrite ellipsis. Seen on the closed notch and the Music panel with a synthetic title. RTK: 12 app tests, Clippy, release build and smoke test passed. Windows text scaling has not been tested.
 
-## 28 Desember 2026 — P0-04 / U05 · Kontras tinggi
+## 28 December 2026 — P0-04 / U05 · High contrast
 
-- Notch mengikuti warna sistem saat Windows mengaktifkan tema kontras. Pergantian terang, gelap dan normal diverifikasi lewat palet sintetis pada jendela native. RTK: 11 tes aplikasi, Clippy, build rilis dan smoke test lulus. Skala teks besar dan perubahan tema lewat Settings belum diuji.
+- The notch follows the system colors when Windows enables a contrast theme. Switching between light, dark and normal was verified through synthetic palettes on the native window. RTK: 11 app tests, Clippy, release build and smoke test passed. Large text scaling and theme changes through Settings have not been tested.
 
-## 28 Desember 2026 — P0-04 · Header panel
+## 28 December 2026 — P0-04 · Panel header
 
-- Agents menampilkan total sesi lintas halaman. Ikon audio merah muda di demo membuka Music dan menjaga pin serta antrean. Preview Claude tidak menampilkan pintasan audio. Verifikasi native, 10 tes aplikasi dan build rilis lewat RTK lulus.
+- Agents shows the total number of sessions across pages. The pink audio icon in the demo opens Music and keeps the pin and queue. The Claude preview does not show the audio shortcut. Native verification, 10 app tests and the release build through RTK passed.
 
-## 28 Desember 2026 — P0-04 · Gulir
+## 28 December 2026 — P0-04 · Scrolling
 
-- Sisa langkah roda hilang setelah jeda 250 ms. Daftar yang menyusut di tengah gestur tidak memindahkan tab. Build rilis, 10 tes aplikasi dan verifikasi empat sesi sintetis lewat RTK lulus. Tidak ada pengukuran panjang atau akses akun.
+- Leftover wheel steps disappear after a 250 ms delay. A list that shrinks in the middle of a gesture does not switch tabs. The release build, 10 app tests and verification of four synthetic sessions through RTK passed. There was no long measurement or account access.
 
-## 28 Desember 2026 — P0-04 · Navigasi izin
+## 28 December 2026 — P0-04 · Permission navigation
 
-- Banner demo dan Claude membuka Agents tanpa mengubah antrean. Klik dibatalkan jika sesi teratas berganti sebelum tombol mouse dilepas. Build rilis dan verifikasi native lewat RTK lulus. Tidak ada probe akun.
+- The demo and Claude banners open Agents without changing the queue. The click is canceled if the top session changes before the mouse button is released. The release build and native verification through RTK passed. There was no account probe.
 
-## 28 Desember 2026 — P0-05
+## 28 December 2026 — P0-05
 
-- Saat efek animasi Windows dimatikan di tengah rotasi, notch mempertahankan kartu terakhir yang terbaca; bentuk langsung mencapai target dan cincin menjadi statis.
-- Build rilis baru dan smoke test native lewat RTK lulus. Perubahan preferensi disimulasikan di aplikasi; pengaturan Windows tetap sama. B01 panjang tetap ditunda.
+- When Windows animation effects are turned off in the middle of a rotation, the notch keeps the last readable card; the shape reaches its target immediately and the ring becomes static.
+- The new release build and native smoke test through RTK passed. The preference change was simulated in the application; the Windows settings stayed the same. The long B01 remains postponed.
 
-## 28 Desember 2026 — P0-04 / U01
+## 28 December 2026 — P0-04 / U01
 
-- Hover mempertahankan tenggat 200/400 ms saat ada perubahan tata letak layar selama pointer masih di sisi yang sama terhadap bentuk notch. Uji jam simulasi dan uji jendela rilis lewat RTK lulus; tidak ada pengukuran panjang atau perubahan pengaturan layar.
+- Hover keeps the 200/400 ms deadlines when the display layout changes while the pointer is still on the same side of the notch shape. The simulated clock test and the release window test through RTK passed; there was no long measurement or change to the display settings.
 
-## 28 Desember 2026 · 07.02 WIB — P0-02
+## 28 December 2026 · 07:02 WIB — P0-02
 
-- Demo native **Agents › Test limits** menampilkan enam skenario meter Claude. Panel, kartu tertutup, pin dan antrean sudah diperiksa di 96 DPI. Tidak ada probe akun.
-- Build rilis baru tersedia. Pengukuran panjang tetap ditunda. Gunakan RTK untuk perintah terminal sesuai `AGENTS.md`.
-- Ringkasan alat `Test-UsageReport.ps1` membedakan data parsial, tidak tersedia dan rusak. Sembilan skenario sintetis lolos lewat RTK. Tidak ada probe akun atau perubahan pada executable.
+- The native demo **Agents › Test limits** shows six Claude meter scenarios. The panel, closed card, pin and queue were checked at 96 DPI. There was no account probe.
+- A new release build is available. The long measurement remains postponed. Use RTK for terminal commands according to `AGENTS.md`.
+- The summary of the `Test-UsageReport.ps1` tool distinguishes partial, unavailable and corrupt data. Nine synthetic scenarios passed through RTK. There was no account probe or change to the executable.
 
 
-## 28 Desember 2026 · 06.49 WIB — P0-06 dilanjutkan
+## 28 December 2026 · 06:49 WIB — P0-06 continued
 
-- Batch pada `1687438` dengan build `2ed8d928fdd342db…` berhenti pukul 06.50 WIB setelah 52 detik. Notch tersembunyi pada sampel ke-53. Penyebab tidak terekam. Tidak ada run valid dari batch ini atau proses yang masih mengukur.
-- Hasil parsial di `$env:TEMP\zenlid-b01-20261228-t4jf2dm8\B01-01`. Alat sekarang mencatat alasan interupsi di `summary.json` untuk run berikutnya. Jangan ulangi tiga jam pengukuran tanpa persetujuan pemilik.
+- The batch at `1687438` with build `2ed8d928fdd342db…` stopped at 06:50 WIB after 52 seconds. The notch was hidden at the 53rd sample. The cause was not recorded. There is no valid run from this batch and no process still measuring.
+- The partial results are in `$env:TEMP\zenlid-b01-20261228-t4jf2dm8\B01-01`. The tool now records the interruption reason in `summary.json` for the next run. Do not repeat the three hours of measurement without the owner's approval.
 
-P0-04 / W02: detektor layar penuh diuji langsung pada dua monitor tanpa mengambil fokus. Event foreground nyata masih perlu diperiksa. Build rilis baru `5df7b9a256eb44a8…` lulus uji alat lima detik. Belum ada pengukuran satu jam pada build ini.
+P0-04 / W02: the full screen detector was tested directly on two monitors without taking focus. Real foreground events still need to be checked. The new release build `5df7b9a256eb44a8…` passed the five-second tool test. There is no one-hour measurement on this build yet.
 
-P0-06: alat ukur menutup preview miliknya jika persiapan gagal dan tidak menyentuh preview yang sudah terbuka. Lima skenario singkat lolos lewat RTK. Tidak ada build baru atau pengukuran panjang.
+P0-06: the measurement tool closes its own preview if preparation fails and does not touch a preview that is already open. Five short scenarios passed through RTK. There was no new build or long measurement.
 
-## 28 Desember 2026
+## 28 December 2026
 
-### Selesai
+### Done
 
-- Pratinjau Claude pasif: antrean izin, durasi, sesi berakhir dan izin subagent di kartu induk.
-- Hook diuji dengan Claude Code 2.1.358 di profil uji: bekerja, izin disetujui, izin ditolak, dua sesi dan subagent.
-- Event hook yang datang terlambat tidak lagi hilang. Helper menunggu paling lama 250 ms. Batas ini masih usulan di PRD.
-- Isi panel tidak lagi bergeser miring saat membuka. Jendela berukuran tetap, hanya bentuknya yang bergerak.
-- Jadwal frame diperbaiki di 165 Hz. Refresh terlewat saat membuka turun dari 15,9% ke 7,0%. Belum diukur ulang setelah jendela dibuat berukuran tetap.
-- Notch mengikuti perubahan skala layar. 100, 125 dan 150% sudah diuji.
-- Keputusan pemilik K20: notch hanya muncul di monitor utama.
+- Passive Claude preview: permission queue, durations, ended sessions and subagent permissions on the parent card.
+- Hooks were tested with Claude Code 2.1.358 in the test profile: working, permission approved, permission denied, two sessions and a subagent.
+- Hook events that arrive late are no longer lost. The helper waits at most 250 ms. This limit is still a proposal in the PRD.
+- The panel content no longer shifts diagonally while opening. The window has a fixed size, and only its shape moves.
+- Frame scheduling was fixed at 165 Hz. Missed refreshes while opening dropped from 15.9% to 7.0%. Not remeasured since the window was given a fixed size.
+- The notch follows display scale changes. 100, 125 and 150% have been tested.
+- Owner's decision K20: the notch appears only on the primary monitor.
 
-### Status repo
+### Repo status
 
-- Semua pekerjaan sampai log ini sudah di-push ke `origin/main`.
-- CI terakhir yang dipastikan hijau adalah `fef2d7d`. Commit sesudahnya hanya mengubah catatan.
+- All work up to this log has been pushed to `origin/main`.
+- The last CI run confirmed green is `fef2d7d`. The commits after it only change notes.
 
-### Terhenti
+### Stopped
 
-- Pengukuran RAM dan CPU saat diam (B01) dihentikan setelah 271 sampel, sekitar 4,5 menit, karena PC akan dimatikan. Tidak dihitung sebagai run.
-- Build yang diukur berawalan SHA-256 `2ed8d928fdd342db`. Run valid B01-01 memakai build lama, jadi rencananya diulang menjadi 3 × 60 menit pada satu build.
+- The idle RAM and CPU measurement (B01) was stopped after 271 samples, about 4.5 minutes, because the PC was about to be shut down. It does not count as a run.
+- The measured build has a SHA-256 starting with `2ed8d928fdd342db`. The valid run B01-01 used an old build, so the plan is to repeat it as 3 × 60 minutes on one build.
 
-### Lanjut dari sini
+### Continue from here
 
-1. Ulangi B01 saat PC bisa ditinggal. Layar harus tetap menyala dan tidak ada aplikasi layar penuh. Perintah per run:
+1. Repeat B01 when the PC can be left alone. The screen must stay on and there must be no full screen application. Command per run:
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File tools\Measure-NotchIdle.ps1 -Seconds 3600 -OutputDirectory "$env:TEMP\zenlid-b01-1"
    ```
 
-   Ganti nama folder untuk setiap run. Skrip tidak mencegah PC sleep.
-2. Claude Desktop (P0-02 dan P0-03) menunggu akun Windows khusus uji.
-3. Belum diuji: Esc saat Claude menulis, `Notification` setelah izin lama didiamkan, `StopFailure`, penukaran atau pencabutan monitor, serta layar 60 dan 100 Hz.
-4. Fase 0 belum selesai. Jangan mulai v0.1 sebelum syarat keluar terbukti dan pemilik setuju.
+   Change the folder name for each run. The script does not prevent the PC from sleeping.
+2. Claude Desktop (P0-02 and P0-03) is waiting for a dedicated Windows test account.
+3. Not yet tested: Esc while Claude is writing, `Notification` after a permission has been left alone for a long time, `StopFailure`, swapping or unplugging monitors, and 60 and 100 Hz displays.
+4. Phase 0 is not finished. Do not start v0.1 before the exit criteria are proven and the owner agrees.
 
-### Lingkungan
+### Environment
 
-- `cargo` tidak ada di PATH sesi ini. Toolchain stable MSVC ada di `D:\Rust\cargo` dan `D:\Rust\rustup`; cek dijalankan dengan path eksplisit.
-- Hook uji masih terpasang di profil `%LOCALAPPDATA%\Zenlid\test\67a9b954df464d34ba8464094ce48f6d`. Konfigurasi Claude utama tidak diubah.
-- Skala monitor utama sudah kembali ke 100%.
+- `cargo` is not in the PATH of this session. The stable MSVC toolchain is in `D:\Rust\cargo` and `D:\Rust\rustup`; the checks were run with explicit paths.
+- The test hooks are still installed in the profile `%LOCALAPPDATA%\Zenlid\test\67a9b954df464d34ba8464094ce48f6d`. The main Claude configuration was not changed.
+- The primary monitor scale is back to 100%.
 
-### Koreksi UI frame 12
+### Frame 12 UI corrections
 
-- Ring empty state kini memakai aksen abu-abu dan ketebalan sesuai frame 12; judul kosong tampil `Agents · 0` inline. Screenshot rilis diperiksa melalui Orca; preview ditutup setelah capture.
-- `cargo fmt --all -- --check`, Clippy app, startup test (1) dan build rilis lulus.
-- Footer memakai pill 36 DIP, latar `#171719` dan tab aktif inset `#2B2B2B`; Agents/Music serta aksi debug tetap ada.
-- Screenshot rilis cocok secara visual. Klik pointer tidak diuji karena Orca perlu membawa app ke foreground.
-- Header tetap `Demo offline` karena preview tidak menjalankan listener. Navigasi lengkap masih lingkup v0.1, bukan Fase 0.
-- Gate workspace lulus: fmt, Clippy, 44 tes, build rilis. Bukti host/Desktop, klik tembus, 165 Hz dan B01 satu jam masih kurang.
-- Permintaan full frame 12 diterima; tab v0.1+ belum dimulai karena gate Fase 0 belum lulus.
+- The empty state ring now uses the gray accent and thickness from frame 12; the empty title shows `Agents · 0` inline. The release screenshot was checked through Orca; the preview was closed after the capture.
+- `cargo fmt --all -- --check`, app Clippy, startup test (1) and release build passed.
+- The footer uses a 36 DIP pill, a `#171719` background and a `#2B2B2B` inset active tab; Agents/Music and the debug actions remain.
+- The release screenshot matches visually. Pointer clicks were not tested because Orca needs to bring the app to the foreground.
+- The header stays `Demo offline` because the preview does not run a listener. Full navigation is still in the v0.1 scope, not Phase 0.
+- The workspace gate passed: fmt, Clippy, 44 tests, release build. Host/Desktop evidence, click-through, 165 Hz and the one-hour B01 are still missing.
+- The request for the full frame 12 was accepted; the v0.1+ tabs have not been started because the Phase 0 gate has not passed.
 
-### Pacing adaptif dan gate otomatis
+### Adaptive pacing and automatic gate
 
-- P0-05: transisi bentuk dan kartu dibatasi 75 fps dengan interval adaptif; monitor 165 Hz menargetkan 55 fps. Cincin tetap 30 fps.
-- P0-02/P0-03: parser sintetis, pipe, dan helper pasif lulus. P0-04: jendela rilis membuka dan menutup dengan anchor tetap, sudut tembus dalam hit test Win32, dan tanpa mengambil fokus.
-- Format, Clippy bertarget, 21 tes dan build rilis lulus. Tidak menjalankan B01, probe akun, atau pengukuran performa panjang. Gate Desktop dan penilaian visual tetap tertunda.
+- P0-05: shape and card transitions are limited to 75 fps with an adaptive interval; a 165 Hz monitor targets 55 fps. The ring stays at 30 fps.
+- P0-02/P0-03: the synthetic parser, pipe, and passive helper passed. P0-04: the release window opens and closes with a fixed anchor, click-through corners in the Win32 hit test, and without taking focus.
+- Format, targeted Clippy, 21 tests and the release build passed. B01, account probes, and long performance measurements were not run. The Desktop gate and the visual assessment remain postponed.
 
-### P0-03: event subagent terlambat
+### P0-03: late subagent events
 
-- `Interrupt` dan prompt baru kini membatasi event subagent berdasarkan counter helper. Event lama tidak menghidupkan lagi kabar; event sah dalam giliran aktif tetap diterima.
-- RTK: format, Clippy core, 21 tes bertarget dan build rilis lulus. Sembilan proses helper sintetis menguji isolasi profil dan transisi kabar di jendela rilis; semuanya keluar 0 tanpa output. Tidak menjalankan Claude atau B01.
+- `Interrupt` and a new prompt now bound subagent events by the helper counter. Old events no longer revive a notice; valid events within the active turn are still accepted.
+- RTK: format, core Clippy, 21 targeted tests and the release build passed. Nine synthetic helper processes tested profile isolation and notice transitions on the release window; all exited 0 without output. Claude and B01 were not run.
 
-### P0-03: latensi kabar sintetis
+### P0-03: synthetic notice latency
 
-- Pada 12 event sintetis, teks kabar terlihat dalam median 181,7 ms, maksimum 184,0 ms sejak helper diluncurkan. Helper keluar dalam maksimum 24,8 ms tanpa pipe dan 18,3 ms dengan pipe aktif, masing-masing 12 sampel.
-- Tidak ada perubahan kode atau konfigurasi. Preview ditutup. Ini bukan pengukuran latensi host nyata; H04 dan B01 belum lulus.
+- Over 12 synthetic events, the notice text was visible in a median of 181.7 ms, maximum 184.0 ms, from the helper launch. The helper exited within a maximum of 24.8 ms without a pipe and 18.3 ms with an active pipe, 12 samples each.
+- There were no code or configuration changes. The preview was closed. This is not a measurement of real host latency; H04 and B01 have not passed.
 
-### P0-05: slot frame terlewat
+### P0-05: missed frame slots
 
-- UI tidak lagi mengejar slot frame yang sudah lewat. Tes scheduler mencakup batas satu interval, keterlambatan di atasnya, dan jeda 200 ms.
-- Format, Clippy app, enam tes bertarget, dan build rilis lulus lewat RTK. Transisi native menjaga anchor dan fokus. Tidak ada pengukuran present/CPU atau B01.
+- The UI no longer chases frame slots that have already passed. The scheduler tests cover the one-interval boundary, delays above it, and a 200 ms pause.
+- Format, app Clippy, six targeted tests, and the release build passed through RTK. Native transitions keep the anchor and focus. There was no present/CPU measurement or B01.
 
-### P0-04: pemulihan release tanpa gangguan desktop
+### P0-04: release recovery without disturbing the desktop
 
-- Lima event sintetis masuk lewat helper rilis saat preview disembunyikan. Permintaan tertunda muncul setelah resume; permintaan yang sudah selesai tidak diputar ulang.
-- Pesan perubahan tampilan mengembalikan preview dari monitor kedua ke monitor utama tanpa mengambil fokus. Preview ditutup; tidak ada perubahan kode, daya, pengaturan monitor, atau B01.
+- Five synthetic events came in through the release helper while the preview was hidden. The pending request appeared after resume; the request that was already finished was not replayed.
+- A display change message returned the preview from the second monitor to the primary monitor without taking focus. The preview was closed; there were no code, power, or monitor setting changes, and no B01.
 
-### P0-04: footer frame 12
+### P0-04: frame 12 footer
 
-- Pill `--empty-preview` dipusatkan, dengan ikon dan label Agents/Music. `Exit preview` terpisah dan kontrol demo tetap tersedia di mode Demo.
-- Screenshot rilis dan navigasi sintetis diperiksa. Format, Clippy app, startup test, dan build rilis lulus lewat RTK. Preview ditutup; B01 tidak dijalankan.
-- Header `--empty-preview` dirapikan. Music kosong memakai tinggi yang sama dengan Agents, tanpa kontrol playback palsu. Screenshot Music dan perpindahan tab pada build rilis diverifikasi, lalu preview ditutup.
+- The `--empty-preview` pill was centered, with Agents/Music icons and labels. `Exit preview` is separate and the demo controls remain available in Demo mode.
+- The release screenshot and synthetic navigation were checked. Format, app Clippy, startup test, and release build passed through RTK. The preview was closed; B01 was not run.
+- The `--empty-preview` header was tidied up. Empty Music uses the same height as Agents, without fake playback controls. The Music screenshot and tab switching on the release build were verified, then the preview was closed.
 
-### P0-04: UI native bersama
+### P0-04: shared native UI
 
-- Footer tengah dan header Agents dipakai oleh Demo, Claude, dan preview kosong. Kontrol debug dan paging tetap di luar pill. Kabar tidak memindahkan tab Music.
-- Build rilis, format, Clippy, startup test, navigasi Demo, paging Claude empat sesi sintetis, dan preview kosong lulus melalui RTK. Preview ditutup. B01 dan pembangunan tab tahap lanjutan tidak dijalankan.
+- The centered footer and the Agents header are used by Demo, Claude, and the empty preview. The debug and paging controls stay outside the pill. A notice does not switch away from the Music tab.
+- The release build, format, Clippy, startup test, Demo navigation, Claude paging with four synthetic sessions, and the empty preview passed through RTK. The preview was closed. B01 and the building of later-stage tabs were not run.
 
-### P0-04: frame 02 kabar pasif
+### P0-04: frame 02 passive notice
 
-- Notch kabar ringkas meniru frame 02: cincin statis, judul sesuai jenis, alias dan alat, serta tindakan di kanan. Tidak ada tombol keputusan atau label asal host yang belum terbukti.
-- Screenshot Bash, AskUserQuestion, dan demo di 96 DPI diperiksa. Format, Clippy app, startup test klik pasif, dan build rilis lulus lewat RTK. Preview ditutup tanpa menjalankan Claude atau B01.
-- Uji rilis dua permintaan: klik tindakan membuka Agents tanpa menyelesaikan izin. `SessionEnd` pertama menyisakan banner; yang kedua menghapus banner dan menampilkan panel kosong.
+- The compact notice notch mirrors frame 02: a static ring, a title that matches the type, the alias and tool, and the action on the right. There are no decision buttons or host origin labels that have not been proven.
+- Screenshots of Bash, AskUserQuestion, and the demo at 96 DPI were checked. Format, app Clippy, the passive click startup test, and the release build passed through RTK. The preview was closed without running Claude or B01.
+- Release test with two requests: clicking the action opens Agents without resolving the permission. The first `SessionEnd` leaves the banner; the second removes the banner and shows the empty panel.
 
-### P0-04: frame 03 panel Agents
+### P0-04: frame 03 Agents panel
 
-- Panel Demo memakai kartu depan bertumpuk dan dua sesi ringkas. Tata letak gambar dan hit test memakai geometri yang sama. Kabar mempertahankan pin dan memindahkan daftar ke bawah banner.
-- Format, Clippy aplikasi, startup test, build rilis, klik, dan gulir sintetis lulus lewat RTK. Screenshot rilis 96 DPI diperiksa. Preview ditutup; host nyata dan B01 tidak dijalankan.
+- The Demo panel uses a stacked front card and two compact sessions. The drawing layout and hit test use the same geometry. A notice keeps the pin and moves the list below the banner.
+- Format, app Clippy, startup test, release build, and synthetic clicks and scrolling passed through RTK. The 96 DPI release screenshot was checked. The preview was closed; real hosts and B01 were not run.

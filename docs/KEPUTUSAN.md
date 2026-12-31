@@ -1,94 +1,110 @@
-# Catatan keputusan produk
+# Product decision log
 
-[Beranda](../README.md) · [PRD](../PRD-Zenlid.md)
+[Home](../README.md) · [PRD](../PRD-Zenlid.md)
 
-Status **dasar** mengikuti PRD 1.3. **Penjelasan** menyelesaikan ketidakjelasan tanpa menambah fitur. **Usulan** perlu ditinjau sebelum dijadikan perilaku rilis.
+The **Base** status follows PRD 1.3. **Clarification** resolves an ambiguity without adding features. **Proposal** needs review before it becomes release behavior.
 
-| ID | Status | Keputusan dan alasannya |
+| ID | Status | Decision and rationale |
 | --- | --- | --- |
-| K01 | Dasar | Tulis dari nol dalam Rust dan Win32. Pelajari pengalaman visual WacOS tanpa menyalin implementasi dan aset |
-| K02 | Penjelasan | Angka ringkas berarti kuota terpakai agar konsisten dengan ambang 70/90. Tampilkan sisa di tooltip |
-| K03 | Dasar | Jam di atas dan tab di bawah mengikuti revisi 1.3. Mockup dengan tab atas menjadi referensi isi |
-| K04 | Penjelasan | Status lokal, kuota akun dan estimasi biaya API adalah tiga hal berbeda. Jangan menebak salah satunya dari yang lain |
-| K05 | Penjelasan | PermissionRequest menjadi sumber kabar cepat. Notification cadangan. Mode pasif 5 detik tidak dipakai untuk menunggu keputusan sampai 25 detik |
-| K06 | Usulan | Saat reset lewat, tampilkan checking dan angka kosong sampai terkonfirmasi. Alternatif 0% bisa memberi kesan kuota telah pulih |
-| K07 | Usulan | Lirik daring mati sampai diaktifkan. Default lama menyala akan mengirim metadata lagu saat fitur tersedia |
-| K08 | Usulan | Utamakan jendela pasif. Jangan menjanjikan Esc universal jika hanya bisa diperoleh dengan pemantauan keyboard global |
-| K09 | Usulan | Batas awal keputusan sinkron 10 detik dengan timeout hook 15 detik, hanya setelah pengujian terpisah tiap host |
-| K10 | Usulan | Ketika marker asal tidak tersedia gunakan unknown. Jangan menebak terminal atau Desktop dari nama folder |
+| K01 | Base | Write from scratch in Rust and Win32. Study the WacOS visual experience without copying its implementation or assets |
+| K02 | Clarification | The compact number means quota used, to stay consistent with the 70/90 thresholds. Show the remainder in the tooltip |
+| K03 | Base | The clock at the top and tabs at the bottom follow revision 1.3. The mockup with top tabs becomes a content reference |
+| K04 | Clarification | Local status, account quota and estimated API cost are three different things. Do not guess any of them from the others |
+| K05 | Clarification | PermissionRequest is the source for fast notices. Notification is the fallback. The 5-second passive mode is not used to wait up to 25 seconds for a decision |
+| K06 | Proposal | When the reset time passes, show checking and an empty number until confirmed. The alternative, 0%, could give the impression that the quota has recovered |
+| K07 | Proposal | Online lyrics are off until enabled. The old on-by-default setting would send song metadata as soon as the feature is available |
+| K08 | Proposal | Prefer a passive window. Do not promise a universal Esc if it can only be obtained through global keyboard monitoring |
+| K09 | Proposal | Initial limit for synchronous decisions is 10 seconds with a 15-second hook timeout, only after separate testing of each host |
+| K10 | Proposal | When the origin marker is unavailable, use unknown. Do not guess terminal or Desktop from the folder name |
 
-## Revisi 1.5
+## Revision 1.5
 
-| ID | Status | Dampak |
+| ID | Status | Impact |
 | --- | --- | --- |
-| K11 | Arah pemilik | Perluas riset sekarang ke Codex CLI dan Desktop, Antigravity dan agen lain. Satu tab Agents menggantikan tab Claude |
-| K12 | Usulan | Satu kartu per induk. Rotasi 4 detik dan gerak 320 ms. Perhatian mengalahkan pin |
-| K13 | Usulan | Pisahkan sumber meter dari sesi. Pertahankan label waktu dan satuan sumber |
-| K14 | Usulan | Album art mengikuti thumbnail Windows. Lirik di Zenlid hanya untuk materi yang memenuhi syarat. Spotify diarahkan ke fitur resminya |
-| K15 | Usulan | Riset tidak mengaktifkan host, menulis settings pengguna atau mengubah tanggal rilis |
+| K11 | Owner's direction | Expand the current research to Codex CLI and Desktop, Antigravity and other agents. A single Agents tab replaces the Claude tab |
+| K12 | Proposal | One card per parent. 4-second rotation and 320 ms motion. Attention overrides pin |
+| K13 | Proposal | Separate the meter source from the session. Keep the source's time labels and units |
+| K14 | Proposal | Album art follows the Windows thumbnail. Lyrics in Zenlid are only for eligible material. Spotify is directed to its own official feature |
+| K15 | Proposal | Research does not enable hosts, write user settings or change the release date |
 
-## Pertanyaan yang belum perlu menghambat prototipe
+## Questions that do not need to block the prototype yet
 
-| Kapan | Pertanyaan | Bukti untuk menentukan pilihan |
+| When | Question | Evidence for making the choice |
 | --- | --- | --- |
-| Akhir Fase 0 | Apakah status line layak menjadi sumber utama jika probe gagal? | Keberadaan meter pada tiap paket dan dukungan Desktop tanpa terminal |
-| Akhir Fase 0 | Perlu dukungan WSL2? | Kebutuhan pemilik dan bukti komunikasi lokal yang aman |
-| Sebelum v0.5 | Apakah keputusan langsung aman per host? | H05 dan H06, urutan callback dan perilaku host setelah pembatalan |
-| Setelah pembuktian | Host Codex dan Antigravity mana yang siap? | Uji event, kuota, keluaran pasif dan overhead per versi |
-| Sebelum distribusi publik | Lisensi MIT dan gratis sudah diputuskan (K36). Periksa dependensi dan syarat layanan | Hak distribusi aset, dependensi dan syarat tiap layanan |
-| Sebelum v1.0 | Bagaimana penandatanganan rilis? | Identitas penerbit, biaya, verifikasi installer dan pembaruan |
+| End of Phase 0 | Is the status line fit to be the primary source if the probe fails? | Presence of meters on each plan and support for Desktop without a terminal |
+| End of Phase 0 | Is WSL2 support needed? | The owner's needs and evidence of safe local communication |
+| Before v0.5 | Are direct decisions safe per host? | H05 and H06, callback order and host behavior after cancellation |
+| After proof | Which Codex and Antigravity hosts are ready? | Tests of events, quota, passive output and overhead per version |
+| Before public distribution | The MIT license and free of charge are already decided (K36). Check dependencies and service terms | Distribution rights for assets, dependencies and the terms of each service |
+| Before v1.0 | How will releases be signed? | Publisher identity, cost, installer verification and updates |
 
-Catat perubahan keputusan dengan tanggal, pilihan, alasan, dampak, bukti dan persetujuan pemilik. Pertahankan riwayat jika hasil pengukuran mengubah asumsi awal.
+Record decision changes with the date, choice, rationale, impact, evidence and the owner's approval. Keep the history if measurement results change an initial assumption.
 
-## Revisi 1.6
+## Revision 1.6
 
-| ID | Status | Dampak |
+| ID | Status | Impact |
 | --- | --- | --- |
-| K16 | Usulan | Bandingkan total tambahan O01 ≤ 15 MB dengan pengamatan Nusa setelah menyamakan definisi. Pertahankan B01–B03 sebagai ambang awal |
-| K17 | Desain | SVG per layar bisa diedit. HTML berfungsi sebagai simulasi lokal. Renderer produk tetap Rust dan Win32 |
-| K18 | Usulan | Utamakan hook dan snapshot resmi. File sesi lokal hanya fallback teruji, tidak membuktikan aktivitas semua chat Desktop |
-| K19 | Desain | Pratinjau izin pasif mengarahkan pengguna ke host. Tombol keputusan langsung menunggu uji versi lanjutan |
+| K16 | Proposal | Compare the O01 total addition of ≤ 15 MB with the Nusa observation after aligning the definitions. Keep B01–B03 as the initial thresholds |
+| K17 | Design | The per-screen SVGs are editable. The HTML works as a local simulation. The product renderer remains Rust and Win32 |
+| K18 | Proposal | Prefer official hooks and snapshots. Local session files are only a tested fallback and do not prove the activity of all Desktop chats |
+| K19 | Design | The passive permission preview directs the user to the host. Direct decision buttons wait for tests of a later version |
 
-## 28 Desember 2026
+## 28 December 2026
 
-| ID | Status | Dampak |
+| ID | Status | Impact |
 | --- | --- | --- |
-| K20 | Arah pemilik | Notch hanya muncul di monitor utama Windows. Pilihan ikut kursor pada PRD dihapus |
-| K21 | Arah pemilik | Seluruh pengembangan v0.1 boleh berjalan tanpa menunggu uji manual Fase 0. Ini menggantikan pengecualian A1/A2 murni agar tugas independen tidak terhenti. Syarat keluar, persetujuan rilis dan isolasi profil uji tetap berlaku |
+| K20 | Owner's direction | The notch only appears on the Windows primary monitor. The follow-cursor option in the PRD is removed |
+| K21 | Owner's direction | All v0.1 development may proceed without waiting for the manual Phase 0 tests. This replaces the pure A1/A2 exception so that independent tasks do not stall. Exit criteria, release approval and test profile isolation still apply |
 
-## 29 Desember 2026
+## 29 December 2026
 
-| ID | Status | Dampak |
+| ID | Status | Impact |
 | --- | --- | --- |
-| K22 | Arah pemilik | `zenlid-settings.exe` memakai kontrol Win32 native lewat crate `windows`, tanpa toolkit atau dependensi baru. Bentuk halusnya digambar dengan GDI+ bawaan Windows. Ukuran build rilis 528.384 byte. Konsekuensinya, tata letak, DPI dan kontras tinggi dirawat sendiri. Waktu buka dan aksesibilitas belum diukur |
-| K23 | Arah pemilik | Sembilan jam pengukuran B01–B03 tidak akan dijalankan. Batasnya tetap belum terbukti dan penggantinya belum diputuskan |
-| K24 | Arah pemilik | Animasi disamakan dengan prototipe. Transisi mengikuti refresh monitor, menggantikan batas 75 fps. Cincin dan equalizer berjalan di compositor pada refresh monitor, menggantikan 30 fps. B02 tidak lagi mengukur cincin 30 fps |
-| K25 | Arah pemilik | Music menampilkan pemutar dan browser, bukan mixer atau terminal. Sesi media Windows tetap mendukung pemutar lain yang mendaftar; suara tanpa sesi hanya menjadi sumber untuk pemutar atau browser yang dikenali. Browser tidak menampilkan tombol lirik |
-| K26 | Arah pemilik | Notch live diperkecil ke 80% grid desain dan menyempit lagi ketika tidak ada aktivitas. Fullscreen tetap menyembunyikan notch, tetapi hover tengah tepi atas membukanya sementara tanpa mengambil fokus. Opsi fullscreen yang ada mengatur perilaku ini |
-| K27 | Arah pemilik | Notch sembunyi setelah beberapa menit tanpa aktivitas dan muncul lagi lewat hover tengah tepi atas atau aktivitas baru. Nilai bawaan 5 menit disetujui pemilik, dengan pilihan Off, 1, 5 dan 10 menit |
-| K28 | Arah pemilik | Hitung mundur cepat (bagian B2) dikerjakan sebelum v0.5. Ini tidak membuka Pomodoro atau fitur v0.5 lain. Bunyi memakai nada buatan Zenlid, mengikuti Notification sounds dan tetap terdengar saat notch tertutup layar penuh, kecuali mode Pause aktif |
-| K29 | Arah pemilik | Rak file (B3) dikerjakan sebelum v0.5. Ini tidak membuka Clipboard atau fitur v0.5 lain. Zenlid hanya menyimpan lokasi file dan tidak pernah menerima drop sebagai pemindahan. Menyeret keluar menyalin, dan memindah hanya jika Shift ditahan |
-| K30 | Arah pemilik | Halaman System (B4) dikerjakan sebelum v0.5. Ini tidak membuka fitur v0.5 lain. Angka CPU mengikuti ukuran utility seperti Task Manager karena waktu sibuk dari `GetSystemTimes` berselisih lebih dari 5 poin saat beban |
-| K31 | Arah pemilik | Pomodoro (sisa B2) dikerjakan sebelum v0.5. Halaman Timer punya mode Focus dan Countdown, dan hanya satu yang berjalan. Reset ganda diganti dua tahap yang terlihat: Reset, lalu New round |
-| K32 | Arah pemilik | Cuaca (B5) disetujui, dengan lokasi diatur dari Settings |
-| K33 | Arah pemilik | Cuaca (B5) dikerjakan sebelum v0.5. Ini tidak membuka fitur v0.5 lain. Halamannya sendiri dan mati secara bawaan. Layanan gratis Open-Meteo hanya untuk pemakaian nonkomersial, jadi versi berbayar atau beriklan memerlukan langganan atau sumber lain |
-| K34 | Arah pemilik | Pengaturan tab (B7) dikerjakan sebelum v0.5. Satu sakelar per fitur, ditampilkan di halaman Tabs dan di halaman fiturnya, supaya tidak ada tab yang tersembunyi tetapi masih bekerja |
-| K35 | Arah pemilik | Lirik boleh memakai internet dan lagu dari Spotify ikut dicarikan di LRCLIB. Ini menggantikan batas K14 dan K25 untuk lirik, dan dikerjakan sebelum v0.5 tanpa membuka fitur v0.5 lain. Tetap mati sampai diaktifkan (K07). Lirik tidak ditulis ke disk. Pemilik sudah diberi tahu bahwa aturan pengembang Spotify melarang integrasi dengan lirik layanan lain; Zenlid tidak memakai Spotify Platform, dan penerapannya belum jelas. Tinjau lagi sebelum distribusi luas atau komersial |
-| K36 | Arah pemilik | Cuaca tampil secara bawaan. Tanpa lokasi pilihan tidak ada permintaan jaringan, dan halamannya mengarahkan ke Settings. Zenlid gratis, open source dan tidak dijual, sesuai batas nonkomersial Open-Meteo pada K33. Lisensinya MIT |
-| K37 | Arah pemilik | Codex, Antigravity dan Oh My Pi (omp) dikerjakan sebelum v0.5 untuk status sesi. Masing-masing disambungkan lewat klik di halaman Other agents. Kuota, token dan jawaban izin dari notch tidak termasuk. `agents.providers` di konfigurasi tidak dipakai; berkas hook di tiap agen yang menentukan sambungan |
-| K38 | Arah pemilik | Tampilan notch mengikuti gaya referensi pemilik dengan gambar buatan sendiri: bahu melengkung, jam, `persen \| jendela`, **Minimal notch**, **Date & time**, navigasi titik, angka titik di Timer, **Stopwatch**, dan cuaca Today, Tomorrow dan 7 days. Aksen Timer tetap ungu. Sumber cuaca pindah dari notch ke Settings, tempat atribusi CC BY 4.0 tetap tampil |
-| K39 | Arah pemilik | Limit Codex, Antigravity dan omp dibaca lewat perintah resmi masing-masing setelah agen itu disambungkan: `codex app-server`, `agy usage --json` dan `omp usage --json`. Ini menggantikan batas kuota di K37. Zenlid tidak membaca berkas login dan hanya menyimpan persen serta waktu reset di memori. Jadwalnya sama dengan Claude: 5 menit saat ada yang bekerja, 30 menit saat diam. Peringatan ambang masih hanya untuk Claude |
-| K40 | Arah pemilik | Larangan internal pemakaian logo agen di PRD, UX dan temuan dihapus atas arahan pemilik untuk kebutuhan bundling logo agen. Pemilik sudah diberi tahu bahwa lisensi MIT Zenlid tidak mencakup hak merek dagang vendor (Anthropic, OpenAI, Google, dll.); periksa izin masing-masing vendor sebelum distribusi publik |
-| K41 | Arah pemilik | Terapkan setup otomatis untuk adapter pasif Claude Code, Codex, Antigravity, dan Oh My Pi seperti pola Code Island. Persetujuan global menggantikan tombol per agen di K37. Mulai ulang atau tinjau hook dalam host bila diperlukan. SVG tidak membuktikan dukungan adapter. Tidak mengubah ketentuan izin, isolasi profil uji, atau rilis |
-| K42 | Arah pemilik | Adapter pasif diperluas ke OpenCode, Cursor dan Pi. OpenCode memakai satu plugin global yang melayani versi 1 dan 2, Cursor memakai `~/.cursor/hooks.json`, Pi memakai extension global. Setup otomatis K41 berlaku juga untuk ketiganya. Ketiganya tidak punya perintah resmi untuk kuota akun, jadi hanya aktivitas dan model yang tampil. Cline, Roo Code dan ChatGPT Desktop belum didukung: tidak terpasang atau tidak punya kontrak yang cukup. Folder setelan saja bukan bukti agen terpasang |
-| K43 | Arah pemilik | Alert bisa memakai file MP3, WAV atau WMA milik pemilik, dengan volume 0–100% di Settings › Alerts. Volume berlaku juga untuk nada Timer, tetapi nada itu tetap buatan Zenlid (K28). File diputar paling lama 10 detik lewat pemutar bawaan Windows, tanpa dependensi baru. Jika file tidak bisa dibuka, bunyi Windows dipakai |
-| K44 | Arah pemilik | Geist dan JetBrains Mono (SIL OFL 1.1) dibundel tanpa diubah di `assets/fonts` dan menggantikan Segoe UI Variable. Pemilik mengusulkan JetBrains Mono; dipakai untuk angka saja karena semua teks monospasi memotong judul lagu lebih cepat. Logo baru, wajah dengan notch dan mata terpejam (kelopak = lid), dipilih pemilik dan digambar di PhotoCraft; sumbernya di `assets/logo`. Ini pengecualian aset untuk aturan gambar dari nol |
-| K45 | Arah pemilik | Bunyi bawaan alert dibuat sendiri dan dibedakan: naik dua kali saat butuh jawaban, turun saat selesai. Bunyi Windows dan file sendiri tetap bisa dipilih (K43). Settings menyimpan otomatis, tanpa Save, Reload atau minimize, dengan tombol tutup merah di kiri. Volume Music mengatur semua aliran suara milik app itu |
-| K46 | Arah pemilik | Volume Music menggerakkan slider di dalam pemutar, bukan hanya volume Windows. Zenlid mencarinya lewat aksesibilitas Windows pada jendela pemutar yang sedang berbunyi, dan hanya membaca atau mengubah slider bernama volume. Browser dikecualikan karena ini menyalakan aksesibilitas untuk semua halaman; di sana volume Windows tetap dipakai |
-| K47 | Arah pemilik | Notch tertutup serapat isinya di kedua sisi. Jam berdiri di antara keduanya dan boleh bergeser dari tengah layar; ini menggantikan jam di tengah pada K38. Judul lagu dipotong elipsis pada 130 DIP, dapat diubah ke 90, 180 atau 240 di Settings › Appearance. Lirik tetap mendapat 172 DIP karena panjang tiap baris berbeda |
-| K48 | Arah pemilik | Maskot wajah Zenlid tertidur 1,6 detik sebelum notch sembunyi karena layar tertutup atau idle. Tidak muncul saat notch kembali, saat notifikasi menutup, atau bila animasi Windows mati. Menggantikan penundaan maskot di roadmap |
-| K49 | Arah pemilik | Jam punya lima gaya: Mono, Clean, Dots, Pixels dan Segments. Settings mendapat halaman Appearance dengan gaya jam, format 12/24 jam, enam warna aksen, bentuk notch atau pil, ruang judul dan maskot. Warna aksen menggantikan oranye bawaan di seluruh notch, bukan warna status gagal |
-| K50 | Arah pemilik | Halaman Weather dan System boleh bergerak selama terlihat: 30 dan 15 bingkai per detik. Berhenti saat halaman ditutup atau animasi Windows mati, jadi aturan tanpa gambar aktif saat diam tetap berlaku. System menambah jaringan dan lama PC menyala |
-| K51 | Arah pemilik | Installer per pengguna dibuat sendiri (`zenlid-setup`), tanpa alat atau dependensi baru. Versi menjadi `0.1.0-beta.1`. Ini paket uji, bukan kelulusan Fase 0 atau rilis publik; penerbitan di GitHub tetap menunggu perintah pemilik |
-| K52 | Arah pemilik | Pembaruan otomatis lewat GitHub Releases, menyala secara bawaan dan dapat dimatikan di Settings › General. Hanya salinan yang dipasang installer yang memperbarui diri. Installer harus cocok dengan SHA-256 dari GitHub dan dijalankan saat notch sepi. Hash itu bukan tanda tangan: siapa pun yang menguasai repo menguasai pembaruan. Penandatanganan kode tetap harus diputuskan sebelum v1.0 |
-| K53 | Arah pemilik | `v0.1.0-beta.1` diterbitkan di GitHub sebagai prarilis supaya orang bisa mengunduhnya. Fase 0 tetap belum lulus. Pemilik sudah diberi tahu bahwa exe belum ditandatangani dan hak merek logo agen (K40) belum diurus |
+| K22 | Owner's direction | `zenlid-settings.exe` uses native Win32 controls through the `windows` crate, without a new toolkit or dependency. Its smooth shapes are drawn with the GDI+ built into Windows. The release build is 528,384 bytes. As a consequence, layout, DPI and high contrast are maintained by hand. Opening time and accessibility have not been measured |
+| K23 | Owner's direction | The nine hours of B01–B03 measurement will not be run. The limits remain unproven and their replacement has not been decided |
+| K24 | Owner's direction | Animations are matched to the prototype. Transitions follow the monitor refresh rate, replacing the 75 fps cap. The ring and equalizer run in the compositor at the monitor refresh rate, replacing 30 fps. B02 no longer measures a 30 fps ring |
+| K25 | Owner's direction | Music shows players and browsers, not the mixer or terminals. Windows media sessions still support other players that register; sound without a session only becomes a source for recognized players or browsers. Browsers do not show a lyrics button |
+| K26 | Owner's direction | The live notch is reduced to 80% of the design grid and narrows further when there is no activity. Full screen still hides the notch, but hovering over the middle of the top edge opens it temporarily without taking focus. The existing full-screen option controls this behavior |
+| K27 | Owner's direction | The notch hides after several minutes without activity and reappears on hover over the middle of the top edge or on new activity. The owner approved the default of 5 minutes, with the options Off, 1, 5 and 10 minutes |
+| K28 | Owner's direction | The quick countdown (part of B2) is done before v0.5. This does not open up Pomodoro or other v0.5 features. The sound uses a tone made by Zenlid, follows Notification sounds and is still heard when full screen covers the notch, unless Pause mode is active |
+| K29 | Owner's direction | The file shelf (B3) is done before v0.5. This does not open up Clipboard or other v0.5 features. Zenlid only stores file locations and never accepts a drop as a move. Dragging out copies, and moves only if Shift is held |
+| K30 | Owner's direction | The System page (B4) is done before v0.5. This does not open up other v0.5 features. The CPU number follows the utility measure like Task Manager, because busy time from `GetSystemTimes` differs by more than 5 points under load |
+| K31 | Owner's direction | Pomodoro (the rest of B2) is done before v0.5. The Timer page has Focus and Countdown modes, and only one runs at a time. The double reset is replaced by two visible steps: Reset, then New round |
+| K32 | Owner's direction | Weather (B5) is approved, with the location set from Settings |
+| K33 | Owner's direction | Weather (B5) is done before v0.5. This does not open up other v0.5 features. It has its own page and is off by default. The free Open-Meteo service is for noncommercial use only, so a paid or ad-supported version would require a subscription or another source |
+| K34 | Owner's direction | Tab settings (B7) are done before v0.5. One switch per feature, shown on the Tabs page and on the feature's own page, so that no tab is hidden but still working |
+| K35 | Owner's direction | Lyrics may use the internet, and songs from Spotify are also looked up on LRCLIB. This replaces the K14 and K25 limits for lyrics, and is done before v0.5 without opening up other v0.5 features. It stays off until enabled (K07). Lyrics are not written to disk. The owner has been told that Spotify's developer rules prohibit integration with lyrics from other services; Zenlid does not use the Spotify Platform, and how the rules apply is not clear. Review again before wide or commercial distribution |
+| K36 | Owner's direction | Weather is shown by default. Without a chosen location there are no network requests, and its page points to Settings. Zenlid is free, open source and not sold, in line with the Open-Meteo noncommercial limit in K33. Its license is MIT |
+| K37 | Owner's direction | Codex, Antigravity and Oh My Pi (omp) are done before v0.5 for session status. Each is connected with a click on the Other agents page. Quota, tokens and answering permissions from the notch are not included. `agents.providers` in the configuration is not used; the hook file in each agent determines the connection |
+| K38 | Owner's direction | The notch look follows the owner's reference style with artwork made in-house: curved shoulders, clock, `percent \| window`, **Minimal notch**, **Date & time**, dot navigation, dot digits in Timer, **Stopwatch**, and Today, Tomorrow and 7 days weather. The Timer accent stays purple. The weather source moves from the notch to Settings, where the CC BY 4.0 attribution is still shown |
+| K39 | Owner's direction | Codex, Antigravity and omp limits are read through each one's official command after that agent is connected: `codex app-server`, `agy usage --json` and `omp usage --json`. This replaces the quota limit in K37. Zenlid does not read login files and only keeps the percentage and reset time in memory. The schedule is the same as Claude: 5 minutes while something is working, 30 minutes when idle. Threshold alerts are still only for Claude |
+| K40 | Owner's direction | The internal ban on using agent logos in the PRD, UX and findings is removed at the owner's direction so that agent logos can be bundled. The owner has been told that Zenlid's MIT license does not cover vendor trademark rights (Anthropic, OpenAI, Google, etc.); check each vendor's permission before public distribution |
+| K41 | Owner's direction | Apply automatic setup for the passive Claude Code, Codex, Antigravity, and Oh My Pi adapters, following the Code Island pattern. Global consent replaces the per-agent buttons in K37. Restart or review the hook in the host when needed. An SVG does not prove adapter support. This does not change the rules on permissions, test profile isolation, or releases |
+| K42 | Owner's direction | Passive adapters are extended to OpenCode, Cursor and Pi. OpenCode uses one global plugin that serves versions 1 and 2, Cursor uses `~/.cursor/hooks.json`, Pi uses a global extension. The K41 automatic setup also applies to all three. None of the three has an official command for account quota, so only activity and model are shown. Cline, Roo Code and ChatGPT Desktop are not supported yet: they are not installed or do not have a sufficient contract. A settings folder alone is not evidence that an agent is installed |
+| K43 | Owner's direction | Alerts can use the owner's own MP3, WAV or WMA files, with a volume of 0–100% in Settings › Alerts. The volume also applies to the Timer tone, but that tone is still made by Zenlid (K28). Files play for at most 10 seconds through the player built into Windows, without a new dependency. If a file cannot be opened, the Windows sound is used |
+| K44 | Owner's direction | Geist and JetBrains Mono (SIL OFL 1.1) are bundled unmodified in `assets/fonts` and replace Segoe UI Variable. The owner proposed JetBrains Mono; it is used for numbers only because setting all text in monospace cuts off song titles sooner. The new logo, a face with a notch and closed eyes (eyelid = lid), was chosen by the owner and drawn in PhotoCraft; its source is in `assets/logo`. This is an asset exception to the rule of drawing from scratch |
+| K45 | Owner's direction | The default alert sounds are made in-house and are distinct: rising twice when an answer is needed, falling when done. Windows sounds and the user's own files can still be selected (K43). Settings saves automatically, without Save, Reload or minimize, with a red close button on the left. The Music volume controls all audio streams belonging to that app |
+| K46 | Owner's direction | The Music volume moves the slider inside the player, not just the Windows volume. Zenlid finds it through Windows accessibility in the window of the player that is making sound, and only reads or changes a slider named volume. Browsers are excluded because this turns on accessibility for all pages; there the Windows volume is still used |
+| K47 | Owner's direction | The closed notch fits tightly around its content on both sides. The clock stands between the two and may shift from the center of the screen; this replaces the centered clock in K38. Song titles are cut with an ellipsis at 130 DIP, which can be changed to 90, 180 or 240 in Settings › Appearance. Lyrics still get 172 DIP because each line has a different length |
+| K48 | Owner's direction | The Zenlid face mascot falls asleep for 1.6 seconds before the notch hides because the screen is covered or idle. It does not appear when the notch returns, when a notification closes, or when Windows animations are off. This replaces the mascot postponement in the roadmap |
+| K49 | Owner's direction | The clock has five styles: Mono, Clean, Dots, Pixels and Segments. Settings gets an Appearance page with clock style, 12/24-hour format, six accent colors, notch or pill shape, title space and mascot. The accent color tints the ring, highlights and selections in the notch and Settings. Warnings (`Needs you`, limit at 70% and above, high load, offline) stay orange so they do not blend in with the safe color |
+| K50 | Owner's direction | The Weather and System pages may move while visible: 30 and 15 frames per second. They stop when the page is closed or Windows animations are off, so the rule of no active drawing when idle still applies. System adds network and PC uptime |
+| K51 | Owner's direction | The per-user installer is made in-house (`zenlid-setup`), without new tools or dependencies. The version becomes `0.1.0-beta.1`. This is a test package, not a Phase 0 pass or a public release; publishing on GitHub still waits for the owner's instruction |
+| K52 | Owner's direction | Automatic updates through GitHub Releases, on by default and can be turned off in Settings › General. Only copies installed by the installer update themselves. The installer must match the SHA-256 from GitHub and is run when the notch is quiet. That hash is not a signature: anyone who controls the repo controls the updates. Code signing must still be decided before v1.0 |
+| K53 | Owner's direction | `v0.1.0-beta.1` is published on GitHub as a prerelease so that people can download it. Phase 0 has still not passed. The owner has been told that the exe is not signed yet and that agent logo trademark rights (K40) have not been dealt with |
+| K54 | Owner's direction | All Markdown files are written in English. This replaces the earlier rule in `AGENTS.md` that project documents are in Indonesian. File names stay as they are, so existing links keep working. The HTML prototype and its boards are not Markdown and keep their Indonesian labels |
+| K55 | Owner's direction | Prayer times are done early. They have a tab, a reminder before the time, and a sound. The times are calculated on the PC, so only the city search uses the internet. The location follows Weather or is another city, and decides the method: there is nothing to choose, except the later Asr of the Hanafi school. In a full-screen game only the sound plays. The feature is off for new users |
+| K56 | Owner's direction | Themes are done early: Black, Graphite, Midnight, Forest, Plum, Light and Glass, for the notch and Settings. A theme maps the grays and keeps every color with a meaning. Glass blurs the desktop behind the notch; Settings stays black with it. Glass becomes opaque when Windows transparency effects are off or power is saved |
+| K57 | Owner's direction | The mascot shows what is going on: music, work, a request, a finished or failed session, focus, weather, heat, prayer and night. It lives inside the notch only, in the header, in banners, in empty pages and in place of `Idle`. It can be turned off in Settings › General |
+| K58 | Owner's direction | A banner about an agent carries the logo of that agent, with a dot for finished, waiting or failed. This replaces the ring that was the same for every agent |
+| K59 | Owner's direction | Codex and Antigravity get the usage page of Claude Code: this session or the last 7 days, both limits, and today. Codex tells its tokens through its own app server. For Antigravity, Zenlid reads token counts from the local conversation databases, and nothing else of them. This extends K39 |
+| K60 | Owner's direction | Frames per second can be Adaptive, 30, 60 or 90. Adaptive follows the display for transitions and uses 60 for the Weather and System pages, which replaces 30 and 15 in K50. Power saving is Auto (on battery), Off or On. It limits transitions to 30 and stops everything that moves on its own |
+| K61 | Owner's direction | System can show or hide each part. It shows the temperature of the GPU as Windows reports it. The temperature of the CPU only appears when the mainboard or a running HWiNFO shares it, because reading it directly needs a driver |
+| K62 | Owner's direction | The Prayer page is a living picture: a sky in the colors of the hour, the sun or moon on its way past the prayers, a mosque, and a countdown in seconds. It follows the rules of K60 for frames and power saving |
+| K63 | Owner's direction | A minimized player ignores its own volume slider. Zenlid opens its window for a moment, invisible, without a click target and without the keyboard, moves the slider and minimizes it again. The volume in Windows only bridges that moment, or stands in if the slider cannot be reached. A volume never rises later when the player is opened. This completes K46 |
+| K64 | Owner's direction | New users get a tour in the notch: six short stops with the mascot, which can be skipped. It appears once, when there are no settings yet, also over a maximized window. The tray menu and Settings › About open it again. Some stops open the matching page of Settings |
+| K65 | Owner's direction | The To-do page is done early. Tasks are typed in the notch, which only takes the keyboard after a click on that line and gives it back with Esc or a click elsewhere. Finished tasks move down and leave the next day. Due dates are left out |
+| K66 | Owner's direction | A new installation starts with Agents, Music, Timer and System. Shelf, Weather, Prayer times and To-do wait in Settings › Tabs. Saved settings of existing users do not change |
+| K67 | Owner's direction | The mascot looks like the logo: the same gradient, notch and closed eyes. The tour is animated throughout, and stands still with power saving or without Windows animations |
+| K68 | Owner's direction | A new theme or accent color blends into the notch in 0.4 seconds, and spreads over Settings in a circle from the place that was clicked. **Contrast outline** also hides the shine on the edge of Glass |
+| K69 | Owner's direction | `v0.1.0-beta.2` is published on GitHub as a prerelease. The open points of K53 still stand: no code signature, and trademark rights of the agent logos (K40) |

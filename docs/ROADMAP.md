@@ -1,65 +1,65 @@
-# Roadmap dan batas versi
+# Roadmap and version scope
 
-[Beranda](../README.md) · [PRD](../PRD-Zenlid.md) · [Daftar pengujian](PENGUJIAN.md)
+[Home](../README.md) · [PRD](../PRD-Zenlid.md) · [Test list](PENGUJIAN.md)
 
-Pengembangan v0.1 (A1–A7) berjalan bersamaan dengan pembuktian Fase 0 sesuai [K21](KEPUTUSAN.md). Kerjakan bagian yang siap sambil menunggu bukti pengguna. Nomor 1.6 menunjuk revisi dokumen, bukan versi aplikasi.
+v0.1 development (A1–A7) runs alongside the Phase 0 proof according to [K21](KEPUTUSAN.md). Work on the parts that are ready while waiting for user evidence. The number 1.6 refers to the document revision, not the app version.
 
-## Fase 0 · Buktikan risiko utama
+## Phase 0 · Prove the main risks
 
-Urutan lengkap dan kriteria per tugas ada di [panduan Fase 0](FASE-0.md). Sesudah P0-01, jalur data P0-02/03 dan visual P0-04/05 dapat diuji terpisah. Keduanya bertemu di P0-06.
+The full order and per-task criteria are in the [Phase 0 guide](FASE-0.md). After P0-01, the P0-02/03 data path and the P0-04/05 visuals can be tested separately. They meet at P0-06.
 
-**Syarat keluar Fase 0** mencakup kuota yang terbaca tanpa mengakses kredensial, hook terminal dan Desktop lokal yang terbukti, animasi adaptif mulus pada monitor 165 Hz, dan private working set di bawah 30 MB setelah satu jam diam. Catat CPU, selisih terhadap [O01](PERFORMA.md) dan kelayakan sumber data. Pemilik meninjau hasil sebelum rilis.
+**The Phase 0 exit criteria** cover quota that can be read without accessing credentials, proven terminal and local Desktop hooks, smooth adaptive animation on a 165 Hz monitor, and a private working set below 30 MB after one hour idle. Record CPU, the difference from [O01](PERFORMA.md) and the suitability of the data sources. The owner reviews the results before release.
 
-## Riset 1.5 · Penilaian per host
+## Research 1.5 · Assessment per host
 
-| Urutan usulan | Hasil yang dicari | Bukti sebelum ditawarkan |
+| Proposed order | Outcome sought | Evidence before it is offered |
 | --- | --- | --- |
-| X1 | Identitas sesi induk dan rotasi sintetis | X01–X04 |
-| X2 | Claude dan Codex CLI, kemudian Desktop native. Status Codex CLI sudah dikerjakan (K37); Desktop belum diuji | X05–X06 dan uji per build |
-| X3 | Antigravity App, CLI dan IDE. Hook sudah dikerjakan (K37); belum diuji di aplikasinya | X07–X08 |
-| X4 | Artwork, pemisahan sumber dan waktu lirik | X09–X11 |
-| X5 | Pemakaian gabungan dan perluasan ke Gemini CLI atau Copilot CLI | X12 dan tinjauan kontrak per host |
+| X1 | Parent session identity and synthetic rotation | X01–X04 |
+| X2 | Claude and Codex CLI, then native Desktop. Codex CLI status is already done (K37); Desktop has not been tested | X05–X06 and tests per build |
+| X3 | Antigravity App, CLI and IDE. The hook is already done (K37); not yet tested in the app itself | X07–X08 |
+| X4 | Artwork, source separation and lyrics timing | X09–X11 |
+| X5 | Combined use and expansion to Gemini CLI or Copilot CLI | X12 and a contract review per host |
 
-Gunakan [matriks tambahan](PENGUJIAN.md). Riset dapat ditinjau sejak Fase 0. Setiap adapter tetap nonaktif sampai disetujui dan diuji. Tidak ada komitmen meluncurkan semua integrasi pada v0.1.
+Use the [additional matrix](PENGUJIAN.md). The research can be reviewed from Phase 0 onward. Each adapter stays disabled until approved and tested. There is no commitment to launch all integrations in v0.1.
 
-## v0.1 · Agents dan Music
+## v0.1 · Agents and Music
 
-| ID | Hasil kerja | Tergantung pada | Bukti minimum |
+| ID | Deliverable | Depends on | Minimum evidence |
 | --- | --- | --- | --- |
-| A1 | Normalisasi limit, cache, reset dan ambang | P0-02 | D01–D03 |
-| A2 | Sesi, notifikasi, antrean dan durasi | P0-03 | H01–H04 |
-| A3 | Pembacaan JSONL, agregasi dan estimasi biaya | Sampel terverifikasi | D04–D05 |
-| A4 | Setup agen dengan persetujuan sekali, penghapusan hook dan pemulihan | Hasil kompatibilitas host | C01–C03 |
-| A5 | Panel Agents dengan detail Claude, Music dan navigasi | A1–A3, P0-05 | U01–U05, M01–M02 |
-| A6 | Settings, monitor dan layar penuh | A4–A5, pilihan toolkit | W01–W03 |
-| A7 | Uji pemakaian harian | A1–A6 | B01–B03 dan catatan 14 hari |
+| A1 | Normalization of limits, cache, resets and thresholds | P0-02 | D01–D03 |
+| A2 | Sessions, notifications, queue and duration | P0-03 | H01–H04 |
+| A3 | JSONL reading, aggregation and cost estimation | Verified samples | D04–D05 |
+| A4 | Agent setup with one-time consent, hook removal and recovery | Host compatibility results | C01–C03 |
+| A5 | Agents panel with Claude details, Music and navigation | A1–A3, P0-05 | U01–U05, M01–M02 |
+| A6 | Settings, monitors and full screen | A4–A5, toolkit choice | W01–W03 |
+| A7 | Daily use test | A1–A6 | B01–B03 and 14 days of notes |
 
-Kirim versi uji hanya dengan halaman yang berfungsi. Target keluar mengikuti PRD, yaitu angka cocok dengan sumber, ambang B01–B03 tercapai dan 14 hari pemakaian pemilik tanpa crash. Animasi demo tidak menjadi bukti integrasi.
+Ship test versions only with working pages. The exit targets follow the PRD: numbers match the source, the B01–B03 thresholds are met and the owner uses it for 14 days without a crash. Demo animations are not evidence of integration.
 
-## v0.5 · Fitur harian
+## v0.5 · Daily features
 
-| ID | Hasil kerja | Kondisi sebelum ditampilkan |
+| ID | Deliverable | Conditions before it is shown |
 | --- | --- | --- |
-| B1 | Lirik. Sudah dikerjakan lebih awal atas arahan pemilik (K35) | Koreksi per lagu dan tampilan fokus 7 baris tersedia; M03 dengan 10 lagu masih belum selesai |
-| B2 | Pomodoro, countdown dan stopwatch. Sudah dikerjakan lebih awal atas arahan pemilik (K28, K31) | Pemulihan resume diuji sintetis; F01 fisik masih menunggu pemilik |
-| B3 | Shelf. Rak file sudah dikerjakan lebih awal atas arahan pemilik (K29) | Drop OLE menolak hasil kosong; F02 di browser, Discord dan VS Code masih menunggu |
-| B4 | System. Sudah dikerjakan lebih awal atas arahan pemilik (K30) | Sampling saat terlihat sudah dibuktikan; F03 perbandingan Task Manager, dua GPU dan GPU tanpa penghitung masih menunggu perangkat |
-| B5 | Weather. Sudah dikerjakan lebih awal atas arahan pemilik (K33) | Offline/cache dan fitur mati diuji; izin lokasi ditolak dan refresh 30 menit masih menunggu |
-| B6 | Keputusan izin opsional | Preview pasif dan korelasi per sesi tetap; H05–H06 untuk keputusan langsung masih tergate v0.5 |
-| B7 | Pengaturan fitur dan urutan tab. Sudah dikerjakan lebih awal atas arahan pemilik (K34) | Fitur mati tidak membuat pekerjaan latar belakang |
+| B1 | Lyrics. Already done early at the owner's direction (K35) | Per-song correction and a 7-line focus view are available; M03 with 10 songs is still not finished |
+| B2 | Pomodoro, countdown and stopwatch. Already done early at the owner's direction (K28, K31) | Resume recovery tested synthetically; physical F01 is still waiting for the owner |
+| B3 | Shelf. The file shelf is already done early at the owner's direction (K29) | OLE drop rejects empty results; F02 in the browser, Discord and VS Code is still pending |
+| B4 | System. Already done early at the owner's direction (K30) | Sampling while visible is proven; F03 comparison with Task Manager, two GPUs and a GPU without counters is still waiting for devices |
+| B5 | Weather. Already done early at the owner's direction (K33) | Offline/cache and the disabled feature are tested; denied location permission and the 30-minute refresh are still pending |
+| B6 | Optional permission decisions | Passive preview and per-session correlation stay; H05–H06 for direct decisions are still gated to v0.5 |
+| B7 | Feature settings and tab order. Already done early at the owner's direction (K34) | Disabled features do no background work |
 
-Anggaran diam tetap berlaku dengan semua fitur aktif. Fitur keputusan tetap mati jika alur kembali ke host belum terbukti. Penundaan fitur yang menjadi syarat keluar perlu keputusan pemilik.
+The idle budget still applies with all features active. The decision feature stays off if the flow back to the host is not yet proven. Postponing a feature that is an exit criterion needs the owner's decision.
 
-## v1.0 · Kelengkapan dan distribusi
+## v1.0 · Completeness and distribution
 
-- [ ] Tambah clipboard dengan penyimpanan terlindungi, Tasks, HUD, jadwal salat, indikator privasi, tema dan aksesibilitas. Jalankan F05–F07.
-- [ ] Evaluasi identitas paket dan izin notifikasi Windows. Catat bila ditunda sesuai PRD.
-- [ ] Lisensi MIT sudah dipilih (K36). Putuskan model distribusi, sertifikat dan dukungan. Periksa atribusi semua aset dan dependensi.
-- [ ] Uji instalasi per pengguna, pembaruan, rollback dan uninstall pada dua PC. Installer dan pembaruan otomatis sudah ada (K51, K52) dan lulus uji terisolasi di satu PC. Jalankan R01–R03, termasuk uji 24 jam.
-- [ ] Hasilkan installer, ZIP dan hash SHA-256 dari build yang sama lewat `tools/package.ps1`; skripnya sudah ada, penerbitannya belum. Sertakan perubahan, batasan yang diketahui dan langkah pemulihan.
+- [ ] Add a clipboard with protected storage, HUD, privacy indicators and accessibility. Prayer times (K55), themes (K56) and Tasks (K65) are already done early at the owner's direction. Run F05–F07.
+- [ ] Evaluate package identity and Windows notification permission. Record it if postponed according to the PRD.
+- [ ] The MIT license is already chosen (K36). Decide on the distribution model, certificate and support. Check attribution for all assets and dependencies.
+- [ ] Test per-user installation, updates, rollback and uninstall on two PCs. The installer and automatic updates already exist (K51, K52) and passed isolated tests on one PC. Run R01–R03, including the 24-hour test.
+- [ ] Produce the installer, ZIP and SHA-256 hashes from the same build through `tools/package.ps1`; the script already exists, publishing does not yet. Include changes, known limitations and recovery steps.
 
-Tunda OCR, kurs, kalender, terjemahan dan pengingat minum sampai setelah v1.0. Maskot sudah dikerjakan lebih awal atas arahan pemilik (K48). Nilai kesiapan Codex dan Antigravity per host sesudah pembuktian awal.
+Postpone OCR, exchange rates, calendar, translation and drinking reminders until after v1.0. The mascot is already done early at the owner's direction (K48). Assess Codex and Antigravity readiness per host after the initial proof.
 
-## Definisi selesai untuk setiap tugas
+## Definition of done for every task
 
-Perilaku normal dan kondisi gagal diuji. Pemeriksaan otomatis relevan lulus. Bukti manual memuat versi, konfigurasi dan hasil. Tidak ada data pribadi pada fixture atau log. Jika perilaku produk berubah, perbarui PRD, dokumen terkait dan catatan keputusan dalam perubahan yang sama.
+Normal behavior and failure conditions are tested. The relevant automated checks pass. Manual evidence includes the version, configuration and results. There is no personal data in fixtures or logs. If product behavior changes, update the PRD, related documents and the decision log in the same change.

@@ -12,6 +12,8 @@ pub enum Tone {
     /// Something is finished and can wait.
     Done,
     Timer,
+    /// It is time for a prayer.
+    Prayer,
 }
 
 /// A struck note: its frequency, its start in seconds, and how slowly it fades.
@@ -51,6 +53,16 @@ impl Tone {
                     (1318.51, 1.38, 0.35),
                 ],
                 2.8,
+            ),
+            // D5, A5 and F#5, slow and left to ring.
+            Self::Prayer => (
+                &[
+                    (587.33, 0.0, 0.9),
+                    (880.0, 0.55, 1.0),
+                    (739.99, 1.15, 1.1),
+                    (587.33, 1.9, 1.5),
+                ],
+                4.2,
             ),
         }
     }
@@ -113,7 +125,7 @@ mod tests {
 
     #[test]
     fn sounds_are_complete_files_without_clipping_or_clicks() {
-        for tone in [Tone::Attention, Tone::Done, Tone::Timer] {
+        for tone in [Tone::Attention, Tone::Done, Tone::Timer, Tone::Prayer] {
             let wav = wav(tone, 1.0);
             let size = |at: usize| u32::from_le_bytes(wav[at..at + 4].try_into().unwrap()) as usize;
             assert_eq!((&wav[..4], &wav[8..16]), (&b"RIFF"[..], &b"WAVEfmt "[..]));

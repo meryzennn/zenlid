@@ -5,7 +5,7 @@ use super::{
     r#type::Anchor::{End, Middle, Start},
     *,
 };
-use crate::dashboard::{Action, Dashboard, NETWORK, gauge};
+use crate::dashboard::{Action, Dashboard, gauge};
 use zenlid_core::system::{Level, Part, SPAN};
 
 pub(super) const SYSTEM: u32 = 0x4fd1c5;
@@ -20,13 +20,12 @@ impl Renderer {
     pub(super) fn system(&self, v: &View<'_>, d: &Dashboard) {
         let since = d.since_sample(v.now);
         let settle = 1.0 - (1.0 - (since / 0.6).min(1.0)).powi(3);
-        let mut empty = true;
-        for (index, part) in d.system.parts().enumerate() {
+        let count = d.parts().count();
+        for (index, part) in d.parts().enumerate() {
             let Some(card) = d.system.card(part) else {
                 continue;
             };
-            empty = false;
-            let bounds = gauge(index);
+            let bounds = gauge(index, count);
             let [l, t, r, b] = bounds;
             let own = match part {
                 Part::Cpu => SYSTEM,
@@ -36,7 +35,7 @@ impl Renderer {
             };
             let ink = match card.level {
                 Level::Normal => own,
-                Level::High => ACCENT,
+                Level::High => WARN,
                 Level::Critical => CRITICAL,
             };
             self.card(bounds, 14.0, CARD);
@@ -52,6 +51,15 @@ impl Renderer {
             let at = [center[0], center[1] + size * 0.36];
             self.write(at, 48.0, &value, (size, 700, WHITE), Middle);
 
+            if let Some((degrees, level)) = card.heat.filter(|_| d.config.system.temperature) {
+                let ink = match level {
+                    Level::Normal => SOFT,
+                    Level::High => WARN,
+                    Level::Critical => CRITICAL,
+                };
+                let text = format!("{degrees} °C");
+                self.write([r - 12.0, t + 23.0], 60.0, &text, (12.5, 650, ink), End);
+            }
             let x = l + 76.0;
             self.write([x, t + 23.0], 100.0, &card.title, (14.0, 650, WHITE), Start);
             if d.system.switchable(part) {
@@ -61,18 +69,36 @@ impl Renderer {
             let style = (11.5, 500, SOFT);
             self.write([x, t + 40.0], r - x - 10.0, &card.detail, style, Start);
         }
-        if empty {
-            let text = "Reading your PC…";
-            self.write([270.0, 137.0], 460.0, text, (13.0, 500, MUTED), Middle);
+        let strip = d.strip(count);
+        let text = if d.system.parts().next().is_none() {
+            "Reading your PC…"
+        } else if count == 0 && strip.is_none() {
+            "Everything is turned off. Choose what to show in Settings."
+        } else {
+            if let Some(bounds) = strip {
+                self.network(d, bounds, since);
+            }
             return;
-        }
-        self.network(d, since);
+        };
+        self.write([270.0, 137.0], 460.0, text, (13.0, 500, MUTED), Middle);
     }
 
     /// A strip below the cards: traffic, and how long the PC has been on.
-    fn network(&self, d: &Dashboard, since: f32) {
-        let [l, t, r, b] = NETWORK;
-        self.card(NETWORK, 14.0, CARD);
+    fn network(&self, d: &Dashboard, bounds: [f32; 4], since: f32) {
+        let [l, t, r, b] = bounds;
+        self.card(bounds, 14.0, CARD);
+        if d.config.system.uptime
+            && let Some(uptime) = d.system.uptime()
+        {
+            self.write([r - 14.0, t + 27.0], 70.0, &uptime, (13.0, 650, WHITE), End);
+            let x = r - 20.0 - self.fonts.measure(&uptime, 13.0, 650).ceil();
+            self.write([x, t + 27.0], 40.0, "Up", (12.0, 500, MUTED), End);
+        }
+        if !d.config.system.network {
+            let title = "Since Windows started";
+            self.write([l + 15.0, t + 27.0], 300.0, title, (13.0, 500, SOFT), Start);
+            return;
+        }
         let traffic = d.system.traffic();
         if let Some(traffic) = &traffic {
             let [down, up] = &traffic.lines;
@@ -90,11 +116,6 @@ impl Renderer {
                 );
             self.write([x, t + 27.5], 16.0, sign, (15.0, 700, ink), Start);
             self.write([x + 18.0, t + 27.0], 88.0, value, (13.0, 650, WHITE), Start);
-        }
-        if let Some(uptime) = d.system.uptime() {
-            self.write([r - 14.0, t + 27.0], 70.0, &uptime, (13.0, 650, WHITE), End);
-            let x = r - 20.0 - self.fonts.measure(&uptime, 13.0, 650).ceil();
-            self.write([x, t + 27.0], 40.0, "Up", (12.0, 500, MUTED), End);
         }
     }
 

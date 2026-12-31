@@ -245,8 +245,14 @@ struct Worker {
     binding: Option<u64>,
     /// The player's own volume slider, if its window has one.
     slider: Option<slider::Slider>,
+    /// A level that the slider was asked for and has not shown yet.
+    wish: Option<Wish>,
+    /// The level in Windows from before it stood in for the slider.
+    lent: Option<f32>,
     seek_slider: Instant,
     slider_tries: u32,
+    /// Its minimized window was opened once to look for the slider.
+    opened: bool,
     metadata: Option<Job>,
     /// The request follows a reported change, so its answer counts even if it looks the same.
     reread: bool,
@@ -262,6 +268,59 @@ struct Worker {
     previous: Option<u64>,
     retry: Option<Instant>,
     state: MediaSnapshot,
+}
+
+/// How long a player may take to move its slider.
+const SLIDER_PATIENCE: Duration = Duration::from_millis(700);
+/// How long the level has to rest before the window of a minimized player is opened for it.
+const SLIDER_REST: Duration = Duration::from_millis(180);
+
+struct Wish {
+    level: f32,
+    /// What the slider showed when it was asked.
+    before: f32,
+    since: Instant,
+    /// A minimized player was asked once.
+    tried: bool,
+}
+
+impl Wish {
+    /// Some players round to their own steps, so any movement counts as an answer.
+    fn granted(&self, shown: f32) -> bool {
+        (shown - self.level).abs() < 0.03 || (shown - self.before).abs() > 0.005
+    }
+
+    /// The part of the volume in Windows that makes a player with this level sound as wanted.
+    /// Windows cannot make it louder than the player itself.
+    fn share(&self, shown: f32) -> f32 {
+        if shown > 0.0 {
+            (self.level / shown).min(1.0)
+        } else {
+            1.0
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn windows_stands_in_for_a_slider_that_does_not_move() {
+    let wish = |level| Wish {
+        level,
+        before: 0.6,
+        since: Instant::now(),
+        tried: false,
+    };
+    assert!(!wish(0.3).granted(0.6) && wish(0.3).granted(0.3));
+    // A player with steps of a tenth.
+    assert!(wish(0.35).granted(0.4));
+    assert_eq!(wish(0.3).share(0.6), 0.5);
+    assert_eq!([wish(0.9).share(0.6), wish(0.3).share(0.0)], [1.0, 1.0]);
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.repay();
+    }
 }
 
 impl Worker {
@@ -283,8 +342,11 @@ impl Worker {
             selection: None,
             binding: None,
             slider: None,
+            wish: None,
+            lent: None,
             seek_slider: Instant::now(),
             slider_tries: 0,
+            opened: false,
             metadata: None,
             reread: false,
             covered: false,
@@ -324,6 +386,10 @@ impl Worker {
                 self.previous = None;
                 self.request_metadata();
             }
+            if self.rested().is_some_and(|at| at <= now) {
+                self.settle();
+                self.levels();
+            }
             let meter = self.visible && self.sources.streams.iter().any(|s| s.active);
             if meter && sample <= now {
                 for stream in &mut self.sources.streams {
@@ -359,7 +425,7 @@ impl Worker {
             if meter {
                 deadline = deadline.min(sample);
             }
-            if let Some(at) = self.retry {
+            for at in self.retry.into_iter().chain(self.rested()) {
                 deadline = deadline.min(at);
             }
             let event = match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
@@ -510,6 +576,8 @@ impl Worker {
         let key = self.sources.choose(self.selected).unwrap_or_default();
         let binding = self.sources.stream(key).map(|s| s.key);
         if key != self.selected {
+            self.repay();
+            self.wish = None;
             self.selection = None;
             self.control = None;
             self.metadata = None;
@@ -523,6 +591,7 @@ impl Worker {
             self.slider = None;
             self.seek_slider = Instant::now();
             self.slider_tries = 0;
+            self.opened = false;
             self.state = MediaSnapshot {
                 generation: ticket(),
                 ..Default::default()
@@ -548,12 +617,13 @@ impl Worker {
 
     /// Reads the player's own slider, which can also be moved in the player.
     fn follow_slider(&mut self) {
-        if !self.state.playing {
+        if !self.state.playing && self.wish.is_none() {
             return;
         }
         if self.slider.as_mut().is_some_and(|slider| !slider.read()) {
             self.slider = None;
         }
+        self.settle();
         let now = Instant::now();
         if self.slider.is_some() || now < self.seek_slider {
             return;
@@ -569,9 +639,67 @@ impl Worker {
             return;
         }
         let (path, app) = (stream.path.clone(), stream.app_id.clone());
-        self.slider = slider::Slider::find(|other, id| {
+        let windows = slider::windows(|other, id| {
             other == path || (!app.is_empty() && app.eq_ignore_ascii_case(id))
         });
+        self.slider = slider::Slider::find(&windows);
+        if self.slider.is_none() && !self.opened {
+            // A player that was minimized early may not have a slider until it draws once.
+            self.opened = true;
+            let mut windows = windows.into_iter();
+            self.slider = windows.find_map(|window| slider::reach_minimized(window, None));
+        }
+    }
+
+    /// When a new level for a minimized player has rested long enough to hand it over.
+    fn rested(&self) -> Option<Instant> {
+        let wish = self.wish.as_ref().filter(|wish| !wish.tried)?;
+        let waits = self.slider.as_ref().is_some_and(|s| !s.reachable());
+        waits.then(|| wish.since + SLIDER_REST)
+    }
+
+    /// Lets Windows change the volume while the player ignores its own slider, as many do while
+    /// they are minimized. Once the slider follows again, Windows gets its level back.
+    fn settle(&mut self) {
+        let (Some(wish), Some(slider)) = (&mut self.wish, &self.slider) else {
+            return;
+        };
+        if slider.reachable() {
+            if wish.granted(slider.level) {
+                self.wish = None;
+                return self.repay();
+            }
+            if wish.since.elapsed() < SLIDER_PATIENCE {
+                return;
+            }
+            slider.ask(wish.level);
+        } else if !wish.tried && wish.since.elapsed() >= SLIDER_REST {
+            wish.tried = true;
+            if let Some(moved) = slider.set_minimized(wish.level) {
+                (self.slider, self.wish) = (Some(moved), None);
+                return self.repay();
+            }
+            // It must not get louder all of a sudden once the player listens again.
+            wish.level = wish.level.min(slider.level);
+        }
+        let share = wish.share(slider.level);
+        for stream in self.sources.volume_targets(self.selected) {
+            if let Some((level, muted)) = stream.levels() {
+                let whole = *self.lent.get_or_insert(level);
+                stream.set_levels(Some(whole * share), muted);
+            }
+        }
+    }
+
+    fn repay(&mut self) {
+        let Some(level) = self.lent.take() else {
+            return;
+        };
+        for stream in self.sources.volume_targets(self.selected) {
+            if let Some((_, muted)) = stream.levels() {
+                stream.set_levels(Some(level), muted);
+            }
+        }
     }
 
     fn levels(&mut self) {
@@ -585,7 +713,9 @@ impl Worker {
             .filter_map(|stream| Some((stream.active, stream.levels()?)))
             .max_by_key(|(active, _)| *active)
             .map(|(_, levels)| levels);
-        let own = self.slider.as_ref().map(|slider| slider.level);
+        // A wish counts at once, or the slider in the notch would jump back.
+        let wish = self.wish.as_ref().map(|wish| wish.level);
+        let own = wish.or(self.slider.as_ref().map(|slider| slider.level));
         self.state.volume = own.or(levels.map(|v| v.0));
         self.state.muted = levels.is_some_and(|v| v.1);
         if self.selection.is_none() {
@@ -651,17 +781,29 @@ impl Worker {
                     _ => (level, !self.state.muted),
                 };
                 if level.is_finite() {
-                    let wanted = !matches!(cmd, MediaCommand::Mute);
-                    let moved = wanted && self.slider.as_mut().is_some_and(|s| s.set(level));
-                    if wanted && !moved {
-                        self.slider = None;
-                    }
                     // The volume in Windows comes on top, so only one of them may move.
-                    let own = self.slider.is_some();
-                    for stream in self.sources.volume_targets(self.selected) {
-                        if !moved {
-                            stream.set_levels((!own).then_some(level), muted);
+                    let asked = match &self.slider {
+                        _ if matches!(cmd, MediaCommand::Mute) => true,
+                        Some(slider) => !slider.reachable() || slider.ask(level),
+                        None => false,
+                    };
+                    if matches!(cmd, MediaCommand::Mute) || !asked {
+                        for stream in self.sources.volume_targets(self.selected) {
+                            stream.set_levels((!asked).then_some(level), muted);
                         }
+                    }
+                    if !asked {
+                        (self.slider, self.wish, self.lent) = (None, None, None);
+                    } else if !matches!(cmd, MediaCommand::Mute)
+                        && let Some(slider) = &self.slider
+                    {
+                        self.wish = Some(Wish {
+                            level: level.clamp(0.0, 1.0),
+                            before: slider.level,
+                            since: Instant::now(),
+                            tried: false,
+                        });
+                        self.settle();
                     }
                     self.levels();
                 }

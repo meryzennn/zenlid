@@ -116,6 +116,7 @@ impl Notch {
                 || self.volume_adjusting()
                 || self.menu_open.get()
                 || self.dragging.get()
+                || self.typing()
                 || self.holding());
         self.advance_peek(hwnd, inside || occupied, Instant::now())
     }

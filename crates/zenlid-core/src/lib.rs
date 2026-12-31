@@ -11,15 +11,19 @@ pub mod config;
 mod demo_event;
 mod demo_sessions;
 pub mod digits;
+pub mod heat;
 pub mod icons;
 mod limits;
 pub mod lyrics;
 mod motion;
 mod notices;
 pub mod pomodoro;
+pub mod prayer;
 pub mod shelf;
 pub mod system;
+pub mod theme;
 pub mod timer;
+pub mod todo;
 pub mod tokens;
 mod url;
 pub mod version;
@@ -38,7 +42,7 @@ pub use limits::{
     Reading, parse_status_line, parse_usage_line,
 };
 pub use motion::NotchMotion;
-pub use notices::{LIFETIME as NOTICE_LIFETIME, Notice, NoticeQueue};
+pub use notices::{Call, LIFETIME as NOTICE_LIFETIME, Notice, NoticeQueue};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotchMode {

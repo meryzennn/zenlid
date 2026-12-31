@@ -1,46 +1,46 @@
-# Protokol RAM, CPU dan animasi Windows 11
+# RAM, CPU and animation protocol for Windows 11
 
-[PRD](../PRD-Zenlid.md) · [Pengujian](PENGUJIAN.md) · [Lembar hasil CSV](benchmark.csv) · [Temuan](temuan.md)
+[PRD](../PRD-Zenlid.md) · [Testing](PENGUJIAN.md) · [CSV results sheet](benchmark.csv) · [Findings](temuan.md)
 
-**Hasil pengukuran native** dicatat di [temuan](temuan.md). Angka 15 MB berasal dari pengamatan pemilik terhadap Nusa. [Panduan Nusa](https://nusalabs.app/help/) memberi konteks mengenai rendering saat ada gerakan. Belum ada bukti yang memastikan versi, kolom memori, fitur aktif, lama pemakaian dan cakupan proses pada pengamatan itu. Jangan menyatakan bahwa Nusa selalu memakai 15 MB atau Zenlid pasti mencapainya.
+**Native measurement results** are recorded in the [findings](temuan.md). The 15 MB figure comes from the owner's observation of Nusa. The [Nusa guide](https://nusalabs.app/help/) gives context on rendering when there is motion. There is no evidence yet that confirms the version, memory column, active features, length of use and process scope in that observation. Do not state that Nusa always uses 15 MB or that Zenlid is certain to reach it.
 
-## 1. Dua keputusan yang berbeda
+## 1. Two different decisions
 
-**B01–B03** adalah kriteria awal yang dipertahankan dari PRD. Ukur proses utama. **O01–O06** adalah sasaran optimasi yang diusulkan, dengan total seluruh proses tambahan Zenlid sebagai angka pembanding. Catat hasil keduanya. Lulus B01 dengan 22 MB masih menyisakan selisih 7 MB terhadap O01 bila tidak ada proses tambahan. Contoh ini hanya perhitungan.
+**B01–B03** are the initial criteria retained from the PRD. Measure the main process. **O01–O06** are the proposed optimization targets, with the total of all additional Zenlid processes as the comparison figure. Record the results of both. Passing B01 with 22 MB still leaves a gap of 7 MB to O01 if there are no additional processes. This example is only a calculation.
 
-| ID | Beban tetap selama pengukuran | RAM | CPU |
+| ID | Constant load during the measurement | RAM | CPU |
 | --- | --- | --- | --- |
-| B01 | Notch diam, tanpa audio dan agen aktif | < 30 MB | < 0,5% |
-| B02 | Satu agen dengan indikator aktif 30 fps | < 35 MB | < 1% |
-| B03 | Panel Agents terbuka | < 60 MB | < 3% |
-| O01 | Notch tertutup, jam statis antarperubahan menit, listener pasif aktif | ≤ 15 MB | < 0,1% |
-| O02 | Musik, cover 22 DIP, indikator berjalan, tanpa agen | ≤ 20 MB | < 0,3% |
-| O03 | Satu agen bekerja dengan ring, tanpa musik | ≤ 20 MB | < 0,3% |
-| O04 | Tiga agen, rotasi otomatis 4 detik, tanpa musik | ≤ 25 MB | < 0,5% |
-| O05 | Tiga agen berjalan di belakang panel lirik lokal, musik dan timeline aktif, rotasi tertahan | ≤ 30 MB | < 1% |
-| O06 | Panel Agents terbuka dengan tiga sesi, kuota, jam dan musik | ≤ 40 MB | < 2% |
+| B01 | Notch at rest, no active audio or agents | < 30 MB | < 0.5% |
+| B02 | One agent with an active 30 fps indicator | < 35 MB | < 1% |
+| B03 | Agents panel open | < 60 MB | < 3% |
+| O01 | Notch closed, clock static between minute changes, passive listener active | ≤ 15 MB | < 0.1% |
+| O02 | Music, 22 DIP cover, indicator running, no agents | ≤ 20 MB | < 0.3% |
+| O03 | One agent working with a ring, no music | ≤ 20 MB | < 0.3% |
+| O04 | Three agents, automatic rotation every 4 seconds, no music | ≤ 25 MB | < 0.5% |
+| O05 | Three agents running behind the local lyrics panel, music and timeline active, rotation held | ≤ 30 MB | < 1% |
+| O06 | Agents panel open with three sessions, quota, clock and music | ≤ 40 MB | < 2% |
 
-**Uji tambahan X12** menggabungkan notch tertutup, tiga agen dan musik. Ukur 20 peralihan pada 165 Hz. Laporkan lonjakan CPU, memori dan kelancaran. Uji ini melengkapi O04 dan O05, yang memisahkan sumber beban.
+**Additional test X12** combines the closed notch, three agents and music. Measure 20 changes at 165 Hz. Report CPU spikes, memory and smoothness. This test complements O04 and O05, which separate the sources of load.
 
-## 2. Apa yang dihitung
+## 2. What is counted
 
-- Gunakan Windows Performance Monitor, `Process / Working Set - Private` dan `ID Process`. Catat byte mentah, 1 MB = 1.000.000 byte. Catat juga working set total dan private bytes secara terpisah bila menelusuri lonjakan. Ketiganya tidak dapat ditukar. Memori GPU, DWM dan shared DLL dilaporkan terpisah bila relevan.
-- RAM tabel adalah sampel menit ke-60. Untuk mencegah salah tafsir satu titik, laporkan median, p95 dan puncak 300 detik terakhir serta puncak seluruh run. Simpan peak startup dan peak refresh CLI. Hindari pemangkasan working set buatan, restart sesaat sebelum pengukuran, atau mematikan fitur diam-diam.
-- CPU dinyatakan sebagai persen kapasitas mesin. Hitung `100 × Δ(user_seconds + kernel_seconds) / (Δwall_seconds × logical_processors)` pada 300 detik terakhir. Bila alat sudah memberi persentase terhadap total mesin, gunakan langsung. Pada mesin 12 thread, 3,6 detik CPU selama 300 detik adalah 0,1%. Jangan membulatkan sebelum membandingkan.
-- Kelompok **utama** memakai PID zenlid.exe. Kelompok **tambahan** mencakup proses yang dimulai khusus untuk Zenlid, misalnya helper, Settings ketika terbuka, CLI kuota dan App Server khusus. Laporkan **total** sebagai penjumlahan pada timestamp sama. CPU mencakup proses singkat yang sudah berhenti. Jangan menjumlahkan puncak yang terjadi di waktu berbeda. Gunakan rekaman proses beresolusi cukup untuk probe singkat atau tandai puncaknya belum tertangkap.
-- Claude, Codex, IDE dan pemutar yang sudah dijalankan sendiri oleh pengguna dimasukkan dalam kondisi pembanding sistem. Pisahkan kenaikan beban dengan mengulang skenario yang sama saat Zenlid mati. Jika ada proses bersama yang tidak dapat diatribusikan, tandai keterbatasannya.
+- Use Windows Performance Monitor, `Process / Working Set - Private` and `ID Process`. Record raw bytes, 1 MB = 1,000,000 bytes. Also record the total working set and private bytes separately when tracing a spike. The three are not interchangeable. GPU memory, DWM and shared DLLs are reported separately where relevant.
+- The RAM in the table is the sample at minute 60. To avoid misreading a single point, report the median, p95 and peak of the last 300 seconds and the peak of the whole run. Keep the startup peak and the CLI refresh peak. Avoid artificial working set trimming, restarting just before the measurement, or silently turning features off.
+- CPU is expressed as a percentage of machine capacity. Calculate `100 × Δ(user_seconds + kernel_seconds) / (Δwall_seconds × logical_processors)` over the last 300 seconds. If the tool already gives a percentage of the whole machine, use it directly. On a 12-thread machine, 3.6 seconds of CPU over 300 seconds is 0.1%. Do not round before comparing.
+- The **main** group uses the PID of zenlid.exe. The **additional** group covers processes started specifically for Zenlid, for example helpers, Settings when open, the quota CLI and a dedicated App Server. Report the **total** as the sum at the same timestamp. CPU includes short-lived processes that have already stopped. Do not add up peaks that occur at different times. Use process recording with sufficient resolution for short probes, or mark that the peak was not captured.
+- Claude, Codex, the IDE and players that the user already started are included in the system baseline condition. Separate the increase in load by repeating the same scenario with Zenlid off. If there are shared processes that cannot be attributed, note the limitation.
 
-## 3. Pelaksanaan yang bisa diulang
+## 3. A repeatable procedure
 
-1. Catat commit, build Windows, CPU, thread logis, GPU dan driver, RAM, skala, resolusi, refresh dan mode daya. Gunakan release x64, tanpa debugger. Catat juga host, versi adapter, penggunaan data sintetis atau nyata dan kebijakan refresh. Tutup alat pratinjau HTML saat menguji native.
-2. Jalankan kondisi pembanding dan ukur. Mulai ulang build untuk setiap run independen. Nyalakan hanya komponen yang ditetapkan skenario. Gunakan fixture dulu lalu ulangi dengan host yang telah disetujui. Ulangi O01 setelah buka-tutup panel agar cache yang tertinggal terlihat.
-3. Rekam minimal 60 menit dengan interval 1 detik per run. Ambil tiga run per skenario. Jika tiga run memenuhi kedua angka maka tandai lulus. Catat batas yang terlewati pada satu run sekalipun. Yang tidak terukur tetap berstatus belum diuji.
-4. Untuk refresh dan perubahan ukuran, ulangi buka-tutup 30 kali pada monitor 60, 100 dan 165 Hz. Target adaptif masing-masing 60, 50 dan 55 fps. Catat present interval p50, p95, p99 selama gerakan, jumlah frame tersendat terhadap interval target dan apakah judul bergeser. Render indikator 30 fps terpisah dari transisi.
-5. Simpan hasil ringkas per run ke [benchmark.csv](benchmark.csv), satu baris untuk masing-masing cakupan `main` dan `total` bila diperlukan. Lampirkan lingkungan dan keputusan ke [temuan](temuan.md). Setelah kandidat rilis tersedia, periksa pertumbuhan memori, handle dan jumlah worker sesudah 24 jam.
+1. Record the commit, Windows build, CPU, logical threads, GPU and driver, RAM, scale, resolution, refresh rate and power mode. Use the x64 release, without a debugger. Also record the host, adapter version, use of synthetic or real data and refresh policy. Close the HTML preview tool when testing native.
+2. Run the baseline condition and measure it. Restart the build for each independent run. Turn on only the components set by the scenario. Use fixtures first, then repeat with an approved host. Repeat O01 after opening and closing the panel so that any leftover cache becomes visible.
+3. Record at least 60 minutes at a 1-second interval per run. Take three runs per scenario. If all three runs meet both figures, mark it as passed. Record any limit exceeded, even in a single run. Anything not measured keeps the status not yet tested.
+4. For refresh rates and size changes, repeat opening and closing 30 times on 60, 100 and 165 Hz monitors. The adaptive targets are 60, 50 and 55 fps respectively. Record the p50, p95 and p99 present intervals during movement, the number of frames that stutter against the target interval and whether the title shifts. Rendering of the 30 fps indicator is separate from transitions.
+5. Save a summary of the results per run to [benchmark.csv](benchmark.csv), one row for each of the `main` and `total` scopes where needed. Attach the environment and decision to the [findings](temuan.md). Once a release candidate is available, check the growth of memory, handles and worker count after 24 hours.
 
-### Menjalankan beban sintetis v0.1
+### Running the v0.1 synthetic load
 
-Tutup Zenlid lebih dulu. Dari root repo, gunakan PowerShell setelah membangun rilis MSVC. Setiap direktori keluaran harus baru.
+Close Zenlid first. From the repo root, use PowerShell after building the MSVC release. Each output directory must be new.
 
 ```powershell
 foreach ($id in 'B01','B02','B03') {
@@ -48,19 +48,19 @@ foreach ($id in 'B01','B02','B03') {
 }
 ```
 
-Lima detik hanya memeriksa jalur pengukuran. Untuk pengukuran penuh ganti `-Seconds 5` dengan `-Seconds 3600 -Runs 3`. `B01` menampilkan jam tanpa sesi aktif, `B02` satu sesi bekerja dengan cincin animasi Windows aktif, `B03` panel Agents dengan enam sesi. Ketiganya memakai renderer native tanpa akun, pemutar musik atau proses CLI. Jangan menyamakan hasilnya dengan beban host nyata. `workload_mismatch` berarti aplikasi tidak mengonfirmasi beban yang diminta. `primary_fullscreen` merupakan label classifier, bukan verifikasi mode aplikasi lain.
+Five seconds only checks the measurement path. For a full measurement, replace `-Seconds 5` with `-Seconds 3600 -Runs 3`. `B01` shows the clock without active sessions, `B02` one working session with the ring and Windows animations active, `B03` the Agents panel with six sessions. All three use the native renderer without accounts, a music player or CLI processes. Do not equate the results with a real host load. `workload_mismatch` means the app did not confirm the requested load. `primary_fullscreen` is a classifier label, not a verification of another app's mode.
 
-## 4. Jika O01 meleset
+## 4. If O01 misses its target
 
-| Urutan eksperimen | Bandingkan | Hal yang dicari |
+| Experiment order | Compare | What to look for |
 | --- | --- | --- |
-| 1 | Proses kosong, lalu window pasif | Batas minimum proses dan window |
-| 2 | Surface 440 × 32 dibanding panel 540 × 304 | Surface besar yang belum dilepas saat panel tutup |
-| 3 | Teks, ikon dan ring satu per satu | Cache glyph, font fallback dan timer yang masih membangunkan UI |
-| 4 | Hook pasif lalu kuota dengan CLI terpisah | Biaya listener dibanding lonjakan saat mengambil angka |
-| 5 | Musik, pergantian lagu cepat dan lirik lokal | Decoder menyimpan sumber besar, sampul usang, antrean tak terbatas |
-| 6 | DirectComposition dan pembanding Direct2D software dengan UpdateLayeredWindow | Trade-off RAM, CPU, frame dan ketepatan transparansi pada DPI sama |
+| 1 | An empty process, then a passive window | The minimum for the process and window |
+| 2 | A 440 × 32 surface against a 540 × 304 panel | A large surface not released when the panel closes |
+| 3 | Text, icons and ring one at a time | Glyph cache, font fallback and timers that still wake the UI |
+| 4 | Passive hook, then quota with a separate CLI | Listener cost compared with the spike when fetching figures |
+| 5 | Music, rapid song changes and local lyrics | A decoder keeping large sources, stale covers, an unbounded queue |
+| 6 | DirectComposition and a software Direct2D comparison with UpdateLayeredWindow | Trade-offs in RAM, CPU, frames and transparency accuracy at the same DPI |
 
-Untuk dua buffer BGRA 32-bit pada 150%, 440 × 32 DIP menjadi 660 × 48 × 4 × 2 = 253.440 byte. Panel 540 × 304 DIP menjadi 810 × 456 × 4 × 2 = 2.954.880 byte. Itu hanya ukuran piksel mentah. Driver, padding, duplikasi surface, cache, heap dan pemetaan memori menentukan angka aktual. Jangan menyamakan hitungan piksel dengan RAM privat proses.
+For two 32-bit BGRA buffers at 150%, 440 × 32 DIP becomes 660 × 48 × 4 × 2 = 253,440 bytes. A 540 × 304 DIP panel becomes 810 × 456 × 4 × 2 = 2,954,880 bytes. That is only the raw pixel size. The driver, padding, surface duplication, cache, heap and memory mapping determine the actual figure. Do not equate the pixel calculation with the private RAM of the process.
 
-**Pilihan awal** satu proses UI Rust, Settings hidup hanya saat dibuka, event alih-alih loop polling cepat, cache satu cover aktif dan satu decode sementara, tanpa WebView di overlay. Saat tidak ada perubahan, targetkan nol present berulang. Refresh jam tetap boleh sekali per menit. Selama tersembunyi karena fullscreen atau idle, timer 50 ms hanya membaca posisi kursor; notch yang tersembunyi tidak menggambar. Saat layar mati atau suspend timer ini juga berhenti. Ukur dulu sebelum mengganti renderer.
+**The initial choice** is one Rust UI process, Settings alive only while open, events instead of a fast polling loop, a cache of one active cover and one temporary decode, and no WebView in the overlay. When nothing changes, target zero repeated presents. The clock may still refresh once a minute. While hidden because of fullscreen or idling, a 50 ms timer only reads the cursor position; the hidden notch does not draw. When the screen is off or the system is suspended, this timer also stops. Measure first before replacing the renderer.

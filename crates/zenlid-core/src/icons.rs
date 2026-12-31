@@ -27,6 +27,8 @@ pub enum Icon {
     Shelf,
     Down,
     Close,
+    /// A box with a check mark.
+    Tasks,
     System,
     Sun,
     Moon,
@@ -51,7 +53,7 @@ pub enum Icon {
 }
 
 /// Every icon, in the order of its discriminant.
-pub const ALL: [Icon; 43] = [
+pub const ALL: [Icon; 44] = [
     Icon::Agents,
     Icon::Music,
     Icon::Settings,
@@ -75,6 +77,7 @@ pub const ALL: [Icon; 43] = [
     Icon::Shelf,
     Icon::Down,
     Icon::Close,
+    Icon::Tasks,
     Icon::System,
     Icon::Sun,
     Icon::Moon,
@@ -857,6 +860,19 @@ impl Icon {
                 Move(19.0, 5.0),
                 Line(5.0, 19.0),
             ]],
+            Self::Tasks => &[
+                &[
+                    Move(20.0, 11.5),
+                    Line(20.0, 17.0),
+                    Cubic(20.0, 19.0, 19.0, 20.0, 17.0, 20.0),
+                    Line(7.0, 20.0),
+                    Cubic(5.0, 20.0, 4.0, 19.0, 4.0, 17.0),
+                    Line(4.0, 7.0),
+                    Cubic(4.0, 5.0, 5.0, 4.0, 7.0, 4.0),
+                    Line(14.5, 4.0),
+                ],
+                &[Move(8.5, 11.5), Line(12.0, 15.0), Line(20.5, 5.5)],
+            ],
             Self::System => &[&[
                 Move(3.0, 18.0),
                 Line(3.0, 13.0),

@@ -1,29 +1,29 @@
-# Instruksi pengerjaan Zenlid
+# Working instructions for Zenlid
 
-Berlaku di seluruh repo. Gunakan [PRD](PRD-Zenlid.md) untuk tujuan dan aturan produk, [roadmap](docs/ROADMAP.md) untuk batas versi dan [temuan](docs/temuan.md) untuk bukti. Spesifikasi teknis menjelaskan penerapan. Jika ada pertentangan penting, ungkapkan dan selesaikan dengan pemilik sebelum menerapkan bagian tersebut.
+These apply to the whole repository. Use the [PRD](PRD-Zenlid.md) for product goals and rules, the [roadmap](docs/ROADMAP.md) for version boundaries, and the [findings](docs/temuan.md) for evidence. Technical specifications explain the implementation. If an important conflict appears, raise it and settle it with the owner before you implement that part.
 
-## Sebelum mengubah kode
+## Before you change code
 
-- Pada setiap prompt dan sesi Zenlid, jalankan perintah terminal lewat RTK untuk menghemat token. Gunakan `rtk <perintah>` jika didukung, atau `rtk proxy <perintah>` untuk perintah lain dan keluaran yang harus utuh. Alat baca, edit dan navigasi kode bawaan tetap digunakan langsung.
+- In every Zenlid prompt and session, run terminal commands through RTK to save tokens. Use `rtk <command>` where it is supported, or `rtk proxy <command>` for other commands and for output that must stay complete. The built-in tools for reading, editing and navigating code are still used directly.
 
-- Periksa status kerja dan instruksi yang berlaku pada folder sasaran. Pertahankan perubahan pengguna.
-- Pemilik membuka pengembangan seluruh v0.1 (A1–A7) sambil [pembuktian Fase 0](docs/FASE-0.md) berjalan. Ini bukan kelulusan Fase 0, izin rilis, atau izin memulai v0.5.
-- Untuk permintaan melanjutkan pengembangan, kerjakan tugas siap berikutnya di [roadmap](docs/ROADMAP.md) tanpa meminta konfirmasi per patch. Jika satu tugas terhambat, lanjutkan bagian independen. Satukan bukti yang menunggu pemilik dalam [checklist](docs/temuan.md#checklist-menunggu-pemilik). Hormati permintaan yang lingkupnya lebih sempit atau dihentikan.
-- Baca bagian terkait saja. Keputusan berlabel **usulan** harus tetap dapat ditinjau. Jangan mengubah default produk yang belum disetujui secara diam-diam.
-- Gunakan Rust stable MSVC x64. Teks UI, identifier, dan komentar kode menggunakan bahasa Inggris. Dokumentasi proyek memakai bahasa Indonesia.
+- Check the working tree and the instructions that apply in the target folder. Preserve the user's changes.
+- The owner opened development of all of v0.1 (A1–A7) while the [Phase 0 validation](docs/FASE-0.md) is running. This does not mean that Phase 0 has passed, and it is no permission to release or to start v0.5.
+- When asked to continue development, take the next task that is ready in the [roadmap](docs/ROADMAP.md) without asking for confirmation of each patch. If one task is blocked, continue with an independent part. Collect evidence that waits for the owner in the [checklist](docs/temuan.md#checklist-waiting-for-the-owner). Respect requests that have a narrower scope or have been stopped.
+- Read only the relevant parts. Decisions labeled **proposal** must remain open to review. Do not silently change product defaults that have not been approved.
+- Use stable Rust, MSVC x64. UI text, identifiers, code comments and all Markdown files are in English.
 
-## Batas perubahan
+## Limits on changes
 
-- Tulis kode, desain ikon dan aset dari nol. Jangan memindahkan kode, konfigurasi, shader, ikon atau aset proyek referensi.
-- Dependensi langsung yang diizinkan adalah `windows`, `serde`, `serde_json` dengan `preserve_order`, dan satu klien HTTPS ringan tanpa runtime async saat fitur memerlukannya. Fase 0 tidak perlu klien HTTP. Minta persetujuan untuk tambahan di luar PRD atau lingkup tugas.
-- `zenlid-core` harus bisa diuji tanpa Windows. Masukkan waktu sebagai parameter. Tempatkan FFI di batas platform, batasi `unsafe` dan jelaskan invariant setiap blok dengan komentar `SAFETY`.
-- Jaga thread UI bebas dari I/O yang memblokir. Saat diam tidak ada perulangan gambar aktif.
+- Write code, icon designs and assets from scratch. Do not carry over code, configuration, shaders, icons or assets from reference projects.
+- The allowed direct dependencies are `windows`, `serde`, `serde_json` with `preserve_order`, and one light HTTPS client without an async runtime once a feature needs it. Phase 0 needs no HTTP client. Ask for approval of additions outside the PRD or the scope of the task.
+- `zenlid-core` must be testable without Windows. Pass time in as a parameter. Keep FFI at the platform boundary, limit `unsafe`, and explain the invariants of each block with a `SAFETY` comment.
+- Keep the UI thread free of blocking I/O. There is no active drawing loop at rest.
 
-## Data dan pengujian
+## Data and testing
 
-Gunakan profil uji terisolasi melalui `CLAUDE_CONFIG_DIR`. Jangan mengubah konfigurasi Claude asli. Jangan mengakses kredensial atau menyimpan payload mentah. Gunakan fixture sintetis sampai data yang sudah disamarkan dapat ditinjau. Tidak ada keputusan izin lewat notch pada Fase 0 atau v0.1. Jangan menjalankan probe nyata di CI.
+Use an isolated test profile through `CLAUDE_CONFIG_DIR`. Do not change the real Claude configuration. Do not access credentials or store raw payloads. Use synthetic fixtures until redacted data can be reviewed. There are no permission decisions through the notch in Phase 0 or v0.1. Do not run real probes in CI.
 
-Setelah workspace tersedia, jalankan pemeriksaan yang sesuai di root repo.
+Once the workspace is available, run the matching checks at the root of the repository.
 
 ```powershell
 cargo fmt --all -- --check
@@ -32,16 +32,16 @@ cargo test --workspace
 cargo build --workspace --release --target x86_64-pc-windows-msvc
 ```
 
-Di host non-Windows jalankan tes core jika memungkinkan. Nyatakan secara spesifik bagian yang belum diuji. Jangan menandai hasil manual dari simulasi atau kompilasi.
+On a host other than Windows, run the core tests if possible. State specifically which parts have not been tested. Do not report manual results that come from a simulation or from compiling.
 
-## Saat menyerahkan perubahan
+## When you hand over a change
 
-Laporkan ID tugas, file yang berubah, perilaku baru, perintah beserta hasilnya, dan risiko tersisa. Tambahkan bukti uji yang sudah disamarkan ke [temuan](docs/temuan.md). Jangan menulis hasil hipotesis sebagai pengukuran. Hindari rilis, push atau perubahan pengaturan pengguna yang tidak diminta.
+Report the task ID, the changed files, the new behavior, the commands with their results, and the remaining risks. Add redacted test evidence to the [findings](docs/temuan.md). Do not write hypothetical results as measurements. Avoid releases, pushes or changes to user settings that were not requested.
 
-## Batas riset 1.6
+## Limits of the 1.6 research
 
-Tinjau [agen](docs/RISET-AGEN.md), [animasi](docs/ANIMASI-KARTU.md) dan [media](docs/MUSIK-DAN-LIRIK.md) sebelum menilai perubahan lingkup. Permintaan riset tidak memberi izin untuk memasang hook, mengubah konfigurasi, menjalankan CLI akun, mengambil lirik atau membuat implementasi. Ketika implementasi diminta kelak, gunakan profil uji per host dan kontrak output pasif masing-masing. Jangan mengaktifkan integrasi melalui migrasi.
+Review [agents](docs/RISET-AGEN.md), [animation](docs/ANIMASI-KARTU.md) and [media](docs/MUSIK-DAN-LIRIK.md) before you judge a change of scope. A request for research gives no permission to install hooks, change configuration, run account CLIs, fetch lyrics or build an implementation. When an implementation is requested later, use a test profile for each host and the passive output contract of each one. Do not enable integrations through a migration.
 
-## Acuan desain
+## Design reference
 
-[DESIGN.md](DESIGN.md) dan [token](design/tokens.json) mendefinisikan tampilan. Prototipe HTML hanya untuk review. Pertahankan renderer native. Bedakan anggaran awal B01–B03 dari sasaran optimasi O01–O06 di [protokol pengukuran](docs/PERFORMA.md).
+[DESIGN.md](DESIGN.md) and the [tokens](design/tokens.json) define the appearance. The HTML prototype is for review only. Keep the native renderer. Tell the initial budgets B01–B03 apart from the optimization targets O01–O06 in the [measurement protocol](docs/PERFORMA.md).

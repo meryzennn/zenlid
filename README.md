@@ -11,7 +11,7 @@
 ![License](https://img.shields.io/badge/license-MIT-5fd38a?style=flat-square)
 ![Status](https://img.shields.io/badge/status-beta-a78bfa?style=flat-square)
 
-[Install](#install) · [What it does](#what-it-does) · [Make it yours](#make-it-yours) · [Privacy](#privacy) · [Build it](#build-it-yourself)
+[Install](#install) · [First steps](#first-steps) · [What it does](#what-it-does) · [Make it yours](#make-it-yours) · [Privacy](#privacy) · [Build it](#build-it-yourself)
 
 </div>
 
@@ -30,9 +30,19 @@ It is written in Rust straight on Win32, Direct2D and DirectComposition. There i
 | **Agents** | Live sessions of Claude Code, Codex, Antigravity, Oh My Pi, OpenCode, Cursor and Pi, and the 5-hour and weekly limits of those that report them |
 | **Music** | Anything that Windows plays: artwork, seeking, volume, and lyrics that follow the song |
 | **Timer** | Focus sessions with breaks, a stopwatch and a countdown |
-| **Shelf** | Drop files on the notch and drag them out somewhere else |
-| **System** | CPU, memory, GPU, disk and network over the last minute |
+| **System** | CPU, memory, GPU with its temperature, disk and network over the last minute |
 | **Weather** | Now, tomorrow and 7 days, with a sky that moves |
+| **Prayer times** | A sky that follows the sun of your city, a countdown to the next prayer, and a reminder |
+| **To-do** | Type a task, tick it off, and watch it go |
+| **Shelf** | Drop files on the notch and drag them out somewhere else |
+
+Agents, Music, Timer and System are on from the start. Turn the others on in **Settings › Tabs**.
+
+### A list that cheers you on
+
+<img src="docs/images/todo.png" alt="The To-do page while a task is ticked off, and when everything is done" width="100%">
+
+Click the line, type, press Enter. A finished task is crossed out with a little confetti and moves down. When nothing is left, Zenlid celebrates with you. The notch only takes your keyboard after you click that line, and **Esc** gives it back.
 
 ### The sky is alive
 
@@ -43,6 +53,18 @@ Rain falls, snow drifts, stars twinkle and lightning flashes behind the forecast
 <br clear="both">
 
 <img src="docs/images/weather.png" alt="Sun, night, rain, thunderstorm, snow and fog on the Weather page" width="100%">
+
+### Every prayer has its sky
+
+<img src="docs/images/prayer.png" alt="The Prayer page at dawn, noon, sunset and night" width="100%">
+
+The sun travels past the prayers of the day, and the moon takes over at night. A mosque stands below them, with waves from its minarets when it is time.
+
+### Zenlid has moods
+
+<img src="docs/images/moods.png" alt="The Zenlid mascot calm, asleep, with headphones, typing, waving, happy, worried, focused, in the rain, in the sun, cold, hot and praying" width="100%">
+
+It nods to your music, types while an agent works, waves when one needs you and takes out an umbrella when it rains. Do you want it to sit still? Turn that off in **Settings › General**.
 
 ### It knows when to leave
 
@@ -56,15 +78,19 @@ Open a game or a full-screen video and Zenlid dozes off, then slides out of the 
 
 <img src="docs/images/clocks.png" alt="Five clock styles: Mono, Clean, Dots, Pixels and Segments" width="100%">
 
+<img src="docs/images/themes.png" alt="Themes of the notch: Black, Graphite, Midnight, Forest, Plum and Light" width="100%">
+
 <img src="docs/images/settings.png" alt="The Appearance page in Settings" width="52%" align="right">
 
 - Five **clock styles**, in 12 or 24 hours
+- Seven **themes**, from Black and Midnight to Light and Glass
 - Six **accent colors**
 - A **notch** at the edge or a **floating pill**
 - As much **room for song titles** as you like
 - What the closed notch shows: music, clock, weather, agent
 - Pages in any **order**, and off when you do not need them
 - Your own **alert sound** and volume
+- **Frames per second**, and power saving for a laptop
 - Size, distance from the top, outline and auto-hide
 
 Every change saves by itself.
@@ -73,7 +99,7 @@ Every change saves by itself.
 
 ## Install
 
-1. Download **[Zenlid-Setup.exe](https://github.com/meryzennn/zenlid/releases/download/v0.1.0-beta.1/Zenlid-Setup.exe)**, or pick a version from [Releases](https://github.com/meryzennn/zenlid/releases). `Zenlid-Portable.zip` runs without installing.
+1. Download **[Zenlid-Setup.exe](https://github.com/meryzennn/zenlid/releases/download/v0.1.0-beta.2/Zenlid-Setup.exe)**, or pick a version from [Releases](https://github.com/meryzennn/zenlid/releases). `Zenlid-Portable.zip` runs without installing.
 2. Run it and choose **Install Zenlid**. It installs for your user only and needs no administrator.
 3. Look at the top center of your screen. The tray icon opens **Settings**.
 
@@ -84,6 +110,20 @@ Every change saves by itself.
 
 **Remove it** under **Windows Settings › Apps › Installed apps**. That also takes its hooks out of your agents.
 
+## First steps
+
+<img src="docs/images/tour.png" alt="Four stops of the tour that Zenlid gives when it starts for the first time" width="100%">
+
+Zenlid shows you around when it starts for the first time. In short:
+
+1. **Open it.** Move the mouse to the top center of the screen. Move away and it closes.
+2. **Turn the pages.** Scroll over the open notch, or click the dots at the bottom.
+3. **Connect your agents.** Open **Settings › Agent setup**, select **Enable auto setup**, and restart the agents that were open. In Codex, trust the hooks with `/hooks`.
+4. **Pick your pages.** Weather, prayer times, to-do and the shelf are in **Settings › Tabs**. Weather and prayer times need your city, which you type in **Settings › Weather**.
+5. **Make it yours.** Theme, clock and accent color are in **Settings › Appearance**, size and position in **Settings › Display**.
+
+Did you skip the tour? Right-click the tray icon and choose **Show the tour**, or use **Take tour** in **Settings › About**. If you cannot see the notch, a maximized window or a full-screen app covers it: touch the top center of the screen, or turn **Hide when maximized or full-screen** off in **Settings › General**.
+
 ## Good to know
 
 Hover over the notch to open it. Click the left side for music and the right side for agents. Scroll or use the dots to change pages.
@@ -93,7 +133,7 @@ Hover over the notch to open it. Click the left side for music and the right sid
 
 In **Settings › Agent setup**, select **Enable auto setup** once. Zenlid installs passive hooks for detected Claude Code, Codex, Antigravity, Oh My Pi, OpenCode (1 and 2), Cursor and Pi profiles, and checks again at startup. **Scan again** finds newly initialized profiles without restarting Zenlid. Restart agents that were open during setup. In Codex, use `/hooks` to review and trust Zenlid; the app does not grant trust for you.
 
-**Remove Zenlid hooks** turns off automatic setup and removes matching Zenlid handlers. Foreign hooks and third-party status lines are preserved. `zenlid-hook.exe connect` and `disconnect` remain available for isolated testing with `CLAUDE_CONFIG_DIR`. Usage refreshes through each agent’s own command; token totals and API cost are Claude Code only.
+**Remove Zenlid hooks** turns off automatic setup and removes matching Zenlid handlers. Foreign hooks and third-party status lines are preserved. `zenlid-hook.exe connect` and `disconnect` remain available for isolated testing with `CLAUDE_CONFIG_DIR`. Usage refreshes through each agent’s own command; token totals come from Claude Code, Codex and Antigravity, and the API cost from Claude Code only.
 
 Answer requests in the agent itself. **Limits** in the header of Agents lists the 5-hour and weekly limits of every connected agent, whether it runs or not. Oh My Pi signs in to accounts of other providers, so its accounts appear under their owner as **OMP account 1**, **2** and so on. An account that Claude Code or Codex already shows is not repeated. The round arrow reads all limits again, for example after you sign out of an account. Scroll when there are more than seven. OpenCode, Cursor and Pi report activity, but have no command for account limits. Cursor does not tell when it waits for an approval. With one session, Agents opens its usage. With several, click one to open it. Click **Claude Code** in **Limits** for its tokens of today and the last 7 days. Hover over a column for details. API-price estimates are not subscription charges; `+` means incomplete pricing. Missing data is not zero. Project names are hidden by default.
 
@@ -102,7 +142,7 @@ Answer requests in the agent itself. **Limits** in the header of Agents lists th
 <details>
 <summary><b>Music and lyrics</b></summary>
 
-Click the app name to switch players and drag the timeline to seek. Click the speaker to mute, or drag its slider for the volume. If the player shows its own volume slider to Windows accessibility, as Rustify does, the two move together. In a browser and in other players the slider sets the volume of that app in Windows, which covers every tab and leaves the slider inside the app where it is. Unsupported controls are hidden or dimmed.
+Click the app name to switch players and drag the timeline to seek. Click the speaker to mute, or drag its slider for the volume. If the player shows its own volume slider to Windows accessibility, as Rustify does, the two move together. That also works while the player is minimized. Zenlid then wakes its window for a tenth of a second, without showing it. In a browser and in other players the slider sets the volume of that app in Windows, which covers every tab and leaves the slider inside the app where it is. Unsupported controls are hidden or dimmed.
 
 Turn on **Show lyrics** in **Settings › Music** to follow the words below the player, or click the speech bubble on the Music page. This sends the title, artist, album and length of each song to [LRCLIB](https://lrclib.net). Click a line to jump to it. Choose 3 or 7 lines, and use **Lyrics timing** if the words run early or late. Lyrics without timestamps can be scrolled, but do not follow playback.
 
@@ -120,9 +160,18 @@ Pick 15, 25, 45 or 60 minutes for **Focus**, or any length in Settings. The arro
 
 Drag an item out of the shelf to copy it, or hold Shift to move it. Double-click opens it and right-click shows more actions. The shelf only remembers where files are, so removing an item never deletes the file.
 
-System shows CPU, memory, GPU, disk, network and how long the PC has been on. It measures only while its page is open. Click a card with the switch icon to see another GPU or drive.
+System shows CPU, memory, GPU, disk, network and how long the PC has been on. It measures only while its page is open. **Settings › System** decides which parts you see. The GPU tells its temperature. Most processors need a driver for that, so theirs only appears if the PC or a running HWiNFO shares it. Click a card with the switch icon to see another GPU or drive.
 
 Weather needs a city, coordinates or Windows location from Settings. It then asks [Open-Meteo.com](https://open-meteo.com/) for the forecast twice an hour, with the position rounded to about 1 km. The city search uses the same service. Weather data is licensed under CC BY 4.0, and the free service is for non-commercial use.
+
+</details>
+
+<details>
+<summary><b>Prayer times</b></summary>
+
+Turn them on in **Settings › Prayer times**. Zenlid calculates them on your PC. The place comes from Weather, or from another city that you type, and decides the rules: Kemenag in Indonesia, JAKIM in Malaysia, MUIS in Singapore, Umm al-Qura in Arabia, and so on. The bottom of the page says which. A reminder can come 5, 10 or 15 minutes before. At the time itself you hear a soft tone or your own adhan file, also in a full-screen game. Click the banner to stop the sound.
+
+The times match the published tables within two minutes. Check them against your local mosque, especially in the mountains and in Makkah during Ramadan, when Isha is later than Zenlid says.
 
 </details>
 
@@ -139,11 +188,11 @@ Zenlid has no account, no server and no telemetry. Prompts and answers are never
 
 | It contacts | When | What it sends |
 | --- | --- | --- |
-| [Open-Meteo](https://open-meteo.com/) | After you choose a place for the weather | The place, rounded to about 1 km |
+| [Open-Meteo](https://open-meteo.com/) | After you choose a place for the weather, or search a city | The place, rounded to about 1 km, or the name you type |
 | [LRCLIB](https://lrclib.net) | After you turn on lyrics | Title, artist, album and length of the song |
 | [GitHub](https://github.com/meryzennn/zenlid/releases) | Once a day, unless you turn updates off | Nothing about you |
 
-Limits come from each agent’s own command, which uses its own connection. See the [privacy notes](docs/PRIVASI.md) for details (in Indonesian).
+Limits come from each agent’s own command, which uses its own connection. See the [privacy notes](docs/PRIVASI.md) for details.
 
 ## Build it yourself
 

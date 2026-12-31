@@ -1,13 +1,13 @@
 //! Versioned, platform-independent user preferences. Enabling a module never connects a host.
 
-use crate::{pomodoro::Plan, weather};
+use crate::{pomodoro::Plan, system, weather};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::io;
 
 pub const VERSION: u64 = 2;
-pub const TABS: [&str; 7] = [
-    "agents", "music", "timer", "shelf", "tasks", "system", "weather",
+pub const TABS: [&str; 8] = [
+    "agents", "music", "timer", "shelf", "tasks", "system", "weather", "prayer",
 ];
 /// Choices for hiding an idle notch, in minutes. Zero keeps it visible.
 pub const IDLE_MINUTES: [u32; 4] = [0, 1, 5, 10];
@@ -23,6 +23,12 @@ pub const ACCENTS: [(&str, u32); 6] = [
     ("purple", 0xa78bfa),
     ("silver", 0xd8dbe2),
 ];
+/// Looks of the notch and of Settings. `glass` lets the desktop shine through.
+pub const THEMES: [&str; 7] = [
+    "black", "graphite", "midnight", "forest", "plum", "light", "glass",
+];
+/// Minutes between a reminder and the prayer. Zero turns reminders off.
+pub const REMIND_MINUTES: [u32; 4] = [0, 5, 10, 15];
 /// Maximum number of per-recording lyric corrections kept in settings.
 pub const LYRICS_OFFSET_CAPACITY: usize = 32;
 /// Maximum lyric timing correction in either direction.
@@ -59,6 +65,8 @@ section!(Config {
     shelf: Shelf = Shelf::default(),
     system: System = System::default(),
     weather: Weather = Weather::default(),
+    prayer: Prayer = Prayer::default(),
+    tasks: Tasks = Tasks::default(),
     #[serde(skip)]
     recovered: bool = false,
 });
@@ -117,6 +125,16 @@ section!(Display {
     accent: String = "orange".into(),
     /// Shows a sleepy Zenlid before the notch leaves the screen.
     mascot: bool = true,
+    /// Lets the mascot show what is going on: music, work, weather or a prayer.
+    moods: bool = true,
+    /// One of `THEMES`.
+    theme: String = "black".into(),
+    /// How dark the glass is, in percent.
+    glass: u32 = 55,
+    /// Most frames per second: `adaptive`, `30`, `60` or `90`.
+    fps: String = "adaptive".into(),
+    /// `auto` saves while the PC runs on battery, `on` always and `off` never.
+    power_saving: String = "auto".into(),
 });
 impl Display {
     /// The chosen color, or the default for a name from another version.
@@ -210,18 +228,72 @@ impl Timer {
     }
 }
 
+section!(Tasks {
+    enabled: bool = false,
+});
+
+// Shelf, Weather, Prayer times and To-do wait until someone turns them on, so that a new
+// notch is not crowded.
 section!(Shelf {
-    enabled: bool = true,
+    enabled: bool = false,
     max_items: u32 = 30,
     remove_after_drag: bool = false,
 });
 
 section!(System {
     enabled: bool = true,
+    cpu: bool = true,
+    memory: bool = true,
+    gpu: bool = true,
+    disk: bool = true,
+    network: bool = true,
+    uptime: bool = true,
+    temperature: bool = true,
+});
+
+/// Choices for `display.fps`.
+pub const FRAME_RATES: [&str; 4] = ["adaptive", "30", "60", "90"];
+
+impl Display {
+    /// The most frames per second, or none to follow the display.
+    #[must_use]
+    pub fn frame_cap(&self) -> Option<u32> {
+        FRAME_RATES[1..]
+            .iter()
+            .find(|rate| **rate == self.fps)
+            .and_then(|rate| rate.parse().ok())
+    }
+}
+
+impl System {
+    #[must_use]
+    pub fn shows(&self, part: system::Part) -> bool {
+        match part {
+            system::Part::Cpu => self.cpu,
+            system::Part::Memory => self.memory,
+            system::Part::Gpu => self.gpu,
+            system::Part::Disk => self.disk,
+        }
+    }
+}
+
+section!(Prayer {
+    enabled: bool = false,
+    /// Later Asr of the Hanafi school.
+    hanafi: bool = false,
+    use_weather_location: bool = true,
+    city: Option<String> = None,
+    lat: Option<f64> = None,
+    lon: Option<f64> = None,
+    /// One of `REMIND_MINUTES`.
+    remind_minutes: u32 = 10,
+    alerts: bool = true,
+    /// An audio file for the time of prayer. Without one, Zenlid plays its own tone.
+    sound_file: Option<String> = None,
 });
 
 section!(Weather {
-    enabled: bool = true,
+    enabled: bool = false,
     location_mode: String = "city".into(),
     city: Option<String> = None,
     lat: Option<f64> = None,
@@ -282,6 +354,7 @@ impl Config {
             config.shelf.enabled = false;
             config.system.enabled = false;
             config.weather.enabled = false;
+            config.prayer.enabled = false;
             config.claude.enabled = false;
             return Ok(config);
         }
@@ -567,7 +640,7 @@ mod tests {
         assert_eq!(
             complete,
             [
-                "timer", "tasks", "agents", "music", "shelf", "system", "weather"
+                "timer", "tasks", "agents", "music", "shelf", "system", "weather", "prayer"
             ]
         );
         assert_eq!(Tabs::default().complete(), TABS);

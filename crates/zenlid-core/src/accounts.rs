@@ -1,10 +1,14 @@
-//! Limits that agents besides Claude Code report through commands of their own.
+//! Limits and token counts of the agents besides Claude Code.
 //!
-//! Only percentages and reset times are kept, never a name, an address or an account ID.
+//! Only percentages, counts and times are kept, never a name, an address, an account ID or
+//! anything that was said.
 
 use crate::{LimitWindow, Meter, Reading, agents::Host, limits::unix_seconds};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::{
+    collections::{HashMap, HashSet},
+    ops::RangeInclusive,
+};
 
 /// One set of limits. An agent can have several, such as one per model family.
 #[derive(Clone, Debug, PartialEq)]
@@ -17,6 +21,16 @@ pub struct Account {
     /// When the agent asked its provider, if it says so.
     pub at: Option<i64>,
     pub readings: Vec<Reading>,
+}
+
+/// Tokens that one agent used. A missing number is unknown, not zero.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Tokens {
+    pub today: Option<u64>,
+    /// The last seven local days including today.
+    pub week: Option<u64>,
+    /// The total of each recent session, by the ID that the agent gives it.
+    pub sessions: Vec<(String, u64)>,
 }
 
 fn window(minutes: f64) -> Option<LimitWindow> {
@@ -57,6 +71,183 @@ pub fn codex(result: &Value) -> Vec<Account> {
     one(Host::Codex, "", "", None, readings)
         .into_iter()
         .collect()
+}
+
+/// The answer to `account/usage/read` of the Codex app server. `days` are the first and the last
+/// date to count, as numbers such as 20261229, and the last one is today.
+///
+/// Codex counts these tokens itself for the whole account and names no sessions. It does not say
+/// in which time zone its days start.
+#[must_use]
+pub fn codex_tokens(result: &Value, days: &RangeInclusive<u32>) -> Option<Tokens> {
+    let mut today = None;
+    let mut week = 0_u64;
+    for bucket in result["dailyUsageBuckets"].as_array()? {
+        // An entry that cannot be placed would leave a hole in the sums.
+        let date = date(bucket["startDate"].as_str()?)?;
+        let tokens = bucket["tokens"].as_u64()?;
+        if days.contains(&date) {
+            week = week.checked_add(tokens)?;
+        }
+        if date == *days.end() {
+            today = Some(tokens);
+        }
+    }
+    Some(Tokens {
+        // Codex leaves out days without tokens, but also a day that it has not counted yet.
+        today,
+        week: Some(week),
+        sessions: Vec::new(),
+    })
+}
+
+/// `2026-12-29` as 20261229.
+fn date(text: &str) -> Option<u32> {
+    unix_seconds(&format!("{text}T00:00:00Z"))?;
+    text.replace('-', "").parse().ok()
+}
+
+/// One value of a protobuf message. Fixed-width ones hold nothing that Zenlid needs.
+enum Wire<'a> {
+    Varint(u64),
+    Bytes(&'a [u8]),
+    Fixed,
+}
+
+fn varint(bytes: &mut &[u8]) -> Option<u64> {
+    let mut value = 0;
+    for shift in (0..64).step_by(7) {
+        let (&byte, rest) = bytes.split_first()?;
+        *bytes = rest;
+        value |= u64::from(byte & 0x7f) << shift;
+        if byte < 0x80 {
+            return Some(value);
+        }
+    }
+    None
+}
+
+/// The fields of one message with their numbers. Nested messages stay bytes until asked for.
+fn message(mut bytes: &[u8]) -> Option<Vec<(u64, Wire<'_>)>> {
+    let mut fields = Vec::new();
+    while !bytes.is_empty() {
+        let key = varint(&mut bytes)?;
+        let length = match key & 7 {
+            0 => {
+                fields.push((key >> 3, Wire::Varint(varint(&mut bytes)?)));
+                continue;
+            }
+            1 => 8,
+            2 => usize::try_from(varint(&mut bytes)?).ok()?,
+            5 => 4,
+            _ => return None,
+        };
+        let (value, rest) = bytes.split_at_checked(length)?;
+        bytes = rest;
+        let value = if key & 7 == 2 {
+            Wire::Bytes(value)
+        } else {
+            Wire::Fixed
+        };
+        fields.push((key >> 3, value));
+    }
+    Some(fields)
+}
+
+fn bytes<'a>(fields: &[(u64, Wire<'a>)], number: u64) -> Option<&'a [u8]> {
+    fields.iter().find_map(|field| match field {
+        (n, Wire::Bytes(value)) if *n == number => Some(*value),
+        _ => None,
+    })
+}
+
+/// Protobuf leaves out a zero, so a missing count is one. Another type is not understood.
+fn count(fields: &[(u64, Wire<'_>)], number: u64) -> Option<u64> {
+    match fields.iter().find(|(n, _)| *n == number) {
+        None => Some(0),
+        Some((_, Wire::Varint(value))) => Some(*value),
+        Some(_) => None,
+    }
+}
+
+/// The responses in one conversation of the Antigravity CLI: when, and how many tokens.
+#[derive(Default)]
+pub struct Conversation {
+    responses: HashMap<Box<[u8]>, (i64, u64)>,
+}
+
+impl Conversation {
+    /// Takes the `metadata` of one step. Returns false if it cannot be understood.
+    #[must_use]
+    pub fn record(&mut self, metadata: &[u8]) -> bool {
+        self.add(metadata).is_some()
+    }
+
+    /// The number of different responses.
+    #[must_use]
+    pub fn responses(&self) -> usize {
+        self.responses.len()
+    }
+
+    /// Step: 1 = when it was created (1 = seconds), 9 = usage. Usage: 2 = input without cache,
+    /// 3 = output, 4 = cache writes, 5 = cache reads, 11, 12 and 7 = IDs of the response.
+    ///
+    /// The sum is what `Totals::tokens` counts for Claude Code. Reasoning (9) and the visible
+    /// answer (10) are left out because the output already holds both.
+    fn add(&mut self, metadata: &[u8]) -> Option<()> {
+        let step = message(metadata)?;
+        let Some(usage) = bytes(&step, 9) else {
+            // Most steps, such as a tool, use no model.
+            return Some(());
+        };
+        let usage = message(usage)?;
+        let mut tokens = 0;
+        for field in [2, 3, 4, 5] {
+            tokens += u64::from(u32::try_from(count(&usage, field)?).ok()?);
+        }
+        let id = [11, 12, 7]
+            .iter()
+            .find_map(|field| bytes(&usage, *field).filter(|id| !id.is_empty()))?;
+        let created = message(bytes(&step, 1)?)?;
+        let at = i64::try_from(count(&created, 1)?)
+            .ok()
+            .filter(|at| *at > 0)?;
+        self.responses.insert(id.into(), (at, tokens));
+        Some(())
+    }
+}
+
+/// Adds up conversations by their ID. `today` and `week` are the Unix seconds at which those
+/// start. A forked conversation repeats old responses: they are part of its own total, but count
+/// once for the days.
+#[must_use]
+pub fn antigravity_tokens<'a>(
+    conversations: impl Iterator<Item = (&'a str, &'a Conversation)>,
+    now: i64,
+    today: i64,
+    week: i64,
+) -> Tokens {
+    let mut seen = HashSet::new();
+    let mut sums = (0, 0);
+    let mut sessions = Vec::new();
+    for (session, conversation) in conversations {
+        let mut total = 0;
+        for (id, &(at, tokens)) in &conversation.responses {
+            total += tokens;
+            if (week..=now).contains(&at) && seen.insert(id) {
+                sums.1 += tokens;
+                if at >= today {
+                    sums.0 += tokens;
+                }
+            }
+        }
+        sessions.push((session.to_owned(), total));
+    }
+    Tokens {
+        today: Some(sums.0),
+        week: Some(sums.1),
+        sessions,
+    }
 }
 
 /// The answer to `agy usage --json`.
@@ -215,6 +406,130 @@ mod tests {
             codex(&json!({"rateLimits": {"primary": slot(5, 60), "secondary": null}})).is_empty()
         );
         assert!(codex(&json!({"error": "signed out"})).is_empty());
+    }
+
+    #[test]
+    fn codex_tokens_need_every_date_but_not_every_day() {
+        let days = 20_261_225..=20_261_231;
+        let read = |buckets: Value| codex_tokens(&json!({"dailyUsageBuckets": buckets}), &days);
+        let day = |date: &str, tokens: i64| json!({"startDate": date, "tokens": tokens});
+        let sums = |buckets| read(buckets).map(|t| (t.today, t.week));
+
+        // The day before the week and the one after today stay out.
+        let all = json!([
+            day("2026-12-24", 1000),
+            day("2026-12-25", 200),
+            day("2026-12-31", 30),
+            day("2027-01-01", 4)
+        ]);
+        assert_eq!(sums(all), Some((Some(30), Some(230))));
+        assert_eq!(
+            sums(json!([day("2026-12-30", 7)])),
+            Some((None, Some(7))),
+            "today is not counted yet"
+        );
+        assert_eq!(sums(json!([])), Some((None, Some(0))));
+
+        assert_eq!(read(Value::Null), None);
+        assert_eq!(codex_tokens(&Value::Null, &days), None);
+        for text in [
+            "today",
+            "2026-12-32",
+            "2026-12-31T00:00:00Z",
+            "31.12.2026",
+            "",
+        ] {
+            assert_eq!(read(json!([day("2026-12-31", 5), day(text, 1)])), None);
+        }
+        assert_eq!(read(json!([day("2026-12-31", -1)])), None);
+    }
+
+    fn put(message: &mut Vec<u8>, mut value: u64) {
+        while value >= 0x80 {
+            message.push(value as u8 | 0x80);
+            value >>= 7;
+        }
+        message.push(value as u8);
+    }
+
+    fn numbers(fields: &[(u64, u64)]) -> Vec<u8> {
+        let mut message = Vec::new();
+        for (number, value) in fields {
+            put(&mut message, number << 3);
+            put(&mut message, *value);
+        }
+        message
+    }
+
+    fn nested(message: &mut Vec<u8>, number: u64, value: &[u8]) {
+        put(message, number << 3 | 2);
+        put(message, value.len() as u64);
+        message.extend_from_slice(value);
+    }
+
+    fn step(at: u64, id: &str, usage: &[(u64, u64)]) -> Vec<u8> {
+        let mut spent = numbers(usage);
+        nested(&mut spent, 11, id.as_bytes());
+        let mut step = Vec::new();
+        nested(&mut step, 1, &numbers(&[(1, at), (2, 999)]));
+        nested(&mut step, 9, &spent);
+        step
+    }
+
+    #[test]
+    fn antigravity_counts_each_response_once() {
+        // Input, output with 30 of reasoning and 20 visible, cache writes and cache reads.
+        let usage = [
+            (1, 7),
+            (2, 1000),
+            (3, 50),
+            (4, 4),
+            (5, 200_000),
+            (9, 30),
+            (10, 20),
+        ];
+        let (week, today, now) = (1000, 7000, 8000);
+        let mut first = Conversation::default();
+        assert!(first.record(&step(7000, "new", &usage)));
+        assert!(first.record(&step(7000, "new", &usage)));
+        assert!(first.record(&step(6999, "yesterday", &[(2, 5)])));
+        assert!(first.record(&step(999, "old", &[(2, 300)])));
+        assert!(first.record(&numbers(&[(3, 1)])), "a step without a model");
+        assert_eq!(first.responses(), 3);
+        let mut fork = Conversation::default();
+        assert!(fork.record(&step(7000, "new", &usage)));
+        assert!(fork.record(&step(9000, "later", &[(3, 1)])));
+
+        let files = [("a", &first), ("b", &fork)];
+        let found = antigravity_tokens(files.into_iter(), now, today, week);
+        assert_eq!((found.today, found.week), (Some(201_054), Some(201_059)));
+        assert_eq!(
+            found.sessions,
+            [("a".into(), 201_359), ("b".into(), 201_055)]
+        );
+    }
+
+    #[test]
+    fn antigravity_refuses_steps_that_it_cannot_understand() {
+        let good = step(7000, "id", &[(2, 5)]);
+        let mut refused = vec![
+            step(7000, "", &[(2, 5)]),
+            step(0, "id", &[(2, 5)]),
+            step(7000, "id", &[(2, u64::MAX)]),
+            vec![0x0b],
+            vec![0xff; 11],
+        ];
+        refused.extend([1, 9].map(|cut| good[..good.len() - cut].to_vec()));
+        let mut text = Vec::new();
+        nested(&mut text, 2, b"count");
+        let mut other_type = Vec::new();
+        nested(&mut other_type, 9, &text);
+        refused.push(other_type);
+        for metadata in refused {
+            let mut conversation = Conversation::default();
+            assert!(!conversation.record(&metadata), "{metadata:x?}");
+            assert_eq!(conversation.responses(), 0);
+        }
     }
 
     #[test]

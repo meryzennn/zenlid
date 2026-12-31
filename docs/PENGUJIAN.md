@@ -1,83 +1,83 @@
-# Rencana pengujian dan kriteria penerimaan
+# Test plan and acceptance criteria
 
-[Beranda](../README.md) · [Isi hasil](temuan.md) · [Roadmap](ROADMAP.md)
+[Home](../README.md) · [Enter results](temuan.md) · [Roadmap](ROADMAP.md)
 
-Utamakan tes deterministik di core. Gunakan jam masukan, payload sintetis, proses tiruan dan direktori uji. Uji host dan GPU secara terpisah dari CI.
+Prefer deterministic tests in core. Use an injected clock, synthetic payloads, fake processes and test directories. Test hosts and the GPU separately from CI.
 
-## Matriks uji
+## Test matrix
 
-| ID | Skenario | Syarat lulus |
+| ID | Scenario | Pass criteria |
 | --- | --- | --- |
-| D01 | Laporan penuh, sebagian, null, kosong, rusak atau jenis baru | Tidak crash, meter lain tetap benar, tidak membuat 0% palsu |
-| D02 | Respons terlambat, status line hanya mingguan, umur 15 menit dan 6 jam | Tiap jendela memakai observasi terbaru dan batas usia yang tepat |
-| D03 | 69 → 70 → 70 → 93 → reset | Satu kabar per ambang, satu pemulihan setelah konfirmasi |
-| D04 | JSONL terpotong, baris sama muncul lagi, file dipangkas, model tak dikenal | Hitungan terakhir per ID, tanpa hitung ganda atau harga rekaan |
-| D05 | Tengah malam, pindah zona, reset, angka batas | 999, 1k, 999M dan 1.0B masing-masing untuk 999, 1.000, 999.499.999 dan 999.500.000 |
-| H01 | Setiap event PRD 5.2 termasuk event asing dan subagent | Sesi, durasi dan prioritas sesuai tabel. Idle setelah 30 menit tanpa event kerja |
-| H02 | Dua sesi menunggu dan notifikasi terlambat | Antrean tertua dahulu, tidak ada kabar ganda untuk permintaan sama |
-| H03 | Pipe hilang, sibuk, versi pesan asing, probe | Helper pasif keluar 0, tanpa output, target < 50 ms dan binary < 500 KB |
-| H04 | Terminal dan Desktop lokal sendiri lalu bersamaan | Identitas sesi tidak bercampur. Dari penerimaan PermissionRequest sampai frame kabar < 1 detik pada setiap sampel terlihat |
-| H05 | v0.5, dua permintaan, klik cepat, isi berubah dan timeout | Tidak ada izin otomatis atau izin untuk item berbeda. Tidak ada keputusan terlambat |
-| H06 | Host merespons, app mati, koneksi putus atau layar tersembunyi | Kontrol tidak aktif, kebijakan host berlaku dan sesi tidak menggantung |
-| C01 | Connect dua kali lalu Disconnect pada profil uji | Entri tunggal, urutan kunci dan hook lain terjaga |
-| C02 | JSON rusak, izin tulis gagal, perubahan bersamaan | Tidak ada penimpaan atau kehilangan pengaturan pihak lain |
-| C03 | Status line lama, Unicode, spasi dan versi CLI berbeda | Keluaran lama terjaga atau sambungan dibatalkan tanpa perubahan |
-| U01 | Hover 199/200 ms dan keluar 399/400 ms dengan jam simulasi | Transisi hanya setelah deadline. Klik langsung membuka tujuan |
-| U02 | Sudut transparan pada empat titik, tengah notch dan transisi | Klik luar sampai ke aplikasi di bawah. Klik isi tidak merebut fokus editor |
-| U03 | Target berubah pada 120 ms; simulasi 30/50/55/60/72/75 fps | Posisi dan kecepatan kontinu. Selisih posisi lintas laju < 0,1 DIP pada waktu identik |
-| U04 | Kabar masuk saat panel terbuka, pointer kembali dan drag | Tetap di halaman semula, tidak menutup saat drag |
-| U05 | Animasi dimatikan, judul panjang, teks besar dan kontras tinggi | Bentuk langsung pindah, teks penting terbaca, status tidak bergantung warna |
-| W01 | Dua monitor 100/165 Hz, DPI 100/125/150%, posisi negatif | Anchor stabil dan input sejalan dengan gambar |
-| W02 | Layar penuh pada monitor sama dan berbeda, monitor dicabut | Hanya monitor terkait memicu sembunyi. Kembali ke monitor valid |
-| W03 | Sleep, resume, Explorer restart dan kehilangan device | Pulih tanpa menggandakan instance atau memutar ulang notifikasi lama |
-| M01 | Spotify, browser, aplikasi tanpa metadata, sumber ditutup | Lagu berubah < 1 detik, fallback dalam 2 detik setelah sumber hilang |
-| M02 | Pause, seek, perubahan rate, volume ambigu | Timeline tetap benar, tombol tidak didukung nonaktif dan volume master tidak berubah |
-| M03 | LRC multiwaktu, offset, baris kosong dan 10 lagu uji yang diizinkan | Sinkronisasi dalam 200 ms pada sampel terukur. Tidak ada data lirik dalam laporan |
-| F01 | Fokus empat sesi, jeda, reset ganda dan sleep | Fase tepat dan tidak memulai fase otomatis setelah tidur |
-| F02 | Explorer, browser, Discord dan VS Code, drag kedua arah | Copy dan move sesuai tindakan. Remove tidak menghapus file asli |
-| F03 | Beban stabil, GPU tanpa penghitung dan panel tertutup | Selisih target ≤ 5 poin persentase dari Task Manager. Tidak ada sampling saat tertutup |
-| F04 | Cuaca offline, izin lokasi ditolak dan fitur dimatikan | Umur cache jelas, pemilihan kota tersedia, tidak ada koneksi setelah dimatikan |
-| F05 | Clipboard dikecualikan, Clear dan item ke-21 | Pengecualian dipatuhi, data tersimpan terlindungi, maksimal 20 |
-| F06 | Lima kota, tanggal dan zona yang sama dengan jadwal resmi Kemenag | Catat setiap waktu dan selisihnya, maksimal 2 menit |
-| F07 | Tasks, HUD, notifikasi ditolak, status perangkat tidak diketahui | Tugas bertahan, HUD 1,5 detik, tidak ada klaim sensor aman jika data hilang |
-| R01 | Instal per pengguna, update dan rollback | Pengaturan terjaga, tidak perlu admin dan build lama bisa dipulihkan |
-| R02 | Uninstall setelah pengguna menambah hook sendiri | Hanya integrasi Zenlid yang dihapus, berkas Shelf asli tetap ada |
-| R03 | Dua PC, 24 jam dan inspeksi paket | Tidak ada pertumbuhan resource tak terkendali, file pribadi atau kegagalan pemulihan |
+| D01 | Full, partial, null, empty or broken report, or a new type | No crash, other meters stay correct, no false 0% |
+| D02 | Late response, status line with weekly only, ages of 15 minutes and 6 hours | Each window uses the latest observation and the correct age limit |
+| D03 | 69 → 70 → 70 → 93 → reset | One notice per threshold, one recovery after confirmation |
+| D04 | Truncated JSONL, the same line appears again, file trimmed, unknown model | Latest count per ID, without double counting or made-up prices |
+| D05 | Midnight, time zone change, reset, boundary numbers | 999, 1k, 999M and 1.0B for 999, 1,000, 999,499,999 and 999,500,000 respectively |
+| H01 | Every PRD 5.2 event, including unknown events and subagents | Session, duration and priority match the table. Idle after 30 minutes without a work event |
+| H02 | Two sessions waiting and a late notification | Oldest in the queue first, no duplicate notice for the same request |
+| H03 | Pipe missing, busy, unknown message version, probe | The passive helper exits 0, without output, target < 50 ms and binary < 500 KB |
+| H04 | Terminal and local Desktop separately, then at the same time | Session identities do not mix. From receiving PermissionRequest to the notice frame < 1 second in every visible sample |
+| H05 | v0.5, two requests, fast clicks, changed content and timeout | No automatic permission or permission for a different item. No late decisions |
+| H06 | Host responds, app is dead, connection drops or screen is hidden | Controls are inactive, host policy applies and the session does not hang |
+| C01 | Connect twice, then Disconnect in the test profile | Single entry, key order and other hooks are preserved |
+| C02 | Broken JSON, write permission failure, concurrent changes | No overwriting or loss of other parties' settings |
+| C03 | Old status line, Unicode, spaces and different CLI versions | Old output is preserved or the connection is canceled without changes |
+| U01 | Hover 199/200 ms and leave 399/400 ms with a simulated clock | Transition only after the deadline. A click opens the destination immediately |
+| U02 | Transparent corners at four points, middle of the notch and transitions | Clicks outside reach the app below. Clicks on content do not steal editor focus |
+| U03 | Target changes at 120 ms; simulated 30/50/55/60/72/75 fps | Position and velocity are continuous. Position difference across rates < 0.1 DIP at identical times |
+| U04 | Notice arrives while the panel is open, pointer returns and drag | Stays on the original page, does not close while dragging |
+| U05 | Animations off, long titles, large text and high contrast | Shape switches immediately, important text is readable, status does not depend on color |
+| W01 | Two monitors 100/165 Hz, DPI 100/125/150%, negative positions | Anchor is stable and input is aligned with the drawing |
+| W02 | Full screen on the same and a different monitor, monitor unplugged | Only the relevant monitor triggers hiding. Returns to a valid monitor |
+| W03 | Sleep, resume, Explorer restart and device loss | Recovers without duplicating the instance or replaying old notifications |
+| M01 | Spotify, browser, app without metadata, source closed | Song changes < 1 second, fallback within 2 seconds after the source disappears |
+| M02 | Pause, seek, rate change, ambiguous volume | Timeline stays correct, unsupported buttons are disabled and the master volume does not change |
+| M03 | Multi-timestamp LRC, offset, empty lines and 10 permitted test songs | Synchronization within 200 ms on measured samples. No lyrics data in the report |
+| F01 | Four-session focus, pause, double reset and sleep | Phase is correct and does not start a phase automatically after sleep |
+| F02 | Explorer, browser, Discord and VS Code, drag in both directions | Copy and move match the action. Remove does not delete the original file |
+| F03 | Stable load, GPU without counters and closed panel | Target difference ≤ 5 percentage points from Task Manager. No sampling while closed |
+| F04 | Weather offline, location permission denied and feature turned off | Cache age is clear, city selection is available, no connections after it is turned off |
+| F05 | Excluded clipboard, Clear and the 21st item | Exclusions are respected, stored data is protected, maximum 20 |
+| F06 | Five cities, same date and zone as the official Kemenag schedule | Record every time and its difference, maximum 2 minutes |
+| F07 | Tasks, HUD, notifications denied, unknown device status | Tasks persist, HUD 1.5 seconds, no claim that a sensor is safe if data is missing |
+| R01 | Per-user install, update and rollback | Settings are preserved, no admin needed and the old build can be restored |
+| R02 | Uninstall after the user added their own hook | Only the Zenlid integration is removed, original Shelf files remain |
+| R03 | Two PCs, 24 hours and package inspection | No uncontrolled resource growth, personal files or recovery failures |
 
-## Pengukuran performa
+## Performance measurement
 
-Uji release x64 tanpa debugger. Catat build, GPU dan driver, refresh aktif, resolusi, DPI, mode daya serta proses lain. B01–B03 mengukur proses utama. [O01–O06](PERFORMA.md) mengukur seluruh tambahan pada skenario optimasi. Isi [lembar bukti](benchmark.csv).
+Test the x64 release without a debugger. Record the build, GPU and driver, active refresh rate, resolution, DPI, power mode and other processes. B01–B03 measure the main process. [O01–O06](PERFORMA.md) measure the total addition in the optimization scenarios. Fill in the [evidence sheet](benchmark.csv).
 
-| ID | Keadaan | Private working set setelah satu jam | CPU rata-rata lima menit |
+| ID | State | Private working set after one hour | Five-minute average CPU |
 | --- | --- | --- | --- |
-| B01 | Tertutup, tanpa audio dan animasi | < 30 MB | < 0,5% |
-| B02 | Claude bekerja, cincin 30 fps | < 35 MB | < 1% |
-| B03 | Panel terbuka | < 60 MB | < 3% |
+| B01 | Closed, without audio and animation | < 30 MB | < 0.5% |
+| B02 | Claude working, 30 fps ring | < 35 MB | < 1% |
+| B03 | Panel open | < 60 MB | < 3% |
 
-1. Ukur private working set PID Zenlid dengan penghitung `Process / Working Set - Private` di Performance Monitor. Cocokkan PID melalui ID Process. Simpan angka byte dan nyatakan konversi yang dipakai. Usulan 1 MB = 1.000.000 byte. Jangan mengganti metrik dengan private bytes.
-2. Sampel tiap detik, laporkan nilai pada menit 60, median dan maksimum lima menit terakhir. CPU total mesin = 100 × selisih detik CPU proses / (detik dinding × jumlah prosesor logis). Jika alat sudah menormalisasi, jangan membagi dua kali. Ukur proses CLI dan Settings terpisah.
-3. Pada monitor 165 Hz, target transisi 55 fps (sekitar 18,18 ms per frame). Ulangi buka dan tutup 30 kali. Catat median, p95, p99 interval present **selama transisi**, jumlah jeda di atas dua interval target dan pengamatan visual. Pisahkan jeda diam dan frame cincin. Usulan batas review p95 ≤ 1,5 interval target, tanpa patahan berulang. Pemilik menilai kelancaran aktual.
-4. Setelah animasi selesai, verifikasi tidak ada present kontinu. Perubahan menit jam dan perubahan data tetap boleh menggambar. Periksa ukuran release `zenlid.exe` < 5 MB. Ulangi pengukuran setelah 24 jam menjelang rilis.
+1. Measure the private working set of the Zenlid PID with the `Process / Working Set - Private` counter in Performance Monitor. Match the PID through ID Process. Save the byte value and state the conversion used. Proposal: 1 MB = 1,000,000 bytes. Do not replace the metric with private bytes.
+2. Sample every second, report the value at minute 60, and the median and maximum of the last five minutes. Total machine CPU = 100 × difference in process CPU seconds / (wall-clock seconds × number of logical processors). If the tool already normalizes, do not divide twice. Measure the CLI and Settings processes separately.
+3. On a 165 Hz monitor, the transition target is 55 fps (about 18.18 ms per frame). Repeat opening and closing 30 times. Record the median, p95 and p99 present interval **during transitions**, the number of stalls above two target intervals and visual observations. Separate idle gaps and ring frames. The proposed review limit is p95 ≤ 1.5 target intervals, without repeated stutter. The owner judges the actual smoothness.
+4. After the animation finishes, verify that there are no continuous presents. Clock minute changes and data changes may still draw. Check that the `zenlid.exe` release size is < 5 MB. Repeat the measurement after 24 hours ahead of the release.
 
-Untuk H04 gunakan jam monoton yang dapat dibandingkan antarproses pada mesin yang sama. Catat waktu terima helper, terima UI dan present pertama. Laporkan keterlambatan host secara terpisah. Hasil simulator tidak menggantikan pengujian host.
+For H04, use a monotonic clock that can be compared between processes on the same machine. Record the helper receive time, the UI receive time and the first present. Report host delays separately. Simulator results do not replace host testing.
 
-## Matriks tambahan 1.5
+## Additional matrix 1.5
 
-| ID | Stimulus | Bukti lulus |
+| ID | Stimulus | Pass evidence |
 | --- | --- | --- |
-| X01 | 0, 1, 2, 3 dan 10 sesi | Nol atau satu tanpa rotasi. Tiga bidang maksimum saat diam dan antrean adil |
-| X02 | Stop atau izin pada 70, 140, 220 dan 310 ms | Sesi tepat, tidak ada label salah, izin langsung didahulukan |
-| X03 | Pin, hover, klik peralihan, fullscreen dan reduced motion | Tidak membuka sesi pengganti. Tidak ada putaran tertunda diputar ulang |
-| X04 | Profil berbeda, ID serupa, subagent dan replay | Kartu induk terpisah sesuai konteks, tanpa penggandaan terkonfirmasi |
-| X05 | Codex CLI dan Desktop bersama, hook belum ditinjau lalu ditinjau | Tidak mengubah trust otomatis, tidak menambah konteks atau keputusan, asal yang tak terbukti tetap Unknown |
-| X06 | Bucket Codex 15 menit, sekunder kosong, dua representasi meter | Label 15m dan satu nilai. Tidak ada meter mingguan palsu |
-| X07 | Antigravity Stop dengan fullyIdle false, lalu true, pembatalan dan error | Background tidak memicu Done. Setiap alasan akhir dibedakan |
-| X08 | Persen tersisa, jumlah tersisa, login tanpa kuota dan sumber tak dikenal | Tidak mencampur jumlah dan persen. Status agen tetap tampil |
-| X09 | Lagu A → B → C, cover B terlambat, cover kosong dan dua lagu satu album | C tidak memakai cover usang. Tidak ada pencarian gambar web |
-| X10 | Lirik mati, Spotify, browser dan sumber tanpa artis | Tidak ada permintaan keluar saat lirik mati atau data lagu kurang (K35) |
-| X11 | Pause, offset ±0,5 detik, seek, rate 1,5× dan 20 rotasi kartu | Baris sesuai timeline dan cover tetap stabil. Ukur galat dengan acuan sendiri |
-| X12 | Tiga provider, media aktif dan monitor 165 Hz | Catat CPU, RAM, handle dan interval present untuk Zenlid dan proses tambahan. Bandingkan B01–B03, sertakan total |
+| X01 | 0, 1, 2, 3 and 10 sessions | Zero or one without rotation. Three surfaces maximum when idle and a fair queue |
+| X02 | Stop or permission at 70, 140, 220 and 310 ms | Correct session, no wrong label, permission takes priority immediately |
+| X03 | Pin, hover, click during a transition, full screen and reduced motion | Does not open the replacement session. No delayed rotation is replayed |
+| X04 | Different profiles, similar IDs, subagents and replay | Parent cards are separate according to context, without confirmed duplication |
+| X05 | Codex CLI and Desktop together, hook not yet reviewed and then reviewed | Does not change trust automatically, does not add context or decisions, an unproven origin stays Unknown |
+| X06 | 15-minute Codex bucket, empty secondary, two meter representations | 15m label and one value. No false weekly meter |
+| X07 | Antigravity Stop with fullyIdle false, then true, cancellation and error | Background does not trigger Done. Each end reason is distinguished |
+| X08 | Percent remaining, amount remaining, login without quota and unknown source | Does not mix amounts and percentages. Agent status is still shown |
+| X09 | Song A → B → C, late cover B, empty cover and two songs from one album | C does not use a stale cover. No web image search |
+| X10 | Lyrics off, Spotify, browser and source without an artist | No outgoing requests when lyrics are off or song data is incomplete (K35) |
+| X11 | Pause, offset ±0.5 seconds, seek, rate 1.5× and 20 card rotations | Lines follow the timeline and the cover stays stable. Measure the error against your own reference |
+| X12 | Three providers, active media and a 165 Hz monitor | Record CPU, RAM, handles and present intervals for Zenlid and additional processes. Compare with B01–B03, include the total |
 
-## Skenario 1.6
+## Scenarios 1.6
 
-Gunakan [urutan sintetis](../fixtures/scenarios.json) sebagai input konseptual bagi reducer. Waktu dihitung sejak awal tiap kasus. Pisahkan hasil tes data dari observasi visual pada perangkat. Ulangi prosedur [Desktop lokal](WACOS-CLAUDE.md) untuk versi host yang ditargetkan.
+Use the [synthetic sequences](../fixtures/scenarios.json) as conceptual input for the reducer. Time is counted from the start of each case. Separate data test results from visual observations on the device. Repeat the [local Desktop](WACOS-CLAUDE.md) procedure for the targeted host version.

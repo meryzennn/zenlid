@@ -1,99 +1,99 @@
-# UX · Anatomi dan perilaku notch
+# UX · Notch anatomy and behavior
 
-[Beranda](../README.md) · [PRD bagian 4](../PRD-Zenlid.md) · [Uji visual](PENGUJIAN.md)
+[Home](../README.md) · [PRD section 4](../PRD-Zenlid.md) · [Visual tests](PENGUJIAN.md)
 
-## Arah visual 1.6
+## Visual direction 1.6
 
-Buka [layar dan ukuran](../DESIGN.md) untuk meninjau komponen dan pratinjau.
+Open [screens and sizes](../DESIGN.md) to review the components and previews.
 
-Tab Agents menampung kartu sesi Claude, Codex, Antigravity dan omp. Tiap agen punya tanda dan warna sendiri. Detail untuk selain Claude hanya berisi status dan waktu, karena limit dan token milik akun Claude. Satu tab ini menggantikan tab Claude lama. [Aturan rotasi](ANIMASI-KARTU.md) berlaku di dalam zona kartu, termasuk saat pointer menekan kartu di tengah transisi. [Aturan media](MUSIK-DAN-LIRIK.md) menentukan tampilan sampul, lirik dan fallback. Tiga baris lirik muncul di bawah kontrol setelah diaktifkan. Jeda di bawah 5 detik tidak ditampilkan supaya baris berikutnya terlihat. Baris yang sedang dinyanyikan ada di tengah dan warnanya mengikuti kata dari kiri ke kanan. Lagu tanpa waktu per kata memakai laju rata. Tanpa animasi Windows, seluruh baris langsung terang. Pemutar yang tidak memberi durasi dalam 8 detik ditulis `No lyrics for this source`. dan klik baris lain memindah lagu ke sana. Tanpa waktu, roda mouse menggulir lirik. Notch tertutup kembali ke judul saat jeda. Ikon gelembung kutipan di kanan judul menyalakan atau mematikan lirik, sama dengan **Show lyrics** di Settings.
+The Agents tab holds the session cards of Claude, Codex, Antigravity and omp. Each agent has its own mark and color. Details for agents other than Claude contain only status and time, because the limits and tokens belong to the Claude account. This single tab replaces the old Claude tab. The [rotation rules](ANIMASI-KARTU.md) apply inside the card zone, including when the pointer presses a card in the middle of a transition. The [media rules](MUSIK-DAN-LIRIK.md) determine how covers, lyrics and fallbacks are shown. Three lines of lyrics appear below the controls once enabled. Gaps under 5 seconds are not shown, so that the next line is visible. The line being sung is in the middle, and its color follows the words from left to right. Songs without per-word timing use an even pace. Without Windows animations, the whole line lights up at once. A player that does not provide a duration within 8 seconds is labeled `No lyrics for this source`. Clicking another line moves the song there. Without timing, the mouse wheel scrolls the lyrics. The closed notch returns to the title when paused. The speech bubble icon to the right of the title turns lyrics on or off, the same as **Show lyrics** in Settings.
 
-## Satu arah visual
+## One visual direction
 
-Dari referensi yang dikirim, ambil tiga gagasan. Notch menyatu dengan tepi layar, informasi Claude ringkas dalam empat kolom, dan navigasi panel selalu di bawah. Mockup putih menjelaskan urutan interaksi. Ikuti PRD 1.6 untuk penempatan tab. Gunakan cincin orisinal Zenlid sebagai penanda aktivitas.
+Take three ideas from the references that were sent. The notch merges with the screen edge, Claude information is condensed into four columns, and panel navigation is always at the bottom. The white mockup explains the interaction sequence. Follow PRD 1.6 for tab placement. Use Zenlid's original ring as the activity marker.
 
-| Keadaan | Ukuran DIP | Isi dan tindakan utama |
+| State | Size in DIP | Main content and actions |
 | --- | --- | --- |
-| Tertutup | Grid 220 × 32 saat idle, 440 × 32 saat aktif, radius bawah 14 | Jam dan status saat idle; dua zona saat aktif. Hover 200 ms atau klik |
-| Kabar | 480 × minimal 72, radius bawah 22 | Judul, konteks, nama alat dan petunjuk. Klik badan membuka halaman sumber |
-| Terbuka | 540 × tinggi konten hingga 420, radius bawah 22 | Header dan navigasi menetap. Konten tengah bergulir jika perlu |
-| Tersembunyi | Tanpa area input | Hentikan gambar. Pertahankan sesi dan deadline |
+| Closed | 220 × 32 grid when idle, 440 × 32 when active, bottom radius 14 | Clock and status when idle; two zones when active. Hover for 200 ms or click |
+| Notice | 480 × at least 72, bottom radius 22 | Title, context, tool name and hint. Clicking the body opens the source page |
+| Open | 540 × content height up to 420, bottom radius 22 | Header and navigation stay in place. The middle content scrolls if needed |
+| Hidden | No input area | Stop drawing. Keep sessions and deadlines |
 
-**Contoh layout pada lebar panel 540 DIP.** Usulan padding kiri dan kanan 18 DIP menyisakan 504 DIP. Empat kolom masing-masing 126 DIP termasuk jarak dalam. Letakkan pemisah di x = 140, 266, 392. Jika teks panjang, singkat format angka terlebih dahulu. Jangan mengecilkan font di bawah 12 DIP. Sediakan nilai lengkap melalui tooltip.
+**Layout example at a panel width of 540 DIP.** The proposed left and right padding of 18 DIP leaves 504 DIP. Four columns take 126 DIP each, including inner spacing. Place the dividers at x = 140, 266, 392. If text is long, shorten the number format first. Do not reduce the font below 12 DIP. Provide the full value through a tooltip.
 
-## Penempatan dan target klik
+## Placement and click targets
 
-- Gunakan rectangle monitor dalam koordinat desktop fisik. Hitung `scale = dpi / 96 × user_scale / 100`, `left = monitor_left + round((monitor_width - width_px) / 2)`. Hitung `top` dari tepi atas monitor, offset pengguna dan tambahan 6 DIP untuk pill. Mendukung koordinat negatif.
-- Kunci anchor tengah atas selama lebar berubah. Radius atas nol dalam mode notch. Mode pill membulatkan semua sudut. Pertahankan batas atas layar saat spring overshoot. Bila panel melampaui ruang monitor, batasi ukuran dan aktifkan scroll internal.
-- Tertutup memakai dua area yang tidak bertumpuk. Ukur kartu, status dan indikator jumlah terlebih dahulu. Ruang sisa untuk judul, dengan elipsis di ujung. Dengan tombol utama, klik sisi kiri untuk membuka Music atau sisi kanan untuk membuka Agents. Tombol sekunder di mana saja pada bentuk membuka menu.
-- Target ikon minimal 28 × 28 DIP pada layout standar sebagai usulan. Jangan memakai posisi persegi panjang window sebagai satu-satunya hit test. Sudut transparan harus meneruskan klik ke aplikasi di bawah.
+- Use the monitor rectangle in physical desktop coordinates. Calculate `scale = dpi / 96 × user_scale / 100`, `left = monitor_left + round((monitor_width - width_px) / 2)`. Calculate `top` from the top edge of the monitor, the user's offset and an extra 6 DIP for the pill. Negative coordinates are supported.
+- Lock the top center anchor while the width changes. The top radius is zero in notch mode. Pill mode rounds all corners. Preserve the top edge of the screen when the spring overshoots. If the panel exceeds the monitor space, limit its size and enable internal scrolling.
+- The closed notch uses two areas that do not overlap. Measure the card, status and count indicator first. The remaining space goes to the title, with an ellipsis at the end. With the primary button, click the left side to open Music or the right side to open Agents. The secondary button anywhere on the shape opens the menu.
+- Icon targets are at least 28 × 28 DIP in the standard layout, as a proposal. Do not use the window's rectangular position as the only hit test. Transparent corners must pass clicks through to the app below.
 
-## Prioritas konten
+## Content priority
 
-| Area | Urutan pemilihan |
+| Area | Selection order |
 | --- | --- |
-| Kiri | Audio aktif → timer aktif → alias sesi jika dipilih → jam. Jika audio dan timer aktif, timer menjadi garis bawah |
-| Kanan | `Needs you` → kartu aktif dengan meter valid atau durasi → ringkasan idle |
-| Panel | Baris izin tertua → header dan konten halaman → navigasi tetap |
-| Kabar | Izin → gagal → ambang → selesai → reset. Urutan selain izin merupakan usulan |
+| Left | Active audio → active timer → session alias if selected → clock. If audio and a timer are both active, the timer becomes a bottom line |
+| Right | `Needs you` → active card with a valid meter or duration → idle summary |
+| Panel | Oldest permission row → page header and content → fixed navigation |
+| Notice | Permission → failed → threshold → finished → reset. The order after permission is a proposal |
 
-Saat izin menunggu, persentase yang tersedia tetap dapat dilihat di panel. Bila tidak ada data agen, pertahankan halaman dengan petunjuk pemulihan jika fitur aktif. Jika modul dimatikan pengguna, sembunyikan tab dan pekerjanya. Bila semua modul mati, sisakan jam dan akses Settings.
+While a permission is waiting, any available percentage can still be seen in the panel. If there is no agent data, keep the page with recovery guidance if the feature is active. If the user turns a module off, hide its tab and its worker. If all modules are off, leave the clock and access to Settings.
 
-## Aturan transisi
+## Transition rules
 
 ```mermaid
 stateDiagram-v2
     [*] --> Closed
-    Closed --> Open: Hover 200 ms atau klik
-    Closed --> Notice: Kabar baru
-    Notice --> Open: Klik badan
-    Notice --> Closed: Selesai atau kedaluwarsa
-    Open --> Closed: Keluar 400 ms
-    Open --> Notice: Keluar saat izin menunggu
-    Open --> Open: Kabar masuk sebagai baris
+    Closed --> Open: Hover 200 ms or click
+    Closed --> Notice: New notice
+    Notice --> Open: Click body
+    Notice --> Closed: Finished or expired
+    Open --> Closed: Leave for 400 ms
+    Open --> Notice: Leave while a permission is waiting
+    Open --> Open: Notice arrives as a row
 ```
 
-Notch tertutup juga sembunyi setelah 5 menit tanpa aktivitas. Pilihan di Settings: Off, 1, 5 atau 10 menit. Musik yang diputar, sesi yang bekerja, permintaan yang menunggu dan kabar dihitung sebagai aktivitas; pemutar yang dijeda dan mode Pause tidak. Menyentuh notch, membuka panel atau menu mengulang hitungan. Aktivitas baru memunculkan notch dengan bunyi dan kabar seperti biasa. Cara membuka sementara sama dengan saat fullscreen.
+The closed notch also hides after 5 minutes without activity. The choices in Settings are Off, 1, 5 or 10 minutes. Playing music, working sessions, waiting requests and notices count as activity; a paused player and Pause mode do not. Touching the notch, opening the panel or opening the menu restarts the count. New activity brings the notch back with sound and a notice as usual. The way to open it temporarily is the same as in fullscreen.
 
-Fullscreen pada monitor utama langsung menyembunyikan notch bila opsi aktif. Tahan kursor 200 ms pada jalur setinggi 4 DIP di tengah tepi atas, selebar notch idle, untuk membuka panel tanpa mengubah fokus. Panel sembunyi kembali setelah 400 ms di luar panel dan jalur tersebut. Drag dan menu yang sedang aktif menahan penutupan. Layar mati atau suspend menonaktifkan reveal. Saat kembali, tampilkan izin yang masih relevan. Buang kabar biasa yang kedaluwarsa dan jangan mengulang bunyi lama.
+Fullscreen on the primary monitor hides the notch immediately if the option is on. Hold the cursor for 200 ms in a 4 DIP high strip at the middle of the top edge, as wide as the idle notch, to open the panel without changing focus. The panel hides again after 400 ms outside the panel and that strip. An active drag or menu holds off closing. Screen off or suspend disables the reveal. On return, show permissions that are still relevant. Discard expired ordinary notices and do not replay old sounds.
 
-1. Hover mulai ketika pointer masuk bentuk tertutup. Keluar sebelum 200 ms membatalkan pembukaan. Klik langsung membatalkan timer hover dan membuka tujuan klik.
-2. Keluar dari panel memulai penundaan 400 ms. Masuk kembali, drag slider atau menu aktif membatalkan hitung mundur. Setelah drag selesai, periksa kembali posisi pointer.
-   Perubahan skala atau tata letak layar tidak mengulang hitung mundur selama posisi pointer terhadap bentuk notch masih sama.
-3. Kabar biasa kedaluwarsa setelah 6 detik di luar area hover. Kabar izin tidak hilang karena timer biasa. Jangan mempertahankan tombol keputusan setelah permintaan tidak valid.
-4. Jendela tidak mengambil fokus. Esc hanya bila ada jalur input lokal yang sah. Uji klik di luar tanpa mencegat klik aplikasi lain. Bila belum andal, gunakan perilaku keluar 400 ms dan catat batasannya.
-5. Klik menu sekunder menampilkan `Settings`, `Pause for 1 hour` dan `Quit`. Usulan untuk Pause adalah menghentikan tampilan dan bunyi sementara. Jangan menahan permintaan pada host. Sediakan tindakan Resume yang bisa ditemukan sebelum menerapkannya.
+1. Hover starts when the pointer enters the closed shape. Leaving before 200 ms cancels opening. A click immediately cancels the hover timer and opens the click target.
+2. Leaving the panel starts a 400 ms delay. Re-entering, dragging a slider or an active menu cancels the countdown. After the drag ends, check the pointer position again.
+   A change of scale or screen layout does not restart the countdown as long as the pointer position relative to the notch shape is still the same.
+3. Ordinary notices expire after 6 seconds outside the hover area. Permission notices do not disappear because of the ordinary timer. Do not keep decision buttons after a request is no longer valid.
+4. The window does not take focus. Esc works only if there is a legitimate local input path. Test clicking outside without intercepting clicks meant for other apps. If this is not yet reliable, use the 400 ms leave behavior and record the limitation.
+5. A secondary click shows the menu with `Settings`, `Pause for 1 hour` and `Quit`. The proposal for Pause is to stop the display and sounds temporarily. Do not hold back requests on the host. Provide a discoverable Resume action before implementing it.
 
-## Panel bersama
+## Shared panel
 
-| Wilayah | Ketentuan |
+| Region | Requirements |
 | --- | --- |
-| Header kiri | Nama halaman. Sisakan ruang untuk jam tanpa tabrakan |
-| Header tengah | Cincin Zenlid, tanggal dan jam lokal sesuai Windows |
-| Header kanan | Indikator audio ketika aktif, klik untuk Music |
-| Konten | Bergeser 200 ms antarhalaman, tombol navigasi tepi dan roda mouse |
-| Bawah | Agents, Music, Timer, Shelf, Tasks, System, pemisah, Settings. Tampilkan hanya fitur aktif pada versi itu |
+| Left header | Page name. Leave room for the clock without collisions |
+| Center header | Zenlid ring, local date and time following Windows |
+| Right header | Audio indicator when active, click for Music |
+| Content | Slides over 200 ms between pages, edge navigation buttons and mouse wheel |
+| Bottom | Agents, Music, Timer, Shelf, Tasks, System, divider, Settings. Show only the features active in that version |
 
-Scroll pada daftar panjang, volume atau slider menang atas perpindahan halaman. Jangan mengalihkan halaman ketika daftar mencapai ujung dalam gestur yang sama. Hover membuka halaman terakhir yang masih tersedia. Perubahan data tidak mereset posisi scroll yang masih valid.
+Scrolling a long list, the volume or a slider takes precedence over changing pages. Do not switch pages when a list reaches its end within the same gesture. Hover opens the last page that is still available. Data changes do not reset a scroll position that is still valid.
 
-### Isi dan kondisi kosong
+### Content and empty states
 
-| Halaman | Saat tersedia | Saat kosong atau gagal |
+| Page | When available | When empty or failed |
 | --- | --- | --- |
-| Agents › Claude | Sesi dan status, This session, 5-hour limit, Weekly limit, Today, sesi lain dan umur data | `No active session`, `Limits unavailable` atau instruksi login sesuai bukti |
-| Music | Sampul 72 DIP, judul, artis, app, timeline dan kontrol yang didukung | `Nothing playing`. Jika hanya ada suara dari pemutar atau browser yang dikenali, tampilkan nama aplikasi tanpa timeline palsu |
-| Timer | Focus: ring, fase dan urutan, jumlah hari ini, garis putaran, Pause atau Resume, Skip, Reset. Countdown: ring, sisa waktu, waktu selesai, Pause atau Resume, Reset | Focus: Start, Skip, dan New round bila putaran sudah berjalan. Countdown: `Set a timer`, pilihan 1, 5, 10 dan 30 menit, − dan +, Start. Pilihan mode hanya tampil saat tidak berjalan |
-| Shelf | Files dan Clipboard sesuai versi. Item hilang ditandai `Missing`. Panel terbuka sendiri di halaman ini saat file diseret ke notch, dan item yang dipindah keluar hilang dari rak | `Drop files here` dan penjelasan bahwa berkas asli tetap di lokasi awal |
-| Tasks | Jumlah selesai hari ini, Add Task dan daftar | `No tasks yet`. Edit nonaktif sampai item dipilih |
-| System | Kartu CPU, RAM, GPU dan Disk dengan riwayat 60 detik. Klik kartu GPU atau Disk untuk ganti jika ada lebih dari satu | Sembunyikan penghitung tidak tersedia. Jangan isi 0% fiktif |
-| Weather | Suhu, kondisi, tertinggi dan terendah, enam jam ke depan menurut jam setempat, umur data dan sumber. Saat offline data terakhir tetap tampil dengan tanda `Offline` | `Where are you?` atau `Location is off in Windows` dengan tautan ke Settings, `Checking the weather…`, `Weather unavailable` |
+| Agents › Claude | Sessions and status, This session, 5-hour limit, Weekly limit, Today, other sessions and data age | `No active session`, `Limits unavailable` or login instructions according to the evidence |
+| Music | 72 DIP cover, title, artist, app, timeline and supported controls | `Nothing playing`. If there is only sound from a recognized player or browser, show the app name without a fake timeline |
+| Timer | Focus: ring, phase and sequence, today's count, round line, Pause or Resume, Skip, Reset. Countdown: ring, time left, end time, Pause or Resume, Reset | Focus: Start, Skip, and New round if a round is already in progress. Countdown: `Set a timer`, choices of 1, 5, 10 and 30 minutes, − and +, Start. The mode choice is shown only when nothing is running |
+| Shelf | Files and Clipboard according to the version. Lost items are marked `Missing`. The panel opens by itself on this page when a file is dragged to the notch, and items moved out disappear from the shelf | `Drop files here` and an explanation that the original files stay in their initial location |
+| Tasks | Number completed today, Add Task and the list | `No tasks yet`. Edit is disabled until an item is selected |
+| System | CPU, RAM, GPU and Disk cards with a 60-second history. Click the GPU or Disk card to switch if there is more than one | Hide unavailable counters. Do not fill in a fictitious 0% |
+| Weather | Temperature, conditions, high and low, the next six hours in local time, data age and source. When offline, the last data stays visible with an `Offline` mark | `Where are you?` or `Location is off in Windows` with a link to Settings, `Checking the weather…`, `Weather unavailable` |
 
 ### Settings
 
-Gunakan jendela native terpisah dengan sidebar berikon, judul bagian dan kartu yang mengelompokkan baris terkait. General, Display, Tabs, Agents, Claude Code, Other agents, Alerts, Music, Timer, Shelf, System dan Weather ada di atas; About ada di bawah. Halaman Tabs memindah urutan dengan seret atau Alt+Up/Alt+Down. Tampilkan hanya kategori yang berfungsi. Pertahankan satuan, nilai, dan pesan validasi. Simpan otomatis, tanpa tombol Save. Kartu monitor menjelaskan bahwa Zenlid mengikuti monitor utama; diagram bukan pemilih monitor. Jangan tampilkan badge berbayar atau kontrol dari versi yang belum dibuat.
+Use a separate native window with an icon sidebar, section titles and cards that group related rows. General, Display, Tabs, Agents, Claude Code, Other agents, Alerts, Music, Timer, Shelf, System and Weather are at the top; About is at the bottom. The Tabs page changes the order by dragging or with Alt+Up/Alt+Down. Show only categories that work. Keep units, values and validation messages. Save automatically, without a Save button. The monitor card explains that Zenlid follows the primary monitor; the diagram is not a monitor picker. Do not show paid badges or controls from versions that have not been built.
 
-### Warna, gerak dan aksesibilitas
+### Color, motion and accessibility
 
-Gunakan token warna PRD bagian 4.6. Teks penting selalu disertai angka atau label. Sematkan nama aksesibel pada tiap ikon dan state toggle. Jaga keterbacaan saat kontras tinggi dan skala teks berubah. Gunakan Geist dan JetBrains Mono dan angka tabular bila tersedia. Saat animasi Windows mati, ubah geometri langsung, cukup fade 150 ms dan gunakan indikator kerja statis. Uji keyboard melalui Settings tanpa memasang hook keyboard global.
+Use the color tokens from PRD section 4.6. Important text always comes with a number or label. Attach an accessible name to every icon and toggle state. Maintain readability in high contrast and when text scaling changes. Use Geist and JetBrains Mono, and tabular figures where available. When Windows animations are off, change geometry immediately, use only a 150 ms fade and use a static working indicator. Test the keyboard through Settings without installing a global keyboard hook.
 
-**Skenario review visual** gunakan judul sangat panjang, dua permintaan bersamaan, folder Unicode, perubahan monitor saat panel terbuka dan perubahan kuota dari 69 ke 90. Pastikan angka tidak bergeser, isi lama tidak menimpa isi baru dan aplikasi di bawah tetap menerima input.
+**Visual review scenarios** use very long titles, two simultaneous requests, Unicode folders, a monitor change while the panel is open and a quota change from 69 to 90. Make sure that numbers do not shift, old content does not overwrite new content and the app below keeps receiving input.

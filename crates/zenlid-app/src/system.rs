@@ -7,11 +7,20 @@ use std::{
     time::Duration,
 };
 use windows::{
+    Wdk::Graphics::Direct3D::{
+        D3DKMT_ADAPTER_PERFDATA, D3DKMT_CLOSEADAPTER, D3DKMT_OPENADAPTERFROMLUID,
+        D3DKMT_QUERYADAPTERINFO, D3DKMTCloseAdapter, D3DKMTOpenAdapterFromLuid,
+        D3DKMTQueryAdapterInfo, KMTQAITYPE_ADAPTERPERFDATA,
+    },
     Win32::{
-        Foundation::FILETIME,
+        Foundation::{CloseHandle, FILETIME, LUID},
         Graphics::Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1},
         Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives},
         System::{
+            Memory::{
+                FILE_MAP_READ, MEMORY_BASIC_INFORMATION, MapViewOfFile, OpenFileMappingW,
+                UnmapViewOfFile, VirtualQuery,
+            },
             Performance::{
                 PDH_CSTATUS_NEW_DATA, PDH_CSTATUS_VALID_DATA, PDH_FMT_COUNTERVALUE_ITEM_W,
                 PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY, PDH_MORE_DATA, PdhAddEnglishCounterW,
@@ -24,7 +33,10 @@ use windows::{
     },
     core::{HSTRING, PCWSTR, w},
 };
-use zenlid_core::system::{Drive, Gpu, Sample, adapter, busiest};
+use zenlid_core::{
+    heat,
+    system::{Drive, Gpu, Sample, adapter, busiest},
+};
 
 /// Loads need two readings. The first pair is closer together so the page fills quickly.
 const FIRST: Duration = Duration::from_millis(250);
@@ -55,6 +67,10 @@ pub fn watch(report: impl Fn(Sample) + Send + 'static) -> Sender<()> {
                     .and_then(|c| c.read(c.processor)?.first().map(|(_, value)| *value as f32));
                 report(Sample {
                     cpu: utility.or(cpu),
+                    cpu_heat: counters
+                        .as_ref()
+                        .and_then(Counters::zone)
+                        .or_else(shared_heat),
                     // SAFETY: This only reads a processor count.
                     threads: unsafe { GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) },
                     memory: memory(),
@@ -116,6 +132,65 @@ fn adapters() -> Vec<(u64, u64)> {
     }
 }
 
+/// What the graphics driver tells Windows, also without an administrator.
+fn gpu_heat(id: u64) -> Option<f32> {
+    let mut open = D3DKMT_OPENADAPTERFROMLUID {
+        AdapterLuid: LUID {
+            LowPart: id as u32,
+            HighPart: (id >> 32) as i32,
+        },
+        ..Default::default()
+    };
+    let mut data = D3DKMT_ADAPTER_PERFDATA::default();
+    // SAFETY: Every structure is local and passed with its own size. The adapter is closed
+    // once after the only question.
+    unsafe {
+        if D3DKMTOpenAdapterFromLuid(&mut open).is_err() {
+            return None;
+        }
+        let mut query = D3DKMT_QUERYADAPTERINFO {
+            hAdapter: open.hAdapter,
+            Type: KMTQAITYPE_ADAPTERPERFDATA,
+            pPrivateDriverData: (&raw mut data).cast(),
+            PrivateDriverDataSize: size_of_val(&data) as u32,
+        };
+        let answered = D3DKMTQueryAdapterInfo(&mut query).is_ok();
+        let _ = D3DKMTCloseAdapter(&D3DKMT_CLOSEADAPTER {
+            hAdapter: open.hAdapter,
+        });
+        // Tenths of a degree, and zero where the driver does not know.
+        (answered && data.Temperature > 0).then_some(data.Temperature as f32 / 10.0)
+    }
+}
+
+/// The processor, if HWiNFO runs and shares its readings.
+fn shared_heat() -> Option<f32> {
+    const HEADER: usize = 44;
+    // SAFETY: The view is mapped read-only and unmapped below. Only bytes inside it are
+    // copied, and another process may change them at any time, which a copy survives.
+    unsafe {
+        let name = w!(r"Global\HWiNFO_SENS_SM2");
+        let file = OpenFileMappingW(FILE_MAP_READ.0, false, name).ok()?;
+        let view = MapViewOfFile(file, FILE_MAP_READ, 0, 0, 0);
+        let _ = CloseHandle(file);
+        if view.Value.is_null() {
+            return None;
+        }
+        let mut about = MEMORY_BASIC_INFORMATION::default();
+        VirtualQuery(Some(view.Value), &mut about, size_of_val(&about));
+        let copy = |bytes: usize| {
+            let mut copy = vec![0u8; bytes];
+            std::ptr::copy_nonoverlapping(view.Value.cast(), copy.as_mut_ptr(), bytes);
+            copy
+        };
+        let size = (about.RegionSize >= HEADER).then(|| heat::size(&copy(HEADER)));
+        let size = size.flatten().filter(|size| *size <= about.RegionSize);
+        let degrees = size.and_then(|size| heat::processor(&copy(size)));
+        let _ = UnmapViewOfFile(view);
+        degrees
+    }
+}
+
 fn gpus(adapters: &[(u64, u64)], counters: Option<&Counters>) -> Vec<Gpu> {
     let Some(engines) = counters.and_then(|c| c.read(c.engines)) else {
         return Vec::new();
@@ -136,6 +211,7 @@ fn gpus(adapters: &[(u64, u64)], counters: Option<&Counters>) -> Vec<Gpu> {
         .map(|&(id, total)| Gpu {
             id,
             load: loads.get(&id).copied().unwrap_or(0.0),
+            heat: gpu_heat(id),
             used: used.get(&id).copied().unwrap_or(0.0) as u64,
             total,
         })
@@ -202,6 +278,7 @@ struct Counters {
     writes: Option<PDH_HCOUNTER>,
     received: Option<PDH_HCOUNTER>,
     sent: Option<PDH_HCOUNTER>,
+    zones: Option<PDH_HCOUNTER>,
 }
 
 impl Counters {
@@ -226,6 +303,9 @@ impl Counters {
             writes: add(w!(r"\PhysicalDisk(*)\Disk Write Bytes/sec")),
             received: add(w!(r"\Network Interface(*)\Bytes Received/sec")),
             sent: add(w!(r"\Network Interface(*)\Bytes Sent/sec")),
+            zones: add(w!(
+                r"\Thermal Zone Information(*)\High Precision Temperature"
+            )),
         };
         counters.collect();
         Some(counters)
@@ -236,6 +316,15 @@ impl Counters {
         unsafe {
             PdhCollectQueryData(self.query);
         }
+    }
+
+    /// The hottest zone of the mainboard. Many boards report none, or a constant nonsense.
+    fn zone(&self) -> Option<f32> {
+        let zones = self.read(self.zones)?.into_iter();
+        let degrees = zones.map(|(_, tenths)| tenths as f32 / 10.0 - 273.15);
+        degrees
+            .filter(|degrees| (20.0..120.0).contains(degrees))
+            .reduce(f32::max)
     }
 
     /// The busiest adapter. A virtual one repeats what the real one carries, so a sum would

@@ -2,7 +2,9 @@
 
 use std::time::{Duration, Instant};
 
-use crate::{ClaudeSessions, LimitAlert, LimitAlertKind, SessionNotice, timer::Alarm};
+use crate::{
+    ClaudeSessions, LimitAlert, LimitAlertKind, SessionNotice, prayer::Prayer, timer::Alarm,
+};
 
 /// How long a banner stays up before it starts closing.
 pub const LIFETIME: Duration = Duration::from_secs(10);
@@ -13,6 +15,16 @@ pub enum Notice {
     Session(SessionNotice),
     Limit(LimitAlert),
     Timer(Alarm),
+    Prayer(Call),
+}
+
+/// The time of a prayer has come, or is a few minutes away.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Call {
+    pub prayer: Prayer,
+    /// Unix seconds.
+    pub at: i64,
+    pub soon: bool,
 }
 
 impl Notice {
@@ -21,7 +33,7 @@ impl Notice {
     pub fn waits(&self) -> bool {
         matches!(
             self,
-            Self::Session(SessionNotice::Permission { .. }) | Self::Timer(_)
+            Self::Session(SessionNotice::Permission { .. }) | Self::Timer(_) | Self::Prayer(_)
         )
     }
 
@@ -29,7 +41,7 @@ impl Notice {
     fn rank(&self) -> u8 {
         match self {
             Self::Session(SessionNotice::Permission { .. }) => 0,
-            Self::Session(SessionNotice::Failed { .. }) | Self::Timer(_) => 1,
+            Self::Session(SessionNotice::Failed { .. }) | Self::Timer(_) | Self::Prayer(_) => 1,
             Self::Limit(alert) if alert.kind != LimitAlertKind::Reset => 2,
             Self::Session(SessionNotice::Done { .. }) => 3,
             Self::Limit(_) => 4,

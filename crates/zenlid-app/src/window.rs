@@ -17,6 +17,7 @@ use windows::Win32::{
     },
     System::{
         LibraryLoader::GetModuleHandleW,
+        Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS},
         Threading::{
             CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CancelWaitableTimer, CreateWaitableTimerExW,
             INFINITE, SYNCHRONIZATION_SYNCHRONIZE, SetWaitableTimer, TIMER_MODIFY_STATE,
@@ -28,7 +29,7 @@ use windows::Win32::{
             DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI,
             SetProcessDpiAwarenessContext,
         },
-        Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent},
+        Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY},
         WindowsAndMessaging::*,
     },
 };
@@ -42,6 +43,7 @@ mod live;
 mod peek;
 mod shelf;
 mod tray;
+mod typing;
 
 use peek::{IDLE_TIMER, LINGER, LINGER_BRIEFLY, PEEK_TIMER, Peek};
 
@@ -66,6 +68,7 @@ const VISIBILITY_SETTLE_MS: u32 = 150;
 const CARD_DWELL_MS: u32 = 4_000;
 // Transitions last under half a second, so they follow the display instead of saving frames.
 const MAX_MOTION_FPS: u32 = 240;
+const SAVING_FPS: u32 = 30;
 const FALLBACK_REFRESH_HZ: u32 = 60;
 // Suppression flags for Measure-NotchIdle.ps1 and the native smoke check.
 const IDLE_HIDDEN: PCWSTR = w!("Zenlid.Idle.Hidden");
@@ -79,6 +82,8 @@ enum HoverAction {
 impl HoverAction {
     fn at(mode: NotchMode, inside: bool) -> Option<Self> {
         match (mode, inside) {
+            // A notice may wait for minutes, and must not lock the notch.
+            (NotchMode::Notice, true) => Some(Self::Open),
             (mode, true) if mode.is_compact() => Some(Self::Open),
             (mode, false) if mode.is_panel() => Some(Self::Close),
             _ => None,
@@ -155,6 +160,7 @@ enum Target {
 enum WheelTarget {
     Volume,
     Timer,
+    Tasks,
     Shelf,
     Words,
     Sessions,
@@ -256,6 +262,9 @@ struct Notch {
     display_dpi: Cell<u32>,
     dpi: Cell<u32>,
     tracking_mouse: Cell<bool>,
+    /// Who had the keyboard before the notch.
+    typed_from: Cell<HWND>,
+    typed_half: Cell<u16>,
     pressed: Cell<Option<(Target, Option<DemoSession>)>>,
     readable: Cell<Option<DemoSession>>,
     list_only: Cell<bool>,
@@ -270,7 +279,7 @@ struct Notch {
     motion: Cell<NotchMotion>,
     motion_time: Cell<Instant>,
     monitor_bounds: Cell<RECT>,
-    frame_interval: Cell<Duration>,
+    refresh_hz: Cell<u32>,
     applied_shape: Cell<Option<RegionShape>>,
 }
 
@@ -289,6 +298,15 @@ impl Notch {
                 })
         } else {
             Coverage::Clear
+        };
+        // Only a real full-screen app interrupts the tour.
+        let tours = self
+            .dashboard
+            .as_ref()
+            .is_some_and(|cell| cell.borrow().tour.is_some());
+        let coverage = match coverage {
+            Coverage::Maximized if tours => Coverage::Clear,
+            coverage => coverage,
         };
         self.apply_suppression(hwnd, coverage)
     }
@@ -601,7 +619,7 @@ impl Notch {
             return if self.listening.get() {
                 d.borrow().deadline(self.tracking_mouse.get())
             } else {
-                d.borrow().timer_deadline()
+                d.borrow().alarm_deadline()
             };
         }
         let snapshot = self.claude.get()?;
@@ -639,6 +657,10 @@ impl Notch {
         }
         if let Some(cell) = &self.dashboard {
             let d = cell.borrow();
+            // The tour stays open until it is over.
+            if d.tour.is_some() || d.typing.is_some() {
+                return d.panel(self.page.get());
+            }
             return if d.notice.is_some() && d.paused.is_none() {
                 NotchMode::Notice
             } else {
@@ -830,7 +852,7 @@ impl Notch {
                 FALLBACK_REFRESH_HZ
             }
         };
-        self.frame_interval.set(motion_interval(hz));
+        self.refresh_hz.set(hz);
         let scale = self
             .dashboard
             .as_ref()
@@ -872,12 +894,35 @@ impl Notch {
         }
     }
 
+    /// Time between two frames, while anything moves.
+    fn frame_interval(&self) -> Option<Duration> {
+        let cap = self.dashboard.as_ref().and_then(|d| {
+            let d = d.borrow();
+            let cap = d.config.display.frame_cap();
+            if d.saving { Some(SAVING_FPS) } else { cap }
+        });
+        let moves =
+            self.motion.get().moving() || self.rotation.get().is_some() || self.live_animation();
+        let most = if moves {
+            cap.unwrap_or(MAX_MOTION_FPS)
+        } else {
+            let scene = self.scene_fps()?;
+            scene.min(cap.unwrap_or(scene))
+        };
+        Some(motion_interval(self.refresh_hz.get(), most))
+    }
+
+    /// Frames per second of a picture that moves for as long as its page is open.
+    fn scene_fps(&self) -> Option<u32> {
+        self.dashboard.as_ref()?.borrow().scene_fps()
+    }
+
     fn tick(&self, hwnd: HWND) -> Result<()> {
         let now = Instant::now();
         let mut motion = self.motion.get();
         motion.advance(now.saturating_duration_since(self.motion_time.replace(now)));
         let was_moving = self.motion.replace(motion).moving();
-        if !self.resize(hwnd)? && was_moving {
+        if !self.resize(hwnd)? && (was_moving || self.scene_fps().is_some()) {
             // Fractional steps still need painting when the binary clip stays the same.
             // SAFETY: Repaint the live window owned by this thread.
             unsafe {
@@ -978,7 +1023,7 @@ impl Notch {
                 list_only: self.list_only.get(),
                 demo_active: self.demo_active(),
                 demo_limits: self.demo_limits.get(),
-                animate: self.animate.get(),
+                animate: self.animate.get() && dashboard.as_ref().is_none_or(|d| !d.saving),
                 claude: self.claude.get(),
                 rotation,
                 clock: &clock,
@@ -1086,7 +1131,9 @@ impl Notch {
 
     fn start_hover(&self, hwnd: HWND, action: HoverAction, now: Instant) {
         self.cancel_timer(hwnd);
-        if self.peek.get().showing() || self.menu_open.get() || self.dragging.get() {
+        // A notch that came out on its own watches the pointer itself to go back.
+        let returns = action == HoverAction::Close && self.peek.get().showing();
+        if returns || self.menu_open.get() || self.dragging.get() {
             return;
         }
         let id = self.next_timer.get();
@@ -1544,8 +1591,13 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
         runtime::DATA => state.update_live(hwnd, true),
         tray::MESSAGE if state.preview == Preview::Live => state.tray(hwnd, l.0 as u32),
         message if message == state.config_changed => {
-            state.send(Command::Reload);
-            Ok(())
+            // Settings asks for the tour with the same message.
+            if w.0 == 1 {
+                state.guide(hwnd)
+            } else {
+                state.send(Command::Reload);
+                Ok(())
+            }
         }
         WM_POWERBROADCAST if w.0 == PBT_APMSUSPEND as usize => state.suspend(hwnd),
         WM_POWERBROADCAST
@@ -1573,6 +1625,12 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             state
                 .wake(hwnd)
                 .and_then(|()| state.change_mode(hwnd, state.panel_mode()))
+        }
+        WM_CHAR if state.typing() => state.type_unit(hwnd, w.0 as u16),
+        WM_KEYDOWN if state.typing() => state.type_key(hwnd, VIRTUAL_KEY(w.0 as u16)),
+        WM_KILLFOCUS if state.typing() => {
+            state.stop_typing(hwnd);
+            state.update_live(hwnd, false)
         }
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_ERASEBKGND => return LRESULT(1),
@@ -1644,6 +1702,15 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                         state.start_hover(hwnd, HoverAction::Open, Instant::now());
                     }
                 }
+            }
+            // A notice can also arrive below a pointer that is already there.
+            if state.mode.get() == NotchMode::Notice
+                && !state.hidden.get()
+                && state.timer.get().is_none()
+                && state.pressed.get().is_none()
+                && !state.preview.fixed()
+            {
+                state.start_hover(hwnd, HoverAction::Open, Instant::now());
             }
             state.live_pointer(hwnd, l).and_then(|()| {
                 if entering {
@@ -1875,6 +1942,8 @@ pub fn run(preview: Preview) -> Result<()> {
         rotation: Cell::new(None),
         display_dpi: Cell::new(96),
         dpi: Cell::new(96),
+        typed_from: Cell::new(HWND::default()),
+        typed_half: Cell::new(0),
         tracking_mouse: Cell::new(false),
         pressed: Cell::new(None),
         readable: Cell::new(None),
@@ -1890,7 +1959,7 @@ pub fn run(preview: Preview) -> Result<()> {
         motion: Cell::new(NotchMotion::new(initial_mode)),
         motion_time: Cell::new(Instant::now()),
         monitor_bounds: Cell::new(RECT::default()),
-        frame_interval: Cell::new(motion_interval(FALLBACK_REFRESH_HZ)),
+        refresh_hz: Cell::new(FALLBACK_REFRESH_HZ),
         applied_shape: Cell::new(None),
     };
     // SAFETY: DPI awareness is set before the first window. The Notch stays at
@@ -2010,9 +2079,15 @@ impl Drop for FrameTimer {
     }
 }
 
-fn motion_interval(refresh_hz: u32) -> Duration {
+fn on_battery() -> bool {
+    let mut power = SYSTEM_POWER_STATUS::default();
+    // SAFETY: Windows fills the local structure during the call.
+    unsafe { GetSystemPowerStatus(&mut power) }.is_ok() && power.ACLineStatus == 0
+}
+
+fn motion_interval(refresh_hz: u32, most: u32) -> Duration {
     // Use whole refresh periods so the budget does not alternate between one and two refreshes.
-    let refreshes = refresh_hz.div_ceil(MAX_MOTION_FPS);
+    let refreshes = refresh_hz.div_ceil(most);
     Duration::from_secs_f64(f64::from(refreshes) / f64::from(refresh_hz))
 }
 
@@ -2031,10 +2106,7 @@ fn message_loop(hwnd: HWND, state: &Notch, listener: Option<&Listener>) -> Resul
     // the entire loop and the stack MSG is valid through Peek and Dispatch.
     unsafe {
         loop {
-            if state.motion.get().moving()
-                || state.rotation.get().is_some()
-                || state.live_animation()
-            {
+            if let Some(interval) = state.frame_interval() {
                 if !armed {
                     let now = Instant::now();
                     // A shape change draws its first frame when the motion starts.
@@ -2043,7 +2115,7 @@ fn message_loop(hwnd: HWND, state: &Notch, listener: Option<&Listener>) -> Resul
                     } else {
                         now
                     });
-                    let due = next_frame(planned, state.frame_interval.get(), now);
+                    let due = next_frame(planned, interval, now);
                     timer.arm(due.saturating_duration_since(now))?;
                     last_frame = Some(due);
                     armed = true;
@@ -2183,6 +2255,19 @@ fn test_hover(hwnd: HWND, state: &Notch) -> Result<()> {
     expect(NotchMode::Expanded)?;
     state.fire_hover(hwnd, close, false, at(600))?;
     expect(NotchMode::Compact)?;
+
+    // The same goes for a notch that shows a notice.
+    state.set_notice(hwnd, DemoSession::Claude, true)?;
+    state.change_mode(hwnd, state.resting_mode())?;
+    expect(NotchMode::Notice)?;
+    state.start_hover(hwnd, HoverAction::Open, at(600));
+    let open = timer_id()?;
+    state.fire_hover(hwnd, open, true, at(799))?;
+    expect(NotchMode::Notice)?;
+    state.fire_hover(hwnd, open, true, at(800))?;
+    expect(NotchMode::Expanded)?;
+    state.sessions.set(DemoSessions::default());
+    state.change_mode(hwnd, NotchMode::Compact)?;
 
     state.start_hover(hwnd, HoverAction::Open, at(600));
     let (_, height, _) = notch_dimensions(NotchMode::Compact, state.dpi.get());
@@ -2970,7 +3055,7 @@ mod tests {
             (240, 240),
             (360, 180),
         ] {
-            let interval = motion_interval(refresh_hz);
+            let interval = motion_interval(refresh_hz, MAX_MOTION_FPS);
             assert!(
                 (interval.as_secs_f64() * f64::from(target_fps) - 1.0).abs() < 1e-7,
                 "{refresh_hz} Hz: {interval:?}, expected {target_fps} FPS"
@@ -2981,7 +3066,7 @@ mod tests {
     #[test]
     fn late_wakes_keep_the_frame_cadence_and_stalls_do_not_burst() {
         let start = Instant::now();
-        let interval = motion_interval(165);
+        let interval = motion_interval(165, MAX_MOTION_FPS);
         let mut due = start;
         for _ in 0..55 {
             let late = due + Duration::from_micros(400);

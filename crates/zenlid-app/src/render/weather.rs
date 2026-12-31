@@ -64,7 +64,7 @@ pub(super) fn compact_width(fonts: &super::r#type::Type, d: &Dashboard) -> f32 {
 }
 
 /// A fixed number from 0 to 1 for one property of one drop, flake or star.
-fn chance(index: usize, property: usize) -> f32 {
+pub(super) fn chance(index: usize, property: usize) -> f32 {
     let seed = (index as u32 * 97 + property as u32 * 1031 + 7).wrapping_mul(2_654_435_761);
     ((seed ^ seed >> 15).wrapping_mul(2_246_822_519) >> 8) as f32 / 16_777_216.0
 }
@@ -88,8 +88,12 @@ impl Renderer {
             Some(next) if d.span == Span::Tomorrow => (next.code, true),
             _ => (f.code, f.day),
         };
-        let tone = tint(code, day);
-        let stops = [(0.12, 0.0), (1.0, 0.95)].map(|(position, alpha)| D2D1_GRADIENT_STOP {
+        let light = self.theme == Theme::Light;
+        // Dark text needs a pale sky.
+        let tone = super::live::mix(tint(code, day), WHITE, if light { 0.62 } else { 0.0 });
+        // On glass the sky only tints what shines through.
+        let deep = if self.glass.is_some() { 0.6 } else { 0.95 };
+        let stops = [(0.12, 0.0), (1.0, deep)].map(|(position, alpha)| D2D1_GRADIENT_STOP {
             position,
             color: with_alpha(tone, alpha * shown),
         });
@@ -274,8 +278,8 @@ impl Renderer {
         }
         let age = f.age(now);
         let (age, ink) = match d.outlook {
-            Outlook::Offline => (format!("Offline  ·  {age}"), ACCENT),
-            Outlook::NoLocation => (format!("Location is off  ·  {age}"), ACCENT),
+            Outlook::Offline => (format!("Offline  ·  {age}"), WARN),
+            Outlook::NoLocation => (format!("Location is off  ·  {age}"), WARN),
             Outlook::Checking | Outlook::Ready => (format!("Updated {age}"), SOFT),
         };
         self.write([518.0, 71.0], 220.0, &age, (11.0, 500, ink), End);

@@ -12,6 +12,8 @@ const MIB: f64 = 1_048_576.0;
 pub struct Sample {
     /// Percent of all processors.
     pub cpu: Option<f32>,
+    /// Degrees Celsius, on the few PCs that tell without a driver.
+    pub cpu_heat: Option<f32>,
     pub threads: u32,
     /// Bytes in use and in total.
     pub memory: Option<(u64, u64)>,
@@ -28,6 +30,8 @@ pub struct Sample {
 pub struct Gpu {
     pub id: u64,
     pub load: f32,
+    /// Degrees Celsius.
+    pub heat: Option<f32>,
     /// Dedicated memory in bytes.
     pub used: u64,
     pub total: u64,
@@ -63,6 +67,8 @@ pub struct Card {
     pub title: String,
     pub percent: u32,
     pub detail: String,
+    /// Degrees Celsius with their own level, since a cool part can be busy.
+    pub heat: Option<(i32, Level)>,
     pub level: Level,
     pub line: Vec<f32>,
 }
@@ -288,7 +294,36 @@ impl System {
             } else {
                 Level::Normal
             },
+            heat: self.heat(part, last),
             line: self.line(part),
+        })
+    }
+
+    fn heat(&self, part: Part, last: &Sample) -> Option<(i32, Level)> {
+        let (degrees, high) = match part {
+            Part::Cpu => (last.cpu_heat?, 85),
+            Part::Gpu => (self.gpu(last)?.heat?, 80),
+            _ => return None,
+        };
+        let degrees = degrees.round() as i32;
+        let level = if degrees >= high + 10 {
+            Level::Critical
+        } else if degrees >= high {
+            Level::High
+        } else {
+            Level::Normal
+        };
+        Some((degrees, level))
+    }
+
+    /// Whether a part of the PC is hot right now.
+    #[must_use]
+    pub fn hot(&self) -> bool {
+        self.samples.back().is_some_and(|last| {
+            [Part::Cpu, Part::Gpu]
+                .into_iter()
+                .filter_map(|part| self.heat(part, last))
+                .any(|(_, level)| level != Level::Normal)
         })
     }
 
@@ -350,6 +385,7 @@ mod tests {
         Gpu {
             id,
             load,
+            heat: Some(load),
             used: 2_254_857_830,
             total: 8 << 30,
         }

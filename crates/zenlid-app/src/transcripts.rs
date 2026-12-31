@@ -216,7 +216,7 @@ fn run(profile: &Path, control: &Control, publish: impl Fn(UsageSnapshot)) {
     }
 }
 
-fn local_date(seconds: i64) -> Option<(u16, u16, u16)> {
+pub fn local_date(seconds: i64) -> Option<(u16, u16, u16)> {
     let ticks = ((seconds + 11_644_473_600) as u64) * 10_000_000;
     let file = FILETIME {
         dwLowDateTime: ticks as u32,
@@ -232,7 +232,8 @@ fn local_date(seconds: i64) -> Option<(u16, u16, u16)> {
     Some((local.wYear, local.wMonth, local.wDay))
 }
 
-fn local_day(now: i64, date_at: impl Fn(i64) -> Option<(u16, u16, u16)>) -> Option<(i64, i64)> {
+/// The first second of the local day of `now`, and that of the next day.
+pub fn local_day(now: i64, date_at: impl Fn(i64) -> Option<(u16, u16, u16)>) -> Option<(i64, i64)> {
     // Search UTC for date boundaries rather than assuming a 24-hour day or converting an
     // ambiguous/nonexistent local midnight back to UTC.
     let today = date_at(now)?;
@@ -283,7 +284,8 @@ fn final_path(file: &File) -> io::Result<PathBuf> {
     }
 }
 
-fn profile_root(profile: &Path) -> io::Result<PathBuf> {
+/// The real path of a folder that no reparse point leads to.
+pub fn profile_root(profile: &Path) -> io::Result<PathBuf> {
     if !profile.is_absolute()
         || profile
             .components()
@@ -309,7 +311,7 @@ fn profile_root(profile: &Path) -> io::Result<PathBuf> {
     final_path(&file)
 }
 
-fn plain(metadata: &fs::Metadata) -> bool {
+pub fn plain(metadata: &fs::Metadata) -> bool {
     metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 == 0
 }
 

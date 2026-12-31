@@ -1,6 +1,7 @@
 //! One worker owns the active account, its meter cache, and at most one CLI child.
 
 use std::{
+    cell::Cell,
     env, fs,
     hash::{DefaultHasher, Hash, Hasher},
     io::{self, Read, Write},
@@ -524,16 +525,17 @@ impl Probe {
         {
             return Err(DISCONNECTED);
         }
-        capture(command, b"", seconds, &self.stop, line)
+        let deadline = Cell::new(Instant::now() + Duration::from_secs(seconds));
+        capture(command, b"", &deadline, &self.stop, line)
     }
 }
 
 /// Runs one hidden command and passes on its output line by line. Everything that it started
-/// ends with it, also when `line` or `stop` ends it early.
+/// ends with it, also when `line` or `stop` ends it early. `line` may move the deadline.
 pub fn capture(
     mut command: Command,
     input: &[u8],
-    seconds: u64,
+    deadline: &Cell<Instant>,
     stop: &AtomicBool,
     mut line: impl FnMut(&[u8]) -> Result<(), &'static str>,
 ) -> Result<bool, &'static str> {
@@ -547,7 +549,6 @@ pub fn capture(
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     let job = kill_on_close_job().map_err(|_| FAILED)?;
-    let deadline = Instant::now() + Duration::from_secs(seconds);
     let mut child = command.spawn().map_err(|_| FAILED)?;
     // SAFETY: Both handles are live and owned for the duration of the call.
     if unsafe {
@@ -570,7 +571,7 @@ pub fn capture(
         if stop.load(Ordering::Acquire) {
             return Err(DISCONNECTED);
         }
-        if Instant::now() >= deadline {
+        if Instant::now() >= deadline.get() {
             return Err("Claude limit check timed out");
         }
         let exit = child.try_wait().map_err(|_| FAILED)?;
@@ -772,6 +773,22 @@ mod tests {
         }
         plan.complete(at + 2, true);
         assert_eq!(plan.next(limits.meters()), at + 300);
+    }
+
+    #[test]
+    fn a_line_can_shorten_the_wait_for_the_next_one() {
+        let mut command = Command::new("cmd.exe");
+        command.args(["/c", "echo 1& ping -n 30 127.0.0.1 >nul"]);
+        let start = Instant::now();
+        let deadline = Cell::new(start + Duration::from_secs(60));
+        let mut lines = 0;
+        let done = capture(command, b"", &deadline, &AtomicBool::new(false), |_| {
+            lines += 1;
+            deadline.set(Instant::now());
+            Ok(())
+        });
+        assert!(done.is_err() && lines == 1);
+        assert!(start.elapsed() < Duration::from_secs(20));
     }
 
     #[test]

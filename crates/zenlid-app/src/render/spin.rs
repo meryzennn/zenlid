@@ -137,7 +137,7 @@ impl Renderer {
         circle.point.Y = y;
         // SAFETY: The current batch and brush belong to this context.
         unsafe {
-            self.brush.SetColor(&super::color(self.ink(TRACK)));
+            self.brush.SetColor(&self.paint(self.ink(TRACK), 1.0));
             self.target
                 .DrawEllipse(&circle, &self.brush, stroke(radius), None);
         }

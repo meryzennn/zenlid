@@ -28,6 +28,7 @@ use zenlid_core::{
     lyrics::{Lyrics, Track},
     system::Sample,
     timer::Timer,
+    todo::Todo,
     weather::{Forecast, Source},
 };
 use zenlid_hook::{
@@ -43,6 +44,10 @@ pub enum Command {
     Resume,
     ClockChanged,
     Settings,
+    /// Settings at one of its pages.
+    SettingsAt(&'static str),
+    /// The tour for new users is over.
+    Toured,
     Sound(Tone),
     Visible(bool),
     Artwork(u32),
@@ -56,6 +61,7 @@ pub enum Command {
     Diagnostics(Diagnostics),
     SaveTimer(Timer),
     SaveShelf(Vec<String>),
+    SaveTodo(Todo),
     Inspect(Vec<Inspect>),
     Open(String),
     Reveal(String),
@@ -107,11 +113,14 @@ pub enum Change {
     Lyrics(Track, Option<Lyrics>),
     Timer(Timer),
     Shelf(Vec<String>),
+    Todo(Todo),
     Look(u64, Look),
     System(Sample),
     Weather(Source, Report),
     /// The installer of a new version is ready.
     Update(PathBuf),
+    /// Zenlid runs for the first time.
+    Welcome,
     Error(&'static str),
 }
 
@@ -168,9 +177,13 @@ impl Runtime {
     }
 }
 
-fn settings() -> std::io::Result<()> {
+/// Marks that the tour has been shown. Settings that exist do the same.
+const TOURED: &str = "tour.json";
+
+fn settings(page: &str) -> std::io::Result<()> {
     let exe = std::env::current_exe()?.with_file_name("zenlid-settings.exe");
-    std::process::Command::new(exe).spawn()?;
+    let page = Some(page).filter(|page| !page.is_empty());
+    std::process::Command::new(exe).args(page).spawn()?;
     Ok(())
 }
 
@@ -220,6 +233,9 @@ fn run(rx: Receiver<Command>, out: Publisher) {
         .filter(|p| p.is_absolute())
         .map(|p| p.join("Zenlid"));
     let saved = |name| fs::read(local.as_ref()?.join(name)).ok();
+    if path.as_ref().is_some_and(|path| !path.exists()) && saved(TOURED).is_none() {
+        out.post(Change::Welcome);
+    }
     let profile_settings = connection::profile_dir().map(|p| p.join("settings.json"));
     let stamp = || {
         let modified = |p: &std::path::PathBuf| fs::metadata(p).ok()?.modified().ok();
@@ -317,6 +333,10 @@ fn run(rx: Receiver<Command>, out: Publisher) {
                     .and_then(|bytes| serde_json::from_slice::<SavedShelf>(&bytes).ok());
                 if let Some(shelf) = shelf {
                     out.post(Change::Shelf(shelf.paths));
+                }
+                let todo = saved("todo.json");
+                if let Some(todo) = todo.and_then(|bytes| serde_json::from_slice(&bytes).ok()) {
+                    out.post(Change::Todo(todo));
                 }
             }
             let source = cfg.weather.source();
@@ -438,13 +458,28 @@ fn run(rx: Receiver<Command>, out: Publisher) {
                 }
             }
             Command::Settings => {
-                if settings().is_err() {
+                if settings("").is_err() {
                     out.post(Change::Error("Cannot open Zenlid Settings"));
+                }
+            }
+            Command::SettingsAt(page) => {
+                if settings(page).is_err() {
+                    out.post(Change::Error("Cannot open Zenlid Settings"));
+                }
+            }
+            Command::Toured => {
+                if let Some(dir) = &local {
+                    store(dir, TOURED, &true);
                 }
             }
             Command::Sound(tone) => {
                 if let Some(cfg) = &previous {
-                    sound::play(tone, &cfg.general);
+                    if tone == Tone::Prayer {
+                        let file = cfg.prayer.sound_file.as_deref();
+                        sound::play_prayer(file, cfg.general.sound_volume);
+                    } else {
+                        sound::play(tone, &cfg.general);
+                    }
                 }
             }
             Command::ClockChanged => {
@@ -531,6 +566,11 @@ fn run(rx: Receiver<Command>, out: Publisher) {
             Command::SaveTimer(timer) => {
                 if let Some(dir) = &local {
                     store(dir, "timer.json", &timer);
+                }
+            }
+            Command::SaveTodo(todo) => {
+                if let Some(dir) = &local {
+                    store(dir, "todo.json", &todo);
                 }
             }
             Command::SaveShelf(paths) => {

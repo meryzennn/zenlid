@@ -1,59 +1,59 @@
-# Arsitektur Rust dan Win32
+# Rust and Win32 architecture
 
-[Beranda](../README.md) · [PRD bagian 8](../PRD-Zenlid.md) · [Kontrak data](KONTRAK-DATA.md)
+[Home](../README.md) · [PRD section 8](../PRD-Zenlid.md) · [Data contract](KONTRAK-DATA.md)
 
-Arsitektur target memisahkan data dari gambar. Pada Fase 0, renderer menerima contoh yang dapat diputar ulang sehingga kegagalan CLI tidak menghalangi pengukuran gambar.
+The target architecture separates data from drawing. In Phase 0, the renderer receives replayable samples so that a CLI failure does not block rendering measurements.
 
-## Perluasan untuk beberapa agen
+## Extension for multiple agents
 
-Pertahankan satu UI thread dan satu pemilik antrean. Pisahkan adapter host, normalisasi peristiwa, penyimpanan sesi induk, pemilihan kartu dan transform visual. Perlakukan pembaca kuota sebagai sumber independen. Diagram berikutnya memperlihatkan jalur awal Claude. Sumber baru masuk antrean yang sama sesudah normalisasi. Tidak ada proses berat per kartu.
+Keep one UI thread and one queue owner. Separate the host adapters, event normalization, parent session storage, card selection and visual transforms. Treat quota readers as independent sources. The next diagram shows the initial Claude path. New sources enter the same queue after normalization. There is no heavy process per card.
 
-[Kontrak lintas host](RISET-AGEN.md) mendefinisikan identitas tiap lapisan. [Transisi](ANIMASI-KARTU.md) memerlukan paling banyak tiga bidang kartu dan satu visual sementara. [Media](MUSIK-DAN-LIRIK.md) memiliki nomor generasi sendiri agar pergantian agen tidak mereset audio. Jangan menyalurkan metadata lagu kepada agen.
+The [cross-host contract](RISET-AGEN.md) defines the identity of each layer. [Transitions](ANIMASI-KARTU.md) need at most three card planes and one temporary visual. [Media](MUSIK-DAN-LIRIK.md) has its own generation number so that switching agents does not reset the audio. Do not pass song metadata to agents.
 
-## Batas proses
+## Process boundaries
 
-| Komponen | Tanggung jawab | Batas |
+| Component | Responsibility | Boundary |
 | --- | --- | --- |
-| `zenlid-core` | Reduksi event, waktu, seleksi data, layout logis, spring | Tanpa Win32, I/O, jam sistem implisit, atau ketergantungan UI |
-| `zenlid-app` → `zenlid.exe` | Window, DirectComposition, Direct2D, DirectWrite, worker dan penyimpanan | Satu pemilik state UI. Tidak menunggu CLI, jaringan atau file besar pada thread UI |
-| `zenlid-hook.exe` | Pilih field stdin, kirim ke pipe, segera keluar | Mode pasif tidak menyimpan payload. Output netral sesuai host dan jenis event |
-| `zenlid-settings.exe` | Validasi dan pembaruan konfigurasi per pengguna mulai v0.1 | Proses terpisah yang boleh menerima fokus setelah dibuka pengguna |
-| `zenlid-setup.exe` → `Zenlid-Setup.exe`, `uninstall.exe` | Pasang, perbarui dan copot untuk satu pengguna (K51) | Tanpa hak admin. Berkas ikut di ujung exe. Semua berkas diganti bersama atau dikembalikan. Notch hanya menjalankannya setelah hash cocok |
+| `zenlid-core` | Event reduction, time, data selection, logical layout, springs | No Win32, I/O, implicit system clock, or UI dependencies |
+| `zenlid-app` → `zenlid.exe` | Window, DirectComposition, Direct2D, DirectWrite, workers and storage | One owner of the UI state. Does not wait for the CLI, the network or large files on the UI thread |
+| `zenlid-hook.exe` | Select stdin fields, send them to the pipe, exit immediately | Passive mode does not store the payload. Neutral output that matches the host and event type |
+| `zenlid-settings.exe` | Validation and updates of the per-user configuration from v0.1 | A separate process that may receive focus after the user opens it |
+| `zenlid-setup.exe` → `Zenlid-Setup.exe`, `uninstall.exe` | Install, update and uninstall for one user (K51) | No admin rights. The files are carried at the end of the exe. All files are replaced together or rolled back. The notch runs it only after the hash matches |
 
 ```mermaid
 flowchart TD
-    CLI["CLI /usage"] --> Probe["Worker limit"]
-    Host["Claude Code lokal"] --> Hook["Helper pasif"]
-    Hook --> Pipe["Penerima pipe"]
-    Windows["Media dan audio Windows"] --> Media["Worker media"]
-    Probe --> Queue["Antrean event"]
+    CLI["CLI /usage"] --> Probe["Limit worker"]
+    Host["Local Claude Code"] --> Hook["Passive helper"]
+    Hook --> Pipe["Pipe receiver"]
+    Windows["Windows media and audio"] --> Media["Media worker"]
+    Probe --> Queue["Event queue"]
     Pipe --> Queue
     Media --> Queue
-    Demo["Fixture Fase 0"] --> Queue
-    Queue --> Reduce["State di thread UI"]
-    Reduce --> Layout["Layout dalam DIP"]
-    Layout --> Scene["Gambar dan komposisi"]
-    Layout --> Region["Region untuk klik"]
+    Demo["Phase 0 fixture"] --> Queue
+    Queue --> Reduce["State on the UI thread"]
+    Reduce --> Layout["Layout in DIP"]
+    Layout --> Scene["Drawing and composition"]
+    Layout --> Region["Region for clicks"]
 ```
 
-## Siklus hidup
+## Life cycle
 
-1. Terapkan DPI awareness Per-Monitor V2 sebelum membuat window. Ambil mutex per pengguna. Instance kedua meminta instance utama membuka panel dan keluar. Uji pemulihan setelah proses lama mati.
-2. Baca konfigurasi kecil dan cache yang valid. Bila rusak, tampilkan state bawaan. Bentuk frame pertama tanpa menunggu jaringan atau CLI.
-3. Buat popup tanpa bingkai dengan `WS_EX_TOPMOST`, `WS_EX_TOOLWINDOW`, `WS_EX_NOACTIVATE`, `WS_EX_NOREDIRECTIONBITMAP`. Tampilkan tanpa aktivasi. Gunakan `SWP_NOACTIVATE` ketika mengubah posisi. Uji `WM_MOUSEACTIVATE` dengan `MA_NOACTIVATE` agar klik tetap diproses.
-4. Hubungkan surface komposisi, jadwalkan hanya worker yang aktif, lalu tunggu pesan atau deadline terdekat. Saat shutdown, batalkan operasi, lepas handle dan callback, lalu bebaskan resource GPU pada thread pemiliknya. Shutdown tidak boleh menghasilkan keputusan izin.
+1. Apply Per-Monitor V2 DPI awareness before creating a window. Take a per-user mutex. A second instance asks the primary instance to open the panel, then exits. Test recovery after the old process dies.
+2. Read the small configuration and the valid cache. If they are corrupt, show the default state. Build the first frame without waiting for the network or the CLI.
+3. Create a borderless popup with `WS_EX_TOPMOST`, `WS_EX_TOOLWINDOW`, `WS_EX_NOACTIVATE`, `WS_EX_NOREDIRECTIONBITMAP`. Show it without activation. Use `SWP_NOACTIVATE` when changing the position. Test `WM_MOUSEACTIVATE` with `MA_NOACTIVATE` so that clicks are still processed.
+4. Connect the composition surface, schedule only the active workers, then wait for a message or the nearest deadline. On shutdown, cancel operations, release handles and callbacks, then free GPU resources on the thread that owns them. Shutdown must not produce a permission decision.
 
-## Jalur gambar
+## Drawing path
 
-- Gunakan perangkat D3D11 dengan dukungan BGRA. Bangun device Direct2D dari DXGI dan target DirectComposition pada HWND. Uji swap chain komposisi dua buffer dengan format `B8G8R8A8_UNORM`, alpha premultiplied, `FLIP_SEQUENTIAL` dan `STRETCH`. Perlakukan sebagai baseline pengukuran.
-- Hitung satu snapshot geometri dalam DIP. Turunkan koordinat piksel untuk render dan region dari snapshot yang sama. Pertimbangkan buffer cukup untuk batas panel selama transisi agar tidak mengalokasikan ulang setiap frame. Ukur RAM dan clipping sebelum menetapkan strategi.
-- Clear transparan, gambar bentuk dan teks, present serta commit perubahan visual yang perlu. Pisahkan visual cincin agar putaran 30 fps tidak menggambar ulang seluruh panel. Cache text layout berdasarkan teks, font, lebar dan DPI. Batasi cache sampul.
-- Gunakan region sesuai siluet aktual. Setelah `SetWindowRgn` sukses, sistem memiliki region itu. Jika gagal, lepaskan handle yang masih dimiliki aplikasi. Terapkan hanya bila geometri piksel berubah. Uji click-through ke proses lain secara nyata, termasuk saat transisi.
-- Ketika DPI atau monitor berubah, batalkan tracking pointer lama, hitung anchor baru, buat ulang resource sesuai skala, pasang region dan present frame baru. Saat device hilang, hentikan present, buat ulang resource dan pertahankan state logis. Hindari retry tanpa jeda.
+- Use a D3D11 device with BGRA support. Build the Direct2D device from DXGI and the DirectComposition target on the HWND. Test a two-buffer composition swap chain with the `B8G8R8A8_UNORM` format, premultiplied alpha, `FLIP_SEQUENTIAL` and `STRETCH`. Treat it as the measurement baseline.
+- Compute one geometry snapshot in DIP. Derive the pixel coordinates for rendering and the region from the same snapshot. Consider a buffer large enough for the panel bounds during transitions so that it is not reallocated every frame. Measure RAM and clipping before settling on a strategy.
+- Clear to transparent, draw the shape and text, then present and commit the visual changes that are needed. Separate the ring visual so that its 30 fps rotation does not redraw the whole panel. Cache text layouts by text, font, width and DPI. Limit the cover cache.
+- Use a region that matches the actual silhouette. After `SetWindowRgn` succeeds, the system owns that region. If it fails, release the handle that the application still owns. Apply it only when the pixel geometry changes. Test click-through to another process for real, including during transitions.
+- When the DPI or monitor changes, cancel the old pointer tracking, compute the new anchor, recreate resources for the scale, set the region and present a new frame. When the device is lost, stop presenting, recreate the resources and keep the logical state. Avoid retries without a delay.
 
-## Waktu dan perubahan target
+## Time and target changes
 
-Untuk satu dimensi dengan target tetap selama satu langkah, pakai pendekatan eksak pegas teredam di bawah redaman kritis. Konvensi response perlu dikunci agar pengujian konsisten. Gunakan detik dan kecepatan DIP per detik.
+For one dimension with a fixed target during one step, use the exact solution of a damped spring below critical damping. The response convention must be locked so that tests are consistent. Use seconds, and velocity in DIP per second.
 
 ```text
 w = 2π / 0.38
@@ -68,22 +68,22 @@ x_next = target + e * (d*c + q*s)
 v_next = e * (v*c - (a*q + b*d)*s)
 ```
 
-Ketika target berubah di tengah animasi, evaluasi sampai waktu perubahan dengan target lama, pertahankan posisi dan kecepatan, lalu ganti target. Gunakan waktu monoton. Untuk durasi kalender dan reset simpan waktu absolut. Setelah resume, hitung ulang deadline tanpa memainkan ulang seluruh frame.
+When the target changes in the middle of an animation, evaluate up to the time of the change with the old target, keep the position and velocity, then switch the target. Use monotonic time. For calendar durations and resets, store absolute time. After resume, recompute the deadlines without replaying all frames.
 
-**Usulan uji** hentikan animasi bila selisih tiap dimensi < 0,1 DIP dan kecepatan < 0,5 DIP/detik. Tetapkan posisi tepat pada target dan nolkan kecepatan. Uji nilai pada 60, 100 dan 165 Hz menggunakan waktu total identik.
+**Test proposal**: stop the animation when the difference in every dimension is < 0.1 DIP and the velocity is < 0.5 DIP/second. Set the position exactly to the target and zero the velocity. Test the values at 60, 100 and 165 Hz using an identical total time.
 
-## Antrean dan pekerjaan latar belakang
+## Queue and background work
 
-| Sumber | Prioritas dan strategi | Perilaku ketika sumber berhenti |
+| Source | Priority and strategy | Behavior when the source stops |
 | --- | --- | --- |
-| Izin, Stop, SessionEnd | Urut per sesi. Pisahkan dari sampel visual yang boleh digabung | Jangan mengirim keputusan. Host tetap memegang kendali |
-| Kuota | Satu probe aktif. Gabungkan pemicu dan beri nomor generasi | Cache sesuai usia. Hasil lama tidak menimpa generasi baru |
-| Level suara dan posisi | Simpan sampel terakhir yang relevan | Hentikan animasi dan kembali ke fallback |
-| System | Maksimal satu pengambilan tiap detik saat halaman tampak | Batalkan jadwal ketika halaman ditutup |
-| Konfigurasi | Baca di worker, validasi sebelum menerapkan snapshot | Pertahankan snapshot valid terakhir saat penulisan berlangsung |
+| Permission, Stop, SessionEnd | Ordered per session. Separate from visual samples that may be merged | Do not send a decision. The host stays in control |
+| Quota | One active probe. Merge triggers and assign a generation number | Cache according to age. Old results do not overwrite a new generation |
+| Sound level and position | Keep the last relevant sample | Stop the animation and return to the fallback |
+| System | At most one fetch per second while the page is visible | Cancel the schedule when the page is closed |
+| Configuration | Read in a worker, validate before applying the snapshot | Keep the last valid snapshot while a write is in progress |
 
-Gunakan antrean berbatas dengan penghitung overflow anonim. Saat penuh, buang sampel visual lama lebih dahulu. Penerima hook tidak boleh menunggu kapasitas UI tanpa batas. Jika status mungkin tidak lengkap, minta pengguna memeriksa host.
+Use a bounded queue with an anonymous overflow counter. When it is full, drop old visual samples first. The hook receiver must not wait for UI capacity without a limit. If the status may be incomplete, ask the user to check the host.
 
-## Rencana pembanding
+## Comparison plan
 
-Jika private working set melewati anggaran, ukur terpisah kondisi window kosong, surface, teks, cincin, worker dan cache. Bandingkan baseline dengan Direct2D software dan `UpdateLayeredWindow` memakai ukuran, skala dan durasi sama. Pertahankan renderer native dan laporkan selisih terhadap [sasaran optimasi](PERFORMA.md). Tidak ada perubahan stack otomatis.
+If the private working set exceeds the budget, separately measure the empty window, surface, text, ring, worker and cache conditions. Compare the baseline with software Direct2D and `UpdateLayeredWindow` using the same size, scale and duration. Keep the native renderer and report the difference against the [optimization targets](PERFORMA.md). There is no automatic stack change.

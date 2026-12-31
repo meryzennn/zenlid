@@ -1,82 +1,85 @@
-# Zenlid · Panduan desain 1.6
+# Zenlid · Design guide 1.6
 
-**Windows 11 x64 · 27 Desember 2026 · Antarmuka berbahasa Inggris**
+**Windows 11 x64 · 27 December 2026 · English-language interface**
 
-Saat bekerja sambil mendengar musik, mata cukup mengikuti satu area kecil di kanan. Album dan lagu di kiri tidak ikut bergeser. Saat sebuah pekerjaan berhenti untuk meminta izin, posisi, nama aplikasi, dan tindakan yang perlu dilakukan harus langsung terbaca.
+When you work while listening to music, your eyes only need to follow one small area on the right. The album and song on the left do not shift along with it. When a job stops to ask for permission, its position, the app name and the action needed must be readable immediately.
 
-[Buka prototipe lokal](design/Zenlid-Prototype-v1.6.html) · [Buka 12 layar SVG](design/Zenlid-UI-v1.6.svg) · [Token JSON](design/tokens.json) · [PRD](PRD-Zenlid.md)
+[Open the local prototype](design/Zenlid-Prototype-v1.6.html) · [Open the 12 SVG screens](design/Zenlid-UI-v1.6.svg) · [JSON tokens](design/tokens.json) · [PRD](PRD-Zenlid.md)
 
-## 1. Tinjau alur dalam satu menit
+## 1. Review the flow in one minute
 
-1. Ekstrak paket. Buka HTML di Edge atau Chrome. Tidak dibutuhkan server, akun, koneksi internet, atau audio. Pindahkan pointer menjauhi notch.
-2. Perhatikan pergantian Codex → Claude → Antigravity, atau tekan **Agen berikutnya**. Periksa judul di kiri. Posisi awal huruf pertama harus tetap sama.
-3. Pilih **Simulasi izin** ketika kartu sedang bergerak. Nama Claude dan petunjuk `Review in Claude` harus menggantikan rotasi. Tekan **Selesai di Claude** untuk meniru event host yang sudah menerima jawaban. Kedua tombol itu milik alat pratinjau dan tidak memberi keputusan apa pun kepada agen.
-4. Buka panel, pilih salah satu baris agen lalu klik kartu depan. Periksa perbedaan data per agen. Coba pin dan tutup panel. Simulasikan permintaan lain. Sesudah notifikasi selesai, kartu pin kembali.
-5. Pilih Spotify lalu ikon lirik. Bandingkan dengan Lokal lalu ikon yang sama. Coba menonaktifkan sampul di Settings dan lihat kembali pemutar.
+1. Extract the package. Open the HTML in Edge or Chrome. No server, account, internet connection or audio is needed. Move the pointer away from the notch.
+2. Watch the change from Codex → Claude → Antigravity, or press **Agen berikutnya** (Next agent). Check the title on the left. The starting position of its first letter must stay the same.
+3. Choose **Simulasi izin** (Simulate permission) while a card is moving. The name Claude and the hint `Review in Claude` must replace the rotation. Press **Selesai di Claude** (Done in Claude) to imitate a host event that has already received the answer. Both buttons belong to the preview tool and give no decision to the agent.
+4. Open the panel, choose one of the agent rows, then click the front card. Check how the data differs per agent. Try pinning and closing the panel. Simulate another request. After the notification ends, the pinned card returns.
+5. Choose Spotify, then the lyrics icon. Compare it with **Lokal** (Local) and the same icon. Try turning off the cover in Settings and look at the player again.
 
-### Batas prototipe
+### Prototype limits
 
-Pemilih layar di luar notch memindahkan adegan secara langsung, termasuk saat simulasi izin. Pin dan sakelar disimpan di memori sampai halaman dimuat ulang. Tombol putar, timer, tugas dan sakelar memperlihatkan perubahan visual pada contoh. Pemutar, grafik serta jam tidak mengambil data PC. Ikon sebelumnya, berikutnya, volume, skip, reset, sidebar dan file drop hanya ilustrasi. Browser tidak meniru fokus, hit test, fullscreen, DPI Windows, deteksi hover untuk membuka panel atau pegas jendela native. Gunakan klik untuk membuka dan tombol tutup atau Esc untuk kembali. Prototipe menggunakan animasi dua tahap sebagai pendekatan visual.
+The screen picker outside the notch switches scenes directly, including during the permission simulation. Pins and switches are kept in memory until the page is reloaded. The play button, timer, tasks and switches show visual changes on sample data. The player, charts and clock do not read data from the PC. The previous, next, volume, skip, reset, sidebar and file drop icons are illustrations only. The browser does not imitate focus, hit testing, fullscreen, Windows DPI, hover detection for opening the panel or the native window spring. Click to open, and use the close button or Esc to go back. The prototype uses a two-stage animation as a visual approximation.
 
-## 2. Layar yang bisa diedit
+## 2. Editable screens
 
-Impor SVG per layar ke editor vektor seperti Inkscape, Penpot atau Figma. Untuk mengubah teks, pakai editor yang mempertahankan elemen `text`. Beberapa importer mengubah teks menjadi outline. Font acuan adalah Geist untuk teks dan JetBrains Mono untuk jam, persen dan durasi (K44); keduanya ada di `assets/fonts`. Setelah impor periksa kembali lebar teks dan baseline. Board berisi grup `frame-<id>` untuk judul, latar dan layar, serta `screen-<id>` untuk komponen aplikasi. Gambar latar, judul Indonesia dan nomor layar adalah elemen presentasi.
+Import the SVG for each screen into a vector editor such as Inkscape, Penpot or Figma. To change text, use an editor that preserves `text` elements. Some importers turn text into outlines. The reference fonts are Geist for text and JetBrains Mono for clocks, percentages and durations (K44); both are in `assets/fonts`. After importing, check the text widths and baselines again. The board contains `frame-<id>` groups for the title, background and screen, and `screen-<id>` groups for app components. The background image, Indonesian titles and screen numbers are presentation elements.
 
-| SVG individual | Ukuran DIP | Yang ditinjau | Tahap |
+| Individual SVG | Size in DIP | What to review | Stage |
 | --- | --- | --- | --- |
-| [01 Tertutup](design/frames/01-closed.svg) | 600 × 38 | Cover, indikator, judul, jam, agen dengan limitnya, dan cuaca. SVG masih memakai lebar 440 tanpa jam | Sudah ada (K38) |
-| [02 Izin](design/frames/02-notice.svg) | 480 × 72 | Nama host, alias sesi, alat dan lokasi untuk menjawab | v0.1 pasif |
-| [03 Agents](design/frames/03-agents.svg) | 540 × 304 | Pin, satu kartu di depan, dua sesi lain | v0.1 per adapter teruji |
-| [04 Detail Claude](design/frames/04-detail.svg) | 540 × 304 | Token sesi, limit akun, reset dan estimasi hari ini | v0.1 bersyarat |
-| [05 Music](design/frames/05-music.svg) | 540 × 280 | Contoh cover, identitas pemutar, timeline, kontrol | v0.1 |
-| [06 Lirik](design/frames/06-lyrics.svg) | 540 × 280 | Tiga baris, sorot baris aktif, materi lokal | v0.5 |
-| [07 Timer](design/frames/07-timer.svg) | 540 × 262 | Pilihan Focus, Stopwatch dan Timer, angka titik 5 × 7, tombol bulat dengan cincin progres, garis sesi dan pilihan menit. SVG masih memakai tata letak lama | Sudah ada (K28, K31, K38) |
-| [08 Shelf](design/frames/08-shelf.svg) | 540 × 262 | Area lepas file dan penjelasan lokasi asli. Saat terisi: lima item per layar, Clear all dan penanda gulir | Sudah ada (K29) |
-| [09 Tasks](design/frames/09-tasks.svg) | 540 × 282 | Penghitung selesai hari ini dan centang tugas | v1.0 |
-| [10 System](design/frames/10-system.svg) | 540 × 326 | CPU, memori, GPU dan disk seluruh PC sebagai cincin dan grafik berwarna sendiri, lalu jaringan dan lama PC menyala. Ikon tukar menandai kartu yang bisa diklik | Sudah ada (K30) |
-| Weather, tanpa SVG | 540 × 340 | Gradasi warna langit dengan hujan, salju, bintang, kabut atau debu cahaya yang bergerak, gambar kondisi, suhu besar, tiga rincian, enam jam dengan kurva suhu. 7 days memakai batang rentang suhu. Pilihan Today, Tomorrow dan 7 days. Sumber data ada di Settings | Sudah ada (K33, K38) |
-| [11 Settings](design/frames/11-settings.svg) | 560 × 346 | Implementasi native 652 × 552 DIP dengan navigasi Win32, kartu pengaturan, dan pratinjau outline di Display | v0.1, hanya fitur tersedia |
-| [12 Tanpa sesi](design/frames/12-empty.svg) | 540 × 234 | Keadaan terhubung sambil menunggu pekerjaan | v0.1 |
+| [01 Closed](design/frames/01-closed.svg) | 600 × 38 | Cover, indicator, title, clock, agent with its limit, and weather. The SVG still uses a width of 440 without a clock | Already present (K38) |
+| [02 Permission](design/frames/02-notice.svg) | 480 × 72 | Host name, session alias, tool and where to answer | v0.1 passive |
+| [03 Agents](design/frames/03-agents.svg) | 540 × 304 | Pin, one card in front, two other sessions | v0.1 per tested adapter |
+| [04 Claude details](design/frames/04-detail.svg) | 540 × 304 | Session tokens, account limits, reset and today's estimate | v0.1 conditional |
+| [05 Music](design/frames/05-music.svg) | 540 × 280 | Sample cover, player identity, timeline, controls | v0.1 |
+| [06 Lyrics](design/frames/06-lyrics.svg) | 540 × 280 | Three lines, active line highlight, local material | v0.5 |
+| [07 Timer](design/frames/07-timer.svg) | 540 × 262 | Focus, Stopwatch and Timer choices, 5 × 7 dot digits, round buttons with a progress ring, session line and minute choices. The SVG still uses the old layout | Already present (K28, K31, K38) |
+| [08 Shelf](design/frames/08-shelf.svg) | 540 × 262 | File drop area and an explanation of the original location. When filled: five items per screen, Clear all and a scroll marker | Already present (K29) |
+| [09 Tasks](design/frames/09-tasks.svg) | 540 × 282 | Counter of tasks completed today and task checkmarks | v1.0 |
+| [10 System](design/frames/10-system.svg) | 540 × 326 | CPU, memory, GPU and disk of the whole PC as rings and charts in their own colors, then network and PC uptime. A swap icon marks cards that can be clicked | Already present (K30) |
+| Weather, no SVG | 540 × 340 | Sky color gradient with moving rain, snow, stars, fog or light dust, a condition image, large temperature, three details, six hours with a temperature curve. 7 days uses temperature range bars. Today, Tomorrow and 7 days choices. The data source is in Settings | Already present (K33, K38) |
+| [11 Settings](design/frames/11-settings.svg) | 560 × 346 | Native implementation at 652 × 552 DIP with Win32 navigation, settings cards, and an outline preview in Display | v0.1, available features only |
+| [12 No sessions](design/frames/12-empty.svg) | 540 × 234 | Connected state while waiting for work | v0.1 |
 
-## 3. Komponen dan batas ukuran
+## 3. Components and size limits
 
-| Komponen | Spesifikasi | Saat ruang terbatas |
+| Component | Specification | When space is limited |
 | --- | --- | --- |
-| Bentuk | Rata atas, bahu melengkung keluar 10, radius bawah 14 tertutup dan 22 terbuka. Mode pill turun 6 DIP | Kunci titik tengah atas monitor. Jangan pindah antar-monitor tanpa sebab |
-| Notch hingga 600 × 38 | Jam berdiri di antara dua sisi, bukan di tengah layar. Media, timer, atau tanggal/nama proyek di kiri. Di kanan, rata tepi: ikon agen, nama, jendela dan persen berurutan rapat (`Claude 5h 12%`), lalu garis pemisah dan cuaca. Ikon agen 14,5 dengan ring radius 9, yang hanya ada saat agen bekerja. Tanpa sesi, kanan memuat cuaca atau `Idle`. Beberapa sesi memakai tumpukan kartu, dan cuaca tetap di kanannya. Isi dipilih di Settings › Display. Tiap sisi hanya selebar isinya dengan jarak 11 ke garis pemisah (K47). Judul lagu mendapat 130 DIP lalu elipsis, atau pilihan lain di Appearance; lirik selalu 172. Saat isi berganti, jam dan sisi kanan meluncur ke tempat barunya dalam 320 ms bersama tepi | Saat idle: tanggal, jam, lalu suhu atau status, sekitar 264. Minimal 140 × 34 memuat jam dan ring saat agen bekerja. Nama agen hilang lebih dulu jika tidak muat bersama cuaca, karena ikonnya cukup. Judul lagu dipotong |
-| Stack | Tiga lapis maksimum. Kartu 176 × 22 tertutup atau 504 × 82 di panel. Bidang belakang tidak memuat teks | Lebih dari tiga sesi tetap punya daftar langsung. Tampilkan indeks stabil dan total |
-| Panel | Lebar 540, tinggi mengikuti isi sampai 420, padding utama 18. Empat kolom selebar 126 | Gunakan format ringkas dan tooltip. Pada skala teks tinggi, susun ulang 2 × 2 dan izinkan scroll isi |
-| Transport | Cover 22 dan 72, objek utuh tanpa elemen menumpuk, target pointer minimal 28 × 28 | Ikon generik saat thumbnail belum siap. Hilangkan kontrol yang tidak didukung |
-| Tab bawah | Tinggi wadah 36. Agents, Music, Timer, Shelf, Tasks, System, pemisah, Settings | Hanya tab tersedia. Jaga Settings dapat diakses |
-| Izin | Nama layanan dan kebutuhan di baris 1, alias dan alat di baris 2, tindakan di kanan | Tambah tinggi bila perlu. Jangan tampilkan argumen sensitif |
+| Shape | Flat top, shoulders curving outward by 10, bottom radius 14 closed and 22 open. Pill mode sits 6 DIP lower | Lock to the top center point of the monitor. Do not move between monitors without a reason |
+| Notch up to 600 × 38 | The clock stands between the two sides, not at the center of the screen. Media, timer, or date/project name on the left. On the right, edge-aligned: agent icon, name, window and percentage packed in sequence (`Claude 5h 12%`), then a divider and the weather. The agent icon is 14.5 with a ring of radius 9, which exists only while the agent is working. Without sessions, the right side holds the weather or `Idle`. Multiple sessions use a card stack, and the weather stays to its right. Content is chosen in Settings › Display. Each side is only as wide as its content, with a distance of 11 to the divider (K47). The song title gets 130 DIP and then an ellipsis, or another choice in Appearance; lyrics always get 172. When content changes, the clock and the right side glide to their new places within 320 ms together with the edge | When idle: date, clock, then temperature or status, around 264. The minimum of 140 × 34 holds the clock and the ring while an agent is working. The agent name disappears first if it does not fit alongside the weather, because its icon is enough. The song title is truncated |
+| Stack | Three layers maximum. Cards are 176 × 22 closed or 504 × 82 in the panel. The planes behind contain no text | More than three sessions still have a direct list. Show a stable index and the total |
+| Panel | Width 540, height follows the content up to 420, main padding 18. Four columns, each 126 wide | Use compact formats and tooltips. At high text scaling, rearrange to 2 × 2 and allow the content to scroll |
+| Transport | Covers of 22 and 72, whole objects with no overlapping elements, pointer targets of at least 28 × 28 | Generic icon while the thumbnail is not ready. Remove unsupported controls |
+| Bottom tabs | Container height 36. Agents, Music, Timer, Shelf, Tasks, System, divider, Settings | Available tabs only. Keep Settings accessible |
+| Permission | Service name and what it needs on line 1, alias and tool on line 2, action on the right | Add height if needed. Do not show sensitive arguments |
 
-Ukuran pada grid desain memakai DIP. Tampilan live memakai 80% dari grid pada ukuran notch 100%; ukuran bawaan 125% menampilkan grid penuh. DPI Windows tetap diterapkan terpisah. Saat tidak ada pemutar atau sesi aktif, gunakan grid 220 × 32 untuk jam dan status ringkas. Ukur glyph sebelum menetapkan elipsis. Jendela Settings punya fokus, notch tetap pasif. Angka biaya berawalan ≈ hanya ilustrasi estimasi tarif API. Persen berarti terpakai, jumlah tersisa berlabel `left`. Ketika suatu meter tak didukung, gunakan `—` dengan alasan atau hilangkan kolom yang tidak relevan.
+Sizes on the design grid are in DIP. The live display uses 80% of the grid at a notch size of 100%; the default size of 125% shows the full grid. Windows DPI is still applied separately. When there is no active player or session, use the 220 × 32 grid for the clock and a compact status. Measure glyphs before deciding on an ellipsis. The Settings window takes focus, while the notch stays passive. Cost figures prefixed with ≈ only illustrate an estimate at API rates. Percentages mean used, and remaining amounts are labeled `left`. When a meter is not supported, use `—` with a reason or remove the irrelevant column.
 
-## 4. Gaya, status dan aksesibilitas
+## 4. Style, status and accessibility
 
-| Peran | Token atau nilai | Aturan |
+| Role | Token or value | Rule |
 | --- | --- | --- |
-| Latar / kartu / seleksi | `#000000` / `#171719` / `#2B2B2B` | Tanpa blur permukaan desktop. Garis 1 DIP hanya pada pemisah yang perlu |
-| Outline notch | `#77777D` | Garis 1 DIP, mati oleh pengguna bila tidak diperlukan; warna sistem menang saat kontras tinggi |
-| Teks utama / pendukung | `#FFFFFF` / `#A3A3A3` | Isi 12–14, judul 16–20 semibold, angka utama 18–36, angka tabular |
-| Agen | Codex `#89C7FF`, Claude `#FF9F45`, Antigravity `#C29DFF` | Ikon geometris orisinal. Nama aplikasi tetap ditampilkan |
-| Perhatian / gagal | `#FF9F45` atau aksen pilihan (`#5AA9FF`, `#5FD38A`, `#FF7AB2`, `#A78BFA`, `#D8DBE2`) / `#FF5A4F` | Label `Needs you` atau `Failed` tetap terbaca tanpa warna |
-| Musik / timer / shelf | `#FF6B8A` / `#9B7BFF` / `#FFC24B` | Aksen untuk tab aktif dan kontrol terkait |
-| Tasks / sistem | `#5FD38A` / `#4FD1C5` | Grafik disertai angka dan satuan |
+| Background / card / selection | `#000000` / `#171719` / `#2B2B2B` | No desktop surface blur. 1 DIP lines only on dividers that need them |
+| Notch outline | `#77777D` | 1 DIP line, can be turned off by the user when not needed; system colors win in high contrast |
+| Primary / secondary text | `#FFFFFF` / `#A3A3A3` | Body 12–14, titles 16–20 semibold, main figures 18–36, tabular figures |
+| Agents | Codex `#89C7FF`, Claude `#FF9F45`, Antigravity `#C29DFF` | Original geometric icons. The app name is still shown |
+| User-selected accent | `#FF9F45`, `#5AA9FF`, `#5FD38A`, `#FF7AB2`, `#A78BFA`, `#D8DBE2` | Ring, Claude while working, limits that are still safe in the closed notch, reset time, pin and selections in Settings. Never used for warnings |
+| Theme (K56) | black → white of the scale: Graphite `#1C1D21`, Midnight `#0A1330`, Forest `#0A2018`, Plum `#230F2E`, Light `#F6F6F9` → `#15151B` | Every gray moves onto the scale of the theme. Colors with a meaning stay, and Light makes them 24% darker. Glass keeps the black scale and turns dark grays into white washes |
+| Attention / failed | `#FF9F45` / `#FF5A4F` | The `Needs you` or `Failed` label stays readable without color |
+| Music / timer / shelf | `#FF6B8A` / `#9B7BFF` / `#FFC24B` | Accents for the active tab and related controls |
+| Tasks / system | `#5FD38A` / `#4FD1C5` | Charts come with numbers and units |
 
-Urutan tab keyboard mengikuti pembacaan visual. Sediakan nama kontrol, state pin dan sakelar untuk UI Automation, indikator fokus dan jalur yang bisa digunakan dari Settings. Uji kontras teks biasa ≥ 4,5:1 dan kontrol penting ≥ 3:1. Warna sistem mengalahkan palet saat mode kontras tinggi. Hindari pengumuman pembaca layar pada rotasi periodik.
+The keyboard tab order follows the visual reading order. Provide control names and pin and switch states for UI Automation, a focus indicator, and a path that can be used from Settings. Test for contrast of ≥ 4.5:1 on normal text and ≥ 3:1 on important controls. System colors override the palette in high contrast mode. Avoid screen reader announcements on periodic rotation.
 
-## 5. Perilaku kritis untuk implementasi
+## 5. Critical behavior for implementation
 
-- **Prioritas** disembunyikan saat aplikasi dimaksimalkan atau fullscreen kecuali dibuka sementara lewat hover di tengah tepi atas. Saat tersembunyi karena idle atau aplikasi dimaksimalkan, notifikasi membuka notch selama 10 detik sebelum animasi tutup. Fullscreen, termasuk game borderless, tidak dibuka oleh notifikasi. Permintaan tertua mendahului pin, pilihan pengguna, rotasi dan jam. Perubahan visibilitas tidak menolak atau menyetujui permintaan.
-- **Gerak** baca 4 detik penuh, transisi 320 ms. Kartu depan turun, mengecil dan memudar. Tukar urutan saat teks hilang di sekitar 144 ms. Kartu berikutnya naik. Lihat [spesifikasi gerak](docs/ANIMASI-KARTU.md).
-- **Tombol `Limits`** berada di header Agents, 80 × 25 di x 392–472, dan berganti menjadi `Sessions` saat daftar kuota terbuka. Tanpa sesi, daftar kuota tampil sendiri tanpa tombol.
-- **Saat panel terbuka** hentikan rotasi. Kabar masuk berada di atas isi tanpa mengganti halaman pilihan. Gerak bentuk memakai pegas 0,42/0,74 saat membesar dan 0,42/0,88 saat mengecil, berbeda dari gerak kartu. Berakhirnya sumber aktif mengecilkan notch ke lebar isi yang tersisa dengan pegas yang sama. Sebelum disembunyikan, notch menyusut ke bentuk tertutup lalu masuk ke tepi atas. Saat aplikasi mulai menutupi layar, notch bertahan 0,5 detik, lalu maskot 128 × 58 muncul, memejamkan mata, dan notch masuk ke tepi atas 1,6 detik kemudian (K48). Tanpa maskot jedanya 1,2 detik. Notifikasi yang membuka notch di atas aplikasi dimaksimalkan tetap hilang seketika saat masuk fullscreen. Saat muncul lagi, notch tumbuh dari tepi atas dengan pegas membesar. Buka hover 200 ms, tutup setelah keluar 400 ms. Settings memudar masuk sambil naik 22 DIP dalam 260 ms dan memudar keluar dalam 140 ms; isi halaman naik 12 DIP sambil memudar masuk selama 170 ms sebagai satu gambar, supaya semua kontrol bergerak bersamaan. Nonaktifkan gerak otomatis bila Windows meminta pengurangan gerak.
-- **Outline notch** memakai garis 1 DIP `#77777D`, bawaan aktif, dan dapat dimatikan di Display. Renderer menggambar kontur dengan posisi pecahan piksel selama transisi. Region input tetap mengikuti bentuk dan memberi ruang untuk antialiasing tepi. Renderer tidak membaca wallpaper; mode kontras tinggi selalu memakai warna teks sistem.
-- **Saat sumber terputus** hapus tindakan lama, tunjukkan `Check host` untuk permintaan tak terkonfirmasi. Bedakan `Not connected` dari `No active sessions`. Status tanpa meter tetap berguna.
-- **Kontrol musik** menempatkan ikon dan slider volume sebelum Shuffle, sejajar dengan transport dan Lyrics. Slider muncul saat hover dan tetap tampil saat diseret hingga 0% atau 100%. Panel menyisakan ruang baris hanya saat lirik tersedia; offset diatur di Settings → Music. Lirik tersinkron kembali mengikuti baris aktif 5 detik setelah scroll terakhir. Lirik tanpa timestamp tidak otomatis bergeser.
-- **Saat musik berganti** kosongkan sampul, lirik dan progres lama. Abaikan hasil asinkron dari generasi sebelumnya. Jangan mencari pengganti cover di internet. [Rincian media](docs/MUSIK-DAN-LIRIK.md).
+- **Priority**: the notch is hidden while an app is maximized or fullscreen unless it is opened temporarily by hovering at the middle of the top edge. When hidden because of idling or a maximized app, a notification opens the notch for 10 seconds before the closing animation. Fullscreen, including borderless games, is not opened by notifications. The oldest request comes before the pin, the user's choice, rotation and the clock. Visibility changes neither reject nor approve a request.
+- **Motion** gives a full 4 seconds of reading, then a 320 ms transition. The front card moves down, shrinks and fades. Swap the order when the text disappears at around 144 ms. The next card rises. See the [motion specification](docs/ANIMASI-KARTU.md).
+- **The `Limits` button** is in the Agents header, 80 × 25 at x 392–472, and changes to `Sessions` while the quota list is open. Without sessions, the quota list appears on its own without the button.
+- **The mascot** (K57) shows one mood at a time and always stays inside the notch. It moves at up to 30 frames per second while a panel or banner is open and stands still in the closed notch. Its own colors do not follow the theme.
+- **While the panel is open**, stop the rotation. Incoming notices sit above the content without changing the selected page. Shape motion uses a spring of 0.42/0.74 when growing and 0.42/0.88 when shrinking, which differs from the card motion. When an active source ends, the notch shrinks to the width of the remaining content with the same spring. Before being hidden, the notch shrinks to its closed shape and then slides into the top edge. When an app starts to cover the screen, the notch stays for 0.5 seconds, then the 128 × 58 mascot appears, closes its eyes, and the notch slides into the top edge 1.6 seconds later (K48). Without the mascot the delay is 1.2 seconds. A notification that opened the notch above a maximized app still disappears instantly on entering fullscreen. When it appears again, the notch grows from the top edge with the growing spring. Hover opens after 200 ms, and it closes 400 ms after leaving. Settings fades in while rising 22 DIP within 260 ms and fades out within 140 ms; page content rises 12 DIP while fading in over 170 ms as a single image, so that all controls move together. Turn off motion automatically when Windows asks for reduced motion.
+- **The notch outline** uses a 1 DIP `#77777D` line, is on by default, and can be turned off in Display. The renderer draws the contour at fractional pixel positions during transitions. The input region still follows the shape and leaves room for edge antialiasing. The renderer does not read the wallpaper; high contrast mode always uses the system text color.
+- **When a source disconnects**, remove old actions and show `Check host` for unconfirmed requests. Distinguish `Not connected` from `No active sessions`. A status without a meter is still useful.
+- **Music controls** place the volume icon and slider before Shuffle, in line with the transport and Lyrics. The slider appears on hover and stays visible while being dragged down to 0% or up to 100%. The panel reserves line space only when lyrics are available; the offset is set in Settings → Music. Synced lyrics go back to following the active line 5 seconds after the last scroll. Lyrics without timestamps do not scroll automatically.
+- **When the music changes**, clear the old cover, lyrics and progress. Ignore asynchronous results from the previous generation. Do not search the internet for a replacement cover. [Media details](docs/MUSIK-DAN-LIRIK.md).
 
-## 6. Uji sebelum menyetujui desain
+## 6. Tests before approving the design
 
-Jalankan [skenario sintetis](fixtures/scenarios.json) dan [X01–X12](docs/PENGUJIAN.md). Uji 100, 125 dan 150%, monitor 60, 100 dan 165 Hz, 0/1/3/10 sesi, judul panjang, klik di tengah transisi, dua permintaan bersamaan dan cover rusak. Posisi media selama 20 rotasi harus bergeser 0 DIP akibat pergantian agen. Pastikan tidak ada animasi sisa saat diam. Gunakan [protokol performa](docs/PERFORMA.md) hanya pada build Windows.
+Run the [synthetic scenarios](fixtures/scenarios.json) and [X01–X12](docs/PENGUJIAN.md). Test 100, 125 and 150%, 60, 100 and 165 Hz monitors, 0/1/3/10 sessions, long titles, clicks in the middle of a transition, two simultaneous requests and a corrupt cover. Over 20 rotations, the media position must shift by 0 DIP as a result of agent changes. Make sure no animation is left running at rest. Use the [performance protocol](docs/PERFORMA.md) only on Windows builds.

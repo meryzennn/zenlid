@@ -23,6 +23,8 @@ mod render;
 #[cfg(windows)]
 mod runtime;
 #[cfg(windows)]
+mod sqlite;
+#[cfg(windows)]
 mod system;
 #[cfg(windows)]
 mod transcripts;

@@ -247,7 +247,7 @@ impl Renderer {
         let track = if self.contrast.is_some() { 1.0 } else { width };
         // SAFETY: The current batch, brush and geometry belong to this context's factory.
         unsafe {
-            self.brush.SetColor(&color(self.ink(TRACK)));
+            self.brush.SetColor(&self.paint(self.ink(TRACK), 1.0));
             self.target.DrawEllipse(&circle, &self.brush, track, None);
             self.brush.SetColor(&color(
                 self.contrast.map_or(self.tone(ink), |c| c.selection),

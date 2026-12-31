@@ -137,5 +137,5 @@ An installed copy looks for updates in the [GitHub releases](https://github.com/
 
 The renderer uses Direct2D, DirectWrite, and DirectComposition. The app is designed to redraw on changes and stop presenting frames when idle. The idle targets of 15 MB or less and under 0.1% CPU, along with smooth animation at 165 Hz, still require measurement.
 
-See the [product specification](../PRD-Zenlid.md), [architecture](ARSITEKTUR.md), [roadmap](ROADMAP.md), [Phase 0 plan](FASE-0.md), and [contributor instructions](../AGENTS.md). Most project documents are in Indonesian.
+See the [product specification](../PRD-Zenlid.md), [architecture](ARSITEKTUR.md), [roadmap](ROADMAP.md), [Phase 0 plan](FASE-0.md), and [contributor instructions](../AGENTS.md).
 

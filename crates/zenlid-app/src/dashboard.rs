@@ -4,7 +4,7 @@ use crate::{
     files::{Inspect, Look},
     media::{MediaCommand, MediaSnapshot},
     quota::{QuotaCommand, QuotaUpdate},
-    render::Page,
+    render::{Mood, Page, STOPS, tour_label},
     runtime::{Change, Command, Diagnostics, Runtime, unix_ms, unix_now},
     transcripts::UsageSnapshot,
     weather::Report,
@@ -19,19 +19,23 @@ use std::{
 use zenlid_core::{
     CARD_TRANSITION_MS, ClaudeRow, ClaudeSessions, ClaudeSnapshot, ClaudeStatus, LimitAlertKind,
     LimitWindow, Meter, NotchMode, Notice, NoticeQueue, SessionNotice,
-    accounts::{provider_host, same_account},
+    accounts::{Tokens, provider_host, same_account},
     agents::{Host, Links},
     card_frame,
     chime::Tone,
     config::{Config, LYRICS_OFFSET_LIMIT_MS},
     lyrics::{self, Lyrics, Track},
     pomodoro::Phase,
+    prayer,
     shelf::Shelf,
     system::{Part, System},
+    theme::Theme,
     timer::{Alarm, FOCUS_PRESETS, Mode, PRESETS, Timer},
+    todo::{Field, Task, Todo},
+    tokens::Totals,
     weather::Forecast,
 };
-use zenlid_hook::pipe::LiveEvent;
+use zenlid_hook::{pipe::LiveEvent, sound};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -42,8 +46,9 @@ pub enum Action {
     Detail(bool),
     /// Show the limits of every agent, or go back to the sessions.
     Limits(bool),
-    /// What Claude Code used today, whichever session runs.
-    Usage,
+    /// What an agent used on this PC, whichever session runs. Agents with several groups of
+    /// limits have one entry each.
+    Usage(Host, usize),
     Banner(u64),
     Pin(u64),
     Select(u64),
@@ -62,7 +67,35 @@ pub enum Action {
     /// Show another GPU or drive.
     Gauge(Part),
     Span(Span),
+    Tour(Tour),
+    Todo(TodoAction),
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TodoAction {
+    /// Click into the line for a new task.
+    Write,
+    /// The plus beside that line.
+    Add,
+    Toggle(u64),
+    Remove(u64),
+    /// Remove everything that is finished.
+    Clear,
+}
+/// The buttons of the tour for new users.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Tour {
+    Close,
+    Back,
+    Next,
+    /// Open the page of Settings that belongs to a stop.
+    Link,
+}
+pub const TOUR_BUTTONS: [(Tour, [f32; 4]); 4] = [
+    (Tour::Close, [20.0, 200.0, 80.0, 230.0]),
+    (Tour::Back, [366.0, 200.0, 426.0, 230.0]),
+    (Tour::Next, [430.0, 200.0, 520.0, 230.0]),
+    (Tour::Link, [218.0, 151.0, 366.0, 179.0]),
+];
 /// Which part of the forecast the Weather page shows.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum Span {
@@ -162,6 +195,10 @@ const EXPANDED_LYRIC_ROW: f32 = 15.0;
 const CLOSED_COLUMNS: usize = 25;
 /// Seconds after which a temperature is too old for the closed notch.
 const WEATHER_CLOSED_AGE: i64 = 3 * 3600;
+/// How long a prayer that has started is still news, in seconds.
+const PRAYER_PATIENCE: i64 = 5 * 60;
+/// How long the mascot stays with a prayer that has started, in seconds.
+const PRAYER_NEWS: i64 = 10 * 60;
 /// Shelf items that fit side by side.
 pub const TILES: usize = 5;
 /// Bounds of a visible shelf item.
@@ -169,14 +206,45 @@ pub fn tile(index: usize) -> [f32; 4] {
     let left = 32.0 + 96.0 * index as f32;
     [left, 57.0, left + 92.0, 163.0]
 }
+/// The line for a new task, and the place of the first task below it.
+pub const DRAFT: [f32; 4] = [19.0, 49.0, 375.0, 83.0];
+pub const TODO_TOP: f32 = 90.0;
+pub const TODO_ROW: f32 = 36.0;
+pub const TODO_ROWS: usize = 5;
+pub const TODO_CLEAR: [f32; 4] = [395.0, 238.0, 511.0, 264.0];
+const GLIDE: f32 = 0.38;
+/// A finished task shows its line before it moves down.
+const LINGER: Duration = Duration::from_millis(520);
+
+/// How the rows of the to-do list get to their places.
+#[derive(Default)]
+pub struct Flow {
+    /// Where each row was when the list changed.
+    was: HashMap<u64, f32>,
+    since: Option<Instant>,
+    /// The task that was finished or opened again.
+    pub marked: Option<(u64, Instant)>,
+    /// The removed task, and where it was.
+    pub gone: Option<(Task, f32, Instant)>,
+    /// Every task became finished.
+    pub cheer: Option<Instant>,
+    /// The finished part of the ring before the last change.
+    pub part: f32,
+}
+
 /// Bounds of a card on the System page.
-pub fn gauge(index: usize) -> [f32; 4] {
+pub fn gauge(index: usize, count: usize) -> [f32; 4] {
     let left = 19.0 + 255.0 * (index % 2) as f32;
     let top = 49.0 + 86.0 * (index / 2) as f32;
-    [left, top, left + 247.0, top + 78.0]
+    // The last one of an odd number has the row for itself.
+    let alone = index % 2 == 0 && index + 1 == count;
+    [
+        left,
+        top,
+        if alone { 521.0 } else { left + 247.0 },
+        top + 78.0,
+    ]
 }
-/// Bounds of the strip with the network on the System page.
-pub const NETWORK: [f32; 4] = [19.0, 221.0, 521.0, 265.0];
 /// Vertical center of the cover and of the buttons beside the title.
 pub const ASIDE_Y: f32 = 85.0;
 /// Vertical center shared by the volume slider, transport, and lyrics button.
@@ -201,13 +269,12 @@ const REFRESH_PATIENCE: Duration = Duration::from_secs(120);
 pub const BANNER: f32 = 40.0;
 pub const SLIDE: Duration = Duration::from_millis(200);
 const ENTER: Duration = Duration::from_millis(260);
-/// Between two frames of a moving picture.
-const SCENE: Duration = Duration::from_millis(33);
 /// About as long as the edges of the notch need.
 const FIT: Duration = Duration::from_millis(320);
 /// The header, the page and the navigation arrive one after the other.
 const STAGGER: Duration = Duration::from_millis(55);
 const FADE: Duration = Duration::from_millis(180);
+const COLORS: Duration = Duration::from_millis(420);
 const TURN: Duration = Duration::from_millis(CARD_TRANSITION_MS);
 const HOVER: Duration = Duration::from_millis(120);
 const LINE: Duration = Duration::from_millis(250);
@@ -230,6 +297,8 @@ pub struct Effects {
     line: Option<Instant>,
     banner: Option<Instant>,
     fit: Option<Instant>,
+    /// The colors change from one theme to another.
+    colors: Option<Instant>,
     hot: Option<Action>,
     heating: Option<Instant>,
     /// Whether the pointer is at the navigation, and since when.
@@ -293,6 +362,7 @@ impl Effects {
             self.line,
             self.banner,
             self.fit,
+            self.colors,
             self.heating,
             self.near_at,
             self.cooling.map(|(_, at)| at),
@@ -309,6 +379,7 @@ impl Effects {
             (&mut self.line, LINE),
             (&mut self.banner, SLIDE),
             (&mut self.fit, FIT),
+            (&mut self.colors, COLORS),
             (&mut self.heating, HOVER),
             (&mut self.near_at, FADE),
         ] {
@@ -340,6 +411,10 @@ impl Effects {
     pub fn bar(&self, now: Instant) -> f32 {
         let t = eased(self.near_at, FADE, now);
         if self.near { t } else { 1.0 - t }
+    }
+    /// How far the new colors have replaced the old ones.
+    pub fn colors(&self, now: Instant) -> f32 {
+        eased(self.colors, COLORS, now)
     }
     pub fn view(&self, now: Instant) -> f32 {
         eased(self.view, SLIDE, now)
@@ -454,8 +529,18 @@ pub struct Dashboard {
     pub paused: Option<Instant>,
     pub timer: Timer,
     timer_tick: Option<Instant>,
+    /// When the next prayer is due, and until when all of them were announced.
+    prayer_tick: Option<Instant>,
+    prayed: Option<i64>,
     timer_sleep: TimerSleep,
     pub shelf: Shelf,
+    pub todo: Todo,
+    pub todo_offset: usize,
+    /// A task that is being typed. It stays when the keyboard goes elsewhere.
+    pub draft: Field,
+    /// Since the last key, while the notch has the keyboard for the draft.
+    pub typing: Option<Instant>,
+    pub flow: Flow,
     pub shelf_offset: usize,
     pub looks: HashMap<u64, Look>,
     /// Items dragged out as a move. They leave the shelf once their file is gone.
@@ -471,20 +556,28 @@ pub struct Dashboard {
     /// The installer of a new version, until there is a quiet moment for it.
     update: Option<PathBuf>,
     pub span: Span,
-    /// Since when a page with a moving picture is open, and when its next frame is due.
-    scene: Option<(Instant, Instant)>,
+    /// The stop of the tour for new users, and since when it is shown.
+    pub tour: Option<(usize, Instant)>,
+    /// The stop that slides out of the way.
+    pub toured: Option<usize>,
+    /// Nothing moves on its own while power is saved.
+    pub saving: bool,
+    /// A page with a moving picture, and since when one is open.
+    scene: Option<(Page, Instant)>,
     pub slide: Option<(Page, Instant)>,
     pub rotation: Option<(u64, Instant)>,
     pub readable: Option<u64>,
     /// Show usage instead of the list when there are several sessions.
     detail: bool,
-    /// Show what Claude Code used on this PC, without a session.
-    account: bool,
+    /// Show what one agent used, without a session. The place is the one in `accounts`.
+    account: Option<(Host, usize)>,
     /// Show the limits of every agent instead of the sessions.
     all_limits: bool,
     /// When the person asked for new limits that have not arrived yet.
     refreshing: Option<Instant>,
     pub fx: Effects,
+    /// The theme and the accent before the last change.
+    pub worn: (Theme, u32),
     queue: NoticeQueue,
     diagnostics: Diagnostics,
     selection: (Option<u64>, Option<i64>),
@@ -502,13 +595,8 @@ pub struct LimitRow<'a> {
     /// What sets it apart from other rows with this name, or empty.
     pub label: &'a str,
     pub meters: &'a [Meter],
-}
-
-impl LimitRow<'_> {
-    /// Only the account of Claude Code itself has more to show.
-    pub fn opens_usage(&self) -> bool {
-        self.host == Host::Claude && self.label.is_empty()
-    }
+    /// The page with more about it. An account that only Oh My Pi knows has none.
+    pub usage: Option<Action>,
 }
 
 fn enabled(config: &Config, notice: &Notice) -> bool {
@@ -520,6 +608,7 @@ fn enabled(config: &Config, notice: &Notice) -> bool {
         Notice::Limit(a) if a.kind == LimitAlertKind::Reset => n.reset,
         Notice::Limit(_) => n.limit,
         Notice::Timer(_) => config.timer.enabled,
+        Notice::Prayer(_) => config.prayer.alerts,
     }
 }
 
@@ -590,6 +679,8 @@ impl Dashboard {
             Page::Shelf => self.config.shelf.enabled,
             Page::System => self.config.system.enabled,
             Page::Weather => self.config.weather.enabled,
+            Page::Prayer => self.config.prayer.enabled,
+            Page::Tasks => self.config.tasks.enabled,
         };
         on && !self.config.tabs.hidden.iter().any(|s| s == page.id())
     }
@@ -602,6 +693,8 @@ impl Dashboard {
             Page::Shelf,
             Page::System,
             Page::Weather,
+            Page::Prayer,
+            Page::Tasks,
         ];
         pages.sort_by_key(|p| {
             order
@@ -697,24 +790,162 @@ impl Dashboard {
             .as_ref()
             .filter(|f| self.config.weather.show_closed && now - f.at < WEATHER_CLOSED_AGE)
     }
-    /// Keeps the picture on the Weather and System pages moving while one of them is open.
+    /// Whether a prayer has just started.
+    pub fn praying(&self, unix: i64) -> bool {
+        self.page_enabled(Page::Prayer)
+            && self
+                .prayers(unix)
+                .is_some_and(|(now, _)| now.current.is_some() && unix - now.since < PRAYER_NEWS)
+    }
+    /// Keeps the picture of a page and the mascot in its header moving while it is open.
     pub fn play(&mut self, now: Instant, open: Option<Page>) {
-        self.scene = open.filter(|_| self.fx.enabled).map(|page| {
-            let start = self.scene.map_or(now, |(start, _)| start);
-            // Graphs move slowly, and the page that measures the PC should not load it.
-            let frames = if page == Page::System { 2 } else { 1 };
-            (start, now + frames * SCENE)
+        let moves = self.fx.enabled && !self.saving;
+        if open == Some(Page::Tasks) && self.scene.is_none_or(|(page, _)| page != Page::Tasks) {
+            self.todo_sweep();
+        }
+        self.scene = open.filter(|_| moves).map(|page| {
+            // Every page begins its picture when it opens.
+            let same = self.scene.filter(|(shown, _)| *shown == page);
+            let start = same.map_or(now, |(_, start)| start);
+            (page, start)
         });
+    }
+    /// Frames per second for the picture of the open page and the mascot in its header.
+    pub fn scene_fps(&self) -> Option<u32> {
+        let (page, _) = self.scene?;
+        Some(match page {
+            _ if self.tour.is_some() => 60,
+            Page::System | Page::Weather | Page::Prayer | Page::Tasks => 60,
+            _ if Mood::of(self, unix_now()).moves() => 30,
+            // Enough for a blink.
+            _ => 10,
+        })
+    }
+    /// Where a row is now, in DIP. It glides after a change.
+    pub fn todo_place(&self, index: usize, id: u64, now: Instant) -> f32 {
+        let goal = TODO_TOP + TODO_ROW * (index as f32 - self.todo_offset as f32);
+        let (Some(since), Some(was)) = (self.flow.since, self.flow.was.get(&id)) else {
+            return goal;
+        };
+        if self.scene.is_none() {
+            return goal;
+        }
+        let t = now.saturating_duration_since(since).as_secs_f32() / GLIDE;
+        goal + (was - goal) * (1.0 - t.min(1.0)).powi(3)
+    }
+    /// The finished part of all tasks, for the ring.
+    pub fn todo_part(&self) -> f32 {
+        let count = self.todo.tasks().len();
+        let done = count - self.todo.open();
+        done as f32 / count.max(1) as f32
+    }
+    /// How far the ring has come from its last value to the new one.
+    pub fn todo_ring(&self, now: Instant) -> f32 {
+        let goal = self.todo_part();
+        let (Some(since), true) = (self.flow.since, self.scene.is_some()) else {
+            return goal;
+        };
+        let t = now.saturating_duration_since(since).as_secs_f32() / (2.0 * GLIDE);
+        goal + (self.flow.part - goal) * (1.0 - t.min(1.0)).powi(3)
+    }
+    /// Remembers the places before a change that starts to move after `wait`.
+    fn todo_hold(&mut self, now: Instant, wait: Duration) {
+        let tasks = self.todo.tasks().iter().enumerate();
+        let was = tasks.map(|(index, task)| (task.id, self.todo_place(index, task.id, now)));
+        self.flow.was = was.collect();
+        self.flow.part = self.todo_ring(now);
+        self.flow.since = Some(now + wait);
+    }
+    fn todo_changed(&mut self) {
+        self.todo_scroll(0);
+        self.send(Command::SaveTodo(self.todo.clone()));
+    }
+    pub fn todo_scroll(&mut self, steps: i32) {
+        let last = self.todo.tasks().len().saturating_sub(TODO_ROWS);
+        let next = self.todo_offset.saturating_add_signed(steps as isize);
+        self.todo_offset = next.min(last);
+    }
+    pub fn todo_wheel(&mut self, steps: i32, now: Instant) {
+        self.todo_hold(now, Duration::ZERO);
+        self.todo_scroll(steps);
+    }
+    pub fn todo_control(&mut self, action: TodoAction, now: Instant) {
+        match action {
+            TodoAction::Write => {}
+            TodoAction::Add => {
+                self.todo_hold(now, Duration::ZERO);
+                if let Some(id) = self.todo.add(&self.draft.text()) {
+                    // It drops out of the line in which it was typed.
+                    self.flow.was.insert(id, DRAFT[1]);
+                    self.flow.marked = None;
+                    self.todo_offset = 0;
+                    self.draft.clear();
+                    self.todo_changed();
+                }
+            }
+            TodoAction::Toggle(id) => {
+                self.todo_hold(now, LINGER);
+                if let Some(done) = self.todo.toggle(id, unix_now()) {
+                    self.flow.marked = Some((id, now));
+                    self.flow.cheer = (done && self.todo.open() == 0).then_some(now);
+                    self.todo_changed();
+                }
+            }
+            TodoAction::Remove(id) => {
+                self.todo_hold(now, Duration::ZERO);
+                if let Some(task) = self.todo.remove(id) {
+                    let place = self.flow.was.get(&id).copied().unwrap_or(TODO_TOP);
+                    self.flow.gone = Some((task, place, now));
+                    self.todo_changed();
+                }
+            }
+            TodoAction::Clear => {
+                self.todo_hold(now, Duration::ZERO);
+                if self.todo.forget(i64::MAX) {
+                    self.todo_changed();
+                }
+            }
+        }
+    }
+    /// Finished tasks stay for the rest of their day.
+    fn todo_sweep(&mut self) {
+        let now = unix_now();
+        let offset = clock::offset(now);
+        let today = (now + offset).div_euclid(86_400) * 86_400 - offset;
+        if self.todo.forget(today) {
+            self.flow = Flow::default();
+            self.todo_changed();
+        }
+    }
+    /// Starts the tour, goes through it, or ends it.
+    pub fn show_tour(&mut self, step: i32, now: Instant) {
+        let Some((stop, _)) = self.tour else {
+            (self.tour, self.toured) = (Some((0, now)), None);
+            return;
+        };
+        let next = stop.saturating_add_signed(step as isize);
+        if next < STOPS.len() {
+            if next != stop {
+                self.toured = Some(stop);
+                self.tour = Some((next, now));
+            }
+        } else {
+            self.end_tour();
+        }
+    }
+    pub fn end_tour(&mut self) {
+        self.tour = None;
+        self.send(Command::Toured);
     }
     /// Seconds since the page opened. A still picture shows a moment in the middle.
     pub fn scene(&self, now: Instant) -> f32 {
-        self.scene.map_or(3.3, |(start, _)| {
+        self.scene.map_or(3.3, |(_, start)| {
             now.saturating_duration_since(start).as_secs_f32()
         })
     }
     /// The part of the second since the last reading, for graphs that glide.
     pub fn since_sample(&self, now: Instant) -> f32 {
-        let since = self.sampled.filter(|_| self.fx.enabled);
+        let since = self.sampled.filter(|_| self.fx.enabled && !self.saving);
         since.map_or(1.0, |at| {
             now.saturating_duration_since(at).as_secs_f32().min(1.0)
         })
@@ -792,8 +1023,60 @@ impl Dashboard {
     pub(crate) fn resume_from_sleep(&mut self) {
         self.timer_sleep = TimerSleep::Resumed;
     }
-    pub fn timer_deadline(&self) -> Option<Instant> {
-        self.timer_tick
+    /// What still has to be heard while the notch is hidden.
+    pub fn alarm_deadline(&self) -> Option<Instant> {
+        self.timer_tick.into_iter().chain(self.prayer_tick).min()
+    }
+    /// The place of the prayer times, with its name.
+    pub fn prayer_place(&self) -> Option<(&str, f64, f64)> {
+        let prayer = &self.config.prayer;
+        let weather = &self.config.weather;
+        if !prayer.use_weather_location {
+            return Some((prayer.city.as_deref()?, prayer.lat?, prayer.lon?));
+        }
+        if weather.location_mode == "auto" {
+            let forecast = self.weather.as_ref()?;
+            return Some((weather.place(), forecast.latitude, forecast.longitude));
+        }
+        Some((weather.place(), weather.lat?, weather.lon?))
+    }
+    /// The prayer of a moment and the six times of its day.
+    pub fn prayers(&self, unix: i64) -> Option<(prayer::Now, [i64; 6])> {
+        let (_, latitude, longitude) = self.prayer_place()?;
+        let config = &self.config.prayer;
+        let method = prayer::method_at(latitude, longitude);
+        let offset = clock::offset(unix);
+        let day = (unix + offset).div_euclid(86_400);
+        let now = prayer::now(unix, offset, latitude, longitude, method, config.hanafi)?;
+        let times = prayer::times(day, offset, latitude, longitude, method, config.hanafi)?;
+        Some((now, times))
+    }
+    /// Announces what has become due, and finds out when to look again.
+    fn pray(&mut self, now: Instant, unix: i64) {
+        self.queue.retain(|n| {
+            !matches!(n, Notice::Prayer(call) if unix - call.at > PRAYER_PATIENCE || (call.soon && unix >= call.at))
+        });
+        self.prayer_tick = None;
+        if !self.page_enabled(Page::Prayer) || !self.config.prayer.alerts {
+            self.prayed = None;
+            return;
+        }
+        // Nothing is announced for the time before this start, and nothing old after a sleep.
+        let after = self
+            .prayed
+            .map_or(unix, |at| at.max(unix - PRAYER_PATIENCE));
+        let remind = i64::from(self.config.prayer.remind_minutes) * 60;
+        let next = |unix| self.prayers(unix).map(|(now, _)| now);
+        let (calls, again) = prayer::calls((after.min(unix), unix), remind, next);
+        self.prayed = Some(unix);
+        // The clock of the PC can change, so nobody sleeps through a whole night here.
+        let wait = again.map(|at| (at - unix).clamp(1, 900) as u64);
+        self.prayer_tick = wait.map(|seconds| now + Duration::from_secs(seconds));
+        // After a pause only the newest one still matters.
+        if let Some(call) = calls.last() {
+            self.queue.retain(|n| !matches!(n, Notice::Prayer(_)));
+            self.notify(Notice::Prayer(*call), false);
+        }
     }
     pub fn page(&self, page: Page) -> Page {
         if self.page_enabled(page) {
@@ -853,7 +1136,38 @@ impl Dashboard {
         (self.quiet() && minutes != 0).then(|| Duration::from_secs(u64::from(minutes) * 60))
     }
 
+    /// The cards of the System page that the person wants to see.
+    pub fn parts(&self) -> impl Iterator<Item = Part> {
+        let config = &self.config.system;
+        self.system.parts().filter(|part| config.shows(*part))
+    }
+    /// Bounds of the strip with the network, below that many cards.
+    pub fn strip(&self, cards: usize) -> Option<[f32; 4]> {
+        let top = 49.0 + 86.0 * cards.div_ceil(2) as f32;
+        let config = &self.config.system;
+        (config.network || config.uptime).then_some([19.0, top, 521.0, top + 44.0])
+    }
+    fn system_height(&self) -> f32 {
+        // Until the first reading, every part counts that may come.
+        let cards = match self.parts().count() {
+            0 => {
+                let all = [Part::Cpu, Part::Memory, Part::Gpu, Part::Disk];
+                let wanted = all.iter().filter(|part| self.config.system.shows(**part));
+                wanted.count()
+            }
+            cards => cards,
+        };
+        let bottom = match self.strip(cards) {
+            Some([.., bottom]) => bottom,
+            None => 41.0 + 86.0 * cards.div_ceil(2) as f32,
+        };
+        (bottom + 61.0).max(234.0)
+    }
+
     pub fn panel(&self, page: Page) -> NotchMode {
+        if self.tour.is_some() {
+            return NotchMode::Panel(244);
+        }
         if !self.page_enabled(page) {
             return NotchMode::ExpandedEmpty;
         }
@@ -867,7 +1181,9 @@ impl Dashboard {
             Page::Agents => 218.0 + self.visible_rows() as f32 * ROW,
             Page::Weather if self.weather.is_some() => 340.0,
             Page::Timer | Page::Shelf | Page::Weather => 262.0,
-            Page::System => 326.0,
+            Page::Prayer => 344.0,
+            Page::Tasks => 332.0,
+            Page::System => self.system_height(),
             Page::Music if self.audio.app.is_empty() => 234.0,
             Page::Music
                 if self.config.audio.online_lyrics
@@ -926,6 +1242,9 @@ impl Dashboard {
                 self.timer_control(TimerControl::Toggle);
             }
             Some(Page::Timer)
+        } else if let Notice::Prayer(_) = notice {
+            sound::stop();
+            Some(Page::Prayer)
         } else {
             Some(Page::Agents)
         }
@@ -950,7 +1269,7 @@ impl Dashboard {
     /// The limits of all agents take the page without a session, or when asked for.
     pub fn overview(&self) -> bool {
         !self.detail
-            && !self.account
+            && self.account.is_none()
             && if self.rows.is_empty() {
                 !self.accounts.is_empty()
             } else {
@@ -974,7 +1293,7 @@ impl Dashboard {
         if self.all_limits != all {
             self.all_limits = all;
             self.detail = false;
-            self.account = false;
+            self.account = None;
             self.offset = 0;
             self.fx.view = self.fx.begin(now);
         }
@@ -990,22 +1309,24 @@ impl Dashboard {
         };
         for host in [Host::Claude, Host::Codex, Host::Antigravity] {
             let first = rows.len();
-            let own = |label, meters| LimitRow {
+            let own = |label, meters, index| LimitRow {
                 host,
                 name: host.name(),
                 label,
                 meters,
+                usage: Some(Action::Usage(host, index)),
             };
             if host == Host::Claude {
                 if self.links.claude || !self.limits.meters.is_empty() {
-                    rows.push(own("", &self.limits.meters));
+                    rows.push(own("", &self.limits.meters, 0));
                 }
             } else {
-                let native = self.accounts.iter().filter(|a| a.host == host);
-                rows.extend(native.map(|a| own(&a.label, &a.meters)));
+                let native = self.accounts.iter().enumerate();
+                let native = native.filter(|(_, a)| a.host == host);
+                rows.extend(native.map(|(index, a)| own(&a.label, &a.meters, index)));
                 // Without numbers it says so, instead of missing without a reason.
                 if rows.len() == first && self.links.has(host) {
-                    rows.push(own("", &[]));
+                    rows.push(own("", &[], 0));
                 }
             }
             let native = rows.len();
@@ -1014,7 +1335,8 @@ impl Dashboard {
                 if !shown.iter().any(|row| same_account(row.meters, &a.meters)) {
                     rows.push(LimitRow {
                         name: host.short(),
-                        ..own(&a.label, &a.meters)
+                        usage: None,
+                        ..own(&a.label, &a.meters, 0)
                     });
                 }
             }
@@ -1024,16 +1346,19 @@ impl Dashboard {
             name: &a.provider,
             label: &a.label,
             meters: &a.meters,
+            usage: None,
         }));
         rows
     }
     /// Whether the usage has a list to go back to.
     pub fn returns(&self) -> bool {
-        self.account || self.rows.len() > 1 || (self.rows.is_empty() && !self.accounts.is_empty())
+        self.account.is_some()
+            || self.rows.len() > 1
+            || (self.rows.is_empty() && !self.accounts.is_empty())
     }
     /// A list of one session would only repeat the header of its usage.
     pub fn showing_detail(&self) -> bool {
-        self.detail || self.account || self.rows.len() < 2
+        self.detail || self.account.is_some() || self.rows.len() < 2
     }
     pub fn show_span(&mut self, span: Span, now: Instant) {
         if self.span != span {
@@ -1042,9 +1367,9 @@ impl Dashboard {
         }
     }
     pub fn show_detail(&mut self, detail: bool, now: Instant) {
-        if self.detail != detail || self.account {
+        if self.detail != detail || self.account.is_some() {
             self.detail = detail;
-            self.account = false;
+            self.account = None;
             self.fx.view = self.fx.begin(now);
         }
     }
@@ -1364,16 +1689,51 @@ impl Dashboard {
     pub fn others(&self) -> impl Iterator<Item = &ClaudeRow> {
         self.rows.iter().filter(|r| Some(r.number) != self.front)
     }
-    /// Another agent than Claude Code, which has limits but no usage to show.
+    /// An agent that has limits but does not tell what it used.
     pub fn plain_detail(&self) -> bool {
-        self.showing_detail() && self.detail_row().is_some_and(|r| r.host != Host::Claude)
+        let known = [Host::Claude, Host::Codex, Host::Antigravity];
+        self.showing_detail() && !known.contains(&self.detail_host())
+    }
+    /// The agent whose usage the page shows.
+    pub fn detail_host(&self) -> Host {
+        match self.account {
+            Some((host, _)) => host,
+            None => self.detail_row().map_or(Host::Claude, |r| r.host),
+        }
+    }
+    /// The limits on the usage page, and what sets them apart from others of the same agent.
+    pub fn detail_limits(&self) -> (&str, &[Meter]) {
+        match self.account {
+            Some((host, index)) if host != Host::Claude => self
+                .accounts
+                .get(index)
+                .filter(|a| a.host == host)
+                .map_or(("", &[]), |a| (&a.label, &a.meters)),
+            _ => match self.detail_row() {
+                Some(row) => ("", self.meters(row)),
+                None => ("", &self.limits.meters),
+            },
+        }
+    }
+    /// What an agent other than Claude Code used.
+    pub fn tokens(&self, host: Host) -> Option<&Tokens> {
+        let mut own = self.accounts.iter().filter(|a| a.host == host);
+        own.find_map(|a| a.tokens.as_ref())
+    }
+    /// Tokens of today, for the list of limits.
+    pub fn today(&self, host: Host) -> Option<u64> {
+        if host == Host::Claude {
+            self.usage.today.as_ref().map(Totals::tokens)
+        } else {
+            self.tokens(host)?.today
+        }
     }
     /// The session whose usage the page shows.
     pub fn detail_row(&self) -> Option<ClaudeRow> {
-        self.selected().filter(|_| !self.account)
+        self.selected().filter(|_| self.account.is_none())
     }
-    pub fn show_usage(&mut self, now: Instant) {
-        self.account = true;
+    pub fn show_usage(&mut self, host: Host, index: usize, now: Instant) {
+        self.account = Some((host, index));
         self.fx.view = self.fx.begin(now);
     }
     pub fn scopes(&self) -> impl Iterator<Item = &Meter> {
@@ -1498,11 +1858,12 @@ impl Dashboard {
         if !enabled(&self.config, &notice) {
             return;
         }
-        // A timer has to be heard even while something covers the notch.
-        let timer = matches!(notice, Notice::Timer(_));
-        if (visible || timer) && self.paused.is_none() && self.config.general.sounds {
+        // These have to be heard even while something covers the notch.
+        let always = matches!(notice, Notice::Timer(_) | Notice::Prayer(_));
+        if (visible || always) && self.paused.is_none() && self.config.general.sounds {
             self.send(Command::Sound(match &notice {
                 Notice::Timer(_) => Tone::Timer,
+                Notice::Prayer(call) if !call.soon => Tone::Prayer,
                 Notice::Session(SessionNotice::Done { .. }) => Tone::Done,
                 Notice::Limit(alert) if alert.kind == LimitAlertKind::Reset => Tone::Done,
                 _ => Tone::Attention,
@@ -1535,7 +1896,7 @@ impl Dashboard {
                         self.queue.retain(|n| match n {
                             Notice::Session(_) => false,
                             Notice::Limit(_) => links.claude,
-                            Notice::Timer(_) => true,
+                            Notice::Timer(_) | Notice::Prayer(_) => true,
                         });
                         self.notice = None;
                     }
@@ -1553,6 +1914,13 @@ impl Dashboard {
                     if self.config.weather.source() != config.weather.source() {
                         self.weather = None;
                         self.outlook = Outlook::Checking;
+                    }
+                    let look =
+                        |c: &Config| (Theme::from_name(&c.display.theme), c.display.accent_color());
+                    let worn = look(&self.config);
+                    if worn != look(&config) {
+                        self.worn = worn;
+                        self.fx.colors = self.fx.begin(Instant::now());
                     }
                     self.config = *config;
                     clock::follow(&self.config.display.hours);
@@ -1629,6 +1997,8 @@ impl Dashboard {
                     self.list_step(0);
                     self.refreshing = None;
                 }
+                Change::Todo(todo) => self.todo = todo,
+                Change::Welcome => self.tour = Some((0, Instant::now())),
                 Change::Usage(u) if self.links.claude => self.usage = u,
                 Change::Audio(m) if self.config.audio.enabled => {
                     // Loudness alone changes many times a second and is not drawn.
@@ -1725,7 +2095,7 @@ impl Dashboard {
     }
     pub fn restore_front(&mut self, now: Instant) {
         self.detail = false;
-        self.account = false;
+        self.account = None;
         self.all_limits = false;
         self.project(now);
     }
@@ -1791,6 +2161,7 @@ impl Dashboard {
         } else {
             self.timer.next_change(wall).map(|left| now + left)
         };
+        self.pray(now, wall / 1000);
         // A paused notch shows no banner, so its time must not run out unseen.
         let held = hover || self.paused.is_some();
         let mut current = self.queue.current(&self.sessions, now, held).cloned();
@@ -1867,8 +2238,8 @@ impl Dashboard {
         [
             self.paused,
             self.timer_tick,
+            self.prayer_tick,
             self.line_tick,
-            self.scene.map(|(_, next)| next),
             self.synced_scroll.map(|(_, until)| until),
             self.patience,
             self.next_rotation,
@@ -1942,6 +2313,13 @@ impl Dashboard {
         }
     }
     pub fn target(&self, mode: NotchMode, page: Page, x: f32, y: f32) -> Option<Action> {
+        if let Some((stop, _)) = self.tour.filter(|_| mode.is_panel()) {
+            let (tour, _) = TOUR_BUTTONS.into_iter().find(|(tour, [l, t, r, b])| {
+                let inside = (*l..*r).contains(&x) && (*t..*b).contains(&y);
+                inside && tour_label(*tour, stop).is_some()
+            })?;
+            return Some(Action::Tour(tour));
+        }
         if mode == NotchMode::Notice {
             return Some(Action::Banner(self.banner_id));
         }
@@ -2014,12 +2392,11 @@ impl Dashboard {
         }
         if page == Page::Agents {
             if self.overview() {
-                // Only Claude Code has more to show than its limits.
                 let row = ((y - LIMITS_TOP) / ROW).floor();
                 let shown = (0.0..self.visible_rows() as f32).contains(&row);
                 let rows = self.limit_rows();
                 let row = rows.get(self.offset + row.max(0.0) as usize)?;
-                return (shown && row.opens_usage()).then_some(Action::Usage);
+                return row.usage.filter(|_| shown);
             }
             if self.showing_detail() {
                 if x < 200.0 && (212.0..240.0).contains(&y) && !self.plain_detail() {
@@ -2053,17 +2430,46 @@ impl Dashboard {
                     .map(|(span, _)| Action::Span(*span));
             }
             return (self.weather_link() && (60.0..165.0).contains(&y)).then_some(Action::Settings);
+        } else if page == Page::Prayer {
+            let link = self.prayer_place().is_none() && (60.0..165.0).contains(&y);
+            return link.then_some(Action::Settings);
         } else if page == Page::System {
+            let count = self.parts().count();
             return self
-                .system
                 .parts()
                 .enumerate()
                 .find(|(index, _)| {
-                    let [l, t, r, b] = gauge(*index);
+                    let [l, t, r, b] = gauge(*index, count);
                     (l..r).contains(&x) && (t..b).contains(&y)
                 })
                 .filter(|(_, part)| self.system.switchable(*part))
                 .map(|(_, part)| Action::Gauge(part));
+        } else if page == Page::Tasks {
+            let within = |[l, t, r, b]: [f32; 4]| (l..r).contains(&x) && (t..b).contains(&y);
+            if within(DRAFT) {
+                // The plus is a button once there is something to add.
+                let ready = x < DRAFT[0] + 34.0 && !self.draft.text().trim().is_empty();
+                let action = if ready {
+                    TodoAction::Add
+                } else {
+                    TodoAction::Write
+                };
+                return Some(Action::Todo(action));
+            }
+            if within(TODO_CLEAR) {
+                let finished = self.todo.open() < self.todo.tasks().len();
+                return finished.then_some(Action::Todo(TodoAction::Clear));
+            }
+            let row = ((y - TODO_TOP) / TODO_ROW).floor();
+            if !(19.0..375.0).contains(&x) || !(0.0..TODO_ROWS as f32).contains(&row) {
+                return None;
+            }
+            let id = self.todo.tasks().get(self.todo_offset + row as usize)?.id;
+            return Some(Action::Todo(if x >= 345.0 {
+                TodoAction::Remove(id)
+            } else {
+                TodoAction::Toggle(id)
+            }));
         } else if page == Page::Shelf {
             let items = self.shelf.items();
             if items.is_empty() {
@@ -2140,6 +2546,97 @@ mod tests {
     }
 
     #[test]
+    fn tasks_are_typed_finished_and_removed_where_they_are_shown() {
+        let now = Instant::now();
+        let mut d = Dashboard::default();
+        d.config.tasks.enabled = true;
+        let at = |d: &Dashboard, x, y| match d.target(d.panel(Page::Tasks), Page::Tasks, x, y) {
+            Some(Action::Todo(action)) => Some(action),
+            _ => None,
+        };
+        assert!(at(&d, 35.0, 66.0) == Some(TodoAction::Write) && at(&d, 100.0, 100.0).is_none());
+        for n in 0..7 {
+            d.draft.insert(&format!("Task {n}"));
+            d.todo_control(at(&d, 35.0, 66.0).unwrap(), now);
+        }
+        assert_eq!((d.todo.open(), d.draft.text()), (7, String::new()));
+        // The newest is first, and the wheel stops at the last one.
+        let row = |n: usize| TODO_TOP + TODO_ROW * n as f32 + 10.0;
+        assert!(at(&d, 100.0, row(0)) == Some(TodoAction::Toggle(7)));
+        d.todo_wheel(9, now);
+        assert!(at(&d, 100.0, row(4)) == Some(TodoAction::Toggle(1)));
+        assert!(at(&d, 100.0, row(5)).is_none());
+        d.todo_control(at(&d, 360.0, row(4)).unwrap(), now);
+        assert_eq!((d.todo.tasks().len(), d.todo_offset), (6, 1));
+        assert!(at(&d, 450.0, 250.0).is_none());
+        d.todo_control(TodoAction::Toggle(7), now);
+        assert!(d.flow.cheer.is_none() && d.todo.tasks()[5].id == 7);
+        d.todo_control(at(&d, 450.0, 250.0).unwrap(), now);
+        assert_eq!(d.todo.tasks().len(), 5);
+        // Only the end of the last open task is a reason to cheer.
+        for id in 2..7 {
+            d.todo_control(TodoAction::Toggle(id), now);
+            assert_eq!(d.flow.cheer.is_some(), id == 6);
+        }
+    }
+
+    #[test]
+    fn the_tour_goes_both_ways_and_ends_after_its_last_stop() {
+        let now = Instant::now();
+        let mut d = Dashboard::default();
+        d.show_tour(0, now);
+        let at = |d: &Dashboard, x, y| {
+            let mode = d.panel(Page::Music);
+            match d.target(mode, Page::Music, x, y) {
+                Some(Action::Tour(tour)) => Some(tour),
+                Some(_) => panic!("the page below reacts"),
+                None => None,
+            }
+        };
+        let [close, back, next, link] = [40.0, 400.0, 480.0, 250.0];
+        assert!(at(&d, next, 215.0) == Some(Tour::Next) && at(&d, back, 215.0).is_none());
+        assert!(at(&d, close, 215.0) == Some(Tour::Close) && at(&d, link, 160.0).is_none());
+        d.show_tour(-1, now);
+        assert!(d.tour.is_some_and(|(stop, _)| stop == 0));
+        for (stop, shown) in STOPS.iter().enumerate().skip(1) {
+            d.show_tour(1, now);
+            assert!(d.tour.is_some_and(|(now, _)| now == stop));
+            assert_eq!(at(&d, link, 160.0).is_some(), shown.link.is_some());
+        }
+        assert!(at(&d, close, 215.0).is_none());
+        d.show_tour(1, now);
+        assert!(d.tour.is_none());
+    }
+
+    #[test]
+    fn a_prayer_is_announced_once_and_not_long_after_its_time() {
+        let now = Instant::now();
+        let mut d = Dashboard::default();
+        d.config.prayer.enabled = true;
+        d.config.prayer.use_weather_location = false;
+        d.config.prayer.city = Some("Jakarta".into());
+        (d.config.prayer.lat, d.config.prayer.lon) = (Some(-6.2), Some(106.8));
+        d.config.prayer.remind_minutes = 0;
+        let start = 1_798_500_000;
+        let at = d.prayers(start).unwrap().0.at;
+        let told = |d: &mut Dashboard, unix| {
+            d.pray(now, unix);
+            let notice = d.queue.current(&d.sessions, now, true);
+            notice.is_some_and(|n| matches!(n, Notice::Prayer(call) if call.at == at && !call.soon))
+        };
+        assert!(!told(&mut d, at - 60) && d.alarm_deadline().is_some());
+        assert!(told(&mut d, at) && told(&mut d, at + 200));
+        assert!(!told(&mut d, at + 400));
+        // The PC slept through it.
+        d.prayed = Some(at - 60);
+        assert!(!told(&mut d, at + 3_600));
+        // Nothing is due while the tab is hidden.
+        d.config.tabs.hidden = vec!["prayer".into()];
+        d.pray(now, at);
+        assert!(d.alarm_deadline().is_none());
+    }
+
+    #[test]
     fn limits_can_be_read_again_from_their_own_page() {
         let mut d = Dashboard::default();
         d.links.omp = true;
@@ -2150,6 +2647,7 @@ mod tests {
             provider: "anthropic".into(),
             label: "OMP account 1".into(),
             meters: Vec::new(),
+            tokens: None,
         }];
         assert!(at(&d) == Some(Action::Refresh));
 
@@ -2175,6 +2673,7 @@ mod tests {
             provider: provider.into(),
             label: label.into(),
             meters: vec![meter],
+            tokens: None,
         };
         let mut d = Dashboard::default();
         d.limits.meters = vec![week(0.0, 90_000)];
@@ -2205,7 +2704,7 @@ mod tests {
         assert_eq!(d.limit_rows().len(), 5);
         // Without its own agent, an account of Oh My Pi still shows.
         d.limits.meters.clear();
-        assert!(!d.limit_rows()[0].opens_usage());
+        assert!(d.limit_rows()[0].usage.is_none());
         assert_eq!(d.limit_rows().len(), 5);
     }
 
@@ -2233,8 +2732,8 @@ mod tests {
             let y = LIMITS_TOP + ROW * (row + 0.5);
             d.target(d.panel(Page::Agents), Page::Agents, 200.0, y)
         };
-        assert!(row(&d, 0.0) == Some(Action::Usage) && row(&d, 1.0).is_none());
-        d.show_usage(now);
+        assert!(row(&d, 0.0) == Some(Action::Usage(Host::Claude, 0)) && row(&d, 9.0).is_none());
+        d.show_usage(Host::Claude, 0, now);
         assert!(d.showing_detail() && !d.plain_detail() && d.detail_row().is_none());
         assert!(
             d.target(d.panel(Page::Agents), Page::Agents, 60.0, 78.0)
@@ -2250,6 +2749,7 @@ mod tests {
                 provider: "openai-codex".into(),
                 label: format!("OMP account {number}"),
                 meters: Vec::new(),
+                tokens: None,
             });
         }
         assert_eq!(d.list_count(), 11);
@@ -2604,7 +3104,7 @@ mod tests {
             ..Dashboard::default()
         };
         d.update(now, NotchMode::CompactIdle, false, false);
-        assert!(!d.timer.clock().active() && d.timer_deadline().is_none());
+        assert!(!d.timer.clock().active() && d.alarm_deadline().is_none());
         d.discard_transient();
         d.update(
             now + Duration::from_secs(30),
@@ -2640,6 +3140,7 @@ mod tests {
     #[test]
     fn timer_buttons_follow_its_state_and_tabs_go_around() {
         let mut d = Dashboard::default();
+        d.config.weather.enabled = true;
         let at = |d: &Dashboard, x, y| d.target(d.panel(Page::Timer), Page::Timer, x, y);
         let control = |d: &Dashboard, x, y| match at(d, x, y) {
             Some(Action::Timer(control)) => Some(control),
@@ -2682,6 +3183,7 @@ mod tests {
         assert_eq!(d.neighbor(Page::Agents, -1), Some(Page::Weather));
         d.config.weather.enabled = false;
         assert_eq!(d.neighbor(Page::System, 1), Some(Page::Agents));
+        d.config.shelf.enabled = true;
         d.config.tabs.order = vec!["timer".into(), "music".into()];
         assert!(
             d.tabs()
@@ -2698,6 +3200,7 @@ mod tests {
     #[test]
     fn shelf_tiles_scroll_and_a_smaller_shelf_stays_in_range() {
         let mut d = Dashboard::default();
+        d.config.shelf.enabled = true;
         let at = |d: &Dashboard, x, y| match d.target(d.panel(Page::Shelf), Page::Shelf, x, y) {
             Some(Action::Shelf(action)) => Some(action),
             _ => None,
@@ -2759,7 +3262,7 @@ mod tests {
             Some(Action::Gauge(part)) => Some(part),
             _ => None,
         };
-        // Without a GPU the drive moves up to the third place.
+        // Without a GPU the drive moves up to the third place, and fills that row.
         d.system.push(zenlid_core::system::Sample {
             cpu: Some(5.0),
             memory: Some((1, 2)),
@@ -2767,9 +3270,15 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(at(&d, 100.0, 170.0), Some(Part::Disk));
-        assert_eq!(at(&d, 400.0, 170.0), None);
+        assert_eq!(at(&d, 400.0, 170.0), Some(Part::Disk));
         assert_eq!(at(&d, 100.0, 80.0), None);
-        assert_eq!(at(&d, 270.0, 170.0), None);
+        // Hidden cards leave no gap, and the panel gets shorter.
+        let before = d.panel(Page::System);
+        d.config.system.cpu = false;
+        assert_eq!(at(&d, 100.0, 80.0), None);
+        assert_eq!(at(&d, 400.0, 80.0), Some(Part::Disk));
+        assert_eq!(at(&d, 270.0, 80.0), None);
+        assert!(d.panel(Page::System) != before);
     }
 
     #[test]
@@ -2879,6 +3388,8 @@ mod tests {
     #[test]
     fn no_invisible_controls_when_pages_or_transport_are_disabled() {
         let mut d = Dashboard::default();
+        d.config.shelf.enabled = true;
+        d.config.weather.enabled = true;
         assert!(
             d.target(NotchMode::Panel(288), Page::Music, 270.0, 185.0)
                 .is_none()
@@ -2987,7 +3498,7 @@ mod tests {
         d.update(Instant::now(), NotchMode::Panel(262), false, false);
         assert!(d.timer.running(), "a suspended timer waits for resume");
         assert!(
-            d.timer_deadline().is_none(),
+            d.alarm_deadline().is_none(),
             "suspend removes stale timer wakes"
         );
 

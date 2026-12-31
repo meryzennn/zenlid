@@ -1,7 +1,11 @@
 use super::*;
 use crate::{
-    dashboard::{SLIDE, TILES, TIMELINE, TimerControl},
+    dashboard::{
+        DRAFT, SLIDE, TILES, TIMELINE, TODO_ROW, TODO_ROWS, TODO_TOP, TimerControl, TodoAction,
+        Tour,
+    },
     media::MediaCommand,
+    render::STOPS,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use zenlid_core::timer::Mode;
@@ -29,7 +33,7 @@ impl Notch {
         let Some(cell) = &self.dashboard else {
             return Ok(());
         };
-        let (layout, notice) = {
+        let (layout, notice, welcome) = {
             let mut d = cell.borrow_mut();
             let old = (
                 d.config.display.scale,
@@ -38,9 +42,16 @@ impl Notch {
                 d.config.general.hide_in_fullscreen,
                 d.config.display.hours.clone(),
             );
+            let toured = d.tour.is_some();
             if drain && !d.drain(self.listening.get()) {
                 return Ok(());
             }
+            let welcome = !toured && d.tour.is_some();
+            d.saving = match d.config.display.power_saving.as_str() {
+                "on" => true,
+                "off" => false,
+                _ => super::on_battery(),
+            };
             self.page.set(d.page(self.page.get()));
             d.update(
                 Instant::now(),
@@ -59,8 +70,13 @@ impl Notch {
                     d.config.display.hours.clone(),
                 ),
                 notice,
+                welcome,
             )
         };
+        if welcome {
+            // Someone who starts with a maximized window has to see it as well.
+            self.update_visibility(hwnd)?;
+        }
         if let Some(id) = notice {
             self.peek_notice(hwnd, id, Instant::now())?;
         } else {
@@ -87,14 +103,22 @@ impl Notch {
         }
         self.watch_system();
         let mode = self.mode.get();
+        if self.typing()
+            && (self.hidden.get() || !mode.is_panel() || self.page.get() != Page::Tasks)
+        {
+            self.stop_typing(hwnd);
+        }
         cell.borrow_mut().follow(
             Instant::now(),
             !self.hidden.get() && mode.is_panel() && self.page.get() == Page::Music,
             !self.hidden.get() && mode.is_wide(),
         );
         let page = self.page.get();
-        let moves =
-            matches!(page, Page::Weather | Page::System) && !self.hidden.get() && mode.is_panel();
+        let moods = cell.borrow().config.display.moods;
+        let touring = cell.borrow().tour.is_some();
+        let moves = !self.hidden.get()
+            && (moods || touring || matches!(page, Page::Weather | Page::System))
+            && (mode.is_panel() || (moods && mode == NotchMode::Notice));
         cell.borrow_mut()
             .play(Instant::now(), moves.then_some(page));
         if !self.hidden.get() {
@@ -234,12 +258,16 @@ impl Notch {
                 }
                 return Ok(());
             }
+            Action::Todo(TodoAction::Write) => self.start_typing(hwnd),
+            Action::Todo(action) => cell.borrow_mut().todo_control(action, Instant::now()),
             Action::Timer(control) => cell.borrow_mut().timer_control(control),
             Action::Span(span) => cell.borrow_mut().show_span(span, Instant::now()),
             Action::Gauge(part) => cell.borrow_mut().system.switch(part),
             Action::Shelf(ShelfAction::Item(id)) => self.click_item(id),
             Action::Shelf(action) => cell.borrow_mut().shelf_control(action),
-            Action::Usage => cell.borrow_mut().show_usage(Instant::now()),
+            Action::Usage(host, index) => {
+                cell.borrow_mut().show_usage(host, index, Instant::now());
+            }
             Action::Select(id) => {
                 let mut d = cell.borrow_mut();
                 d.select(id, false);
@@ -249,6 +277,26 @@ impl Notch {
             Action::List(steps) => cell.borrow_mut().list_step(steps),
             Action::Refresh => cell.borrow_mut().refresh(Instant::now()),
             Action::Settings => self.send(Command::Settings),
+            Action::Tour(tour) => {
+                let mut d = cell.borrow_mut();
+                match tour {
+                    Tour::Close => d.end_tour(),
+                    Tour::Back => d.show_tour(-1, Instant::now()),
+                    Tour::Next => d.show_tour(1, Instant::now()),
+                    Tour::Link => {
+                        let stop = d.tour.and_then(|(stop, _)| STOPS[stop].link);
+                        if let Some((_, page)) = stop {
+                            self.send(Command::SettingsAt(page));
+                        }
+                    }
+                }
+                let ended = d.tour.is_none();
+                drop(d);
+                if ended {
+                    self.update_visibility(hwnd)?;
+                    self.change_mode(hwnd, self.resting_mode())?;
+                }
+            }
             Action::Lyrics => cell.borrow_mut().toggle_lyrics(),
             Action::Line(g, line) => cell.borrow().sing_from(g, line),
 
@@ -371,7 +419,10 @@ impl Notch {
             return Ok(());
         };
         let mode = self.mode.get();
-        let target = if mode.is_panel() && cell.borrow().over_volume(self.page.get(), x, y) {
+        let touring = mode.is_panel() && cell.borrow().tour.is_some();
+        let target = if touring {
+            WheelTarget::Tabs
+        } else if mode.is_panel() && cell.borrow().over_volume(self.page.get(), x, y) {
             WheelTarget::Volume
         } else if mode.is_panel() && cell.borrow().over_list(self.page.get(), y) {
             WheelTarget::ClaudePages
@@ -387,6 +438,14 @@ impl Notch {
             && cell.borrow().shelf.items().len() > TILES
         {
             WheelTarget::Shelf
+        } else if mode.is_panel()
+            && self.page.get() == Page::Tasks
+            && x < DRAFT[2]
+            && (TODO_TOP..TODO_TOP + TODO_ROW * TODO_ROWS as f32)
+                .contains(&(y - cell.borrow().top()))
+            && cell.borrow().todo.tasks().len() > TODO_ROWS
+        {
+            WheelTarget::Tasks
         } else if mode.is_panel() && cell.borrow().over_words(self.page.get(), y) {
             WheelTarget::Words
         } else if mode.is_wide() && x >= cell.borrow().fit.split {
@@ -400,6 +459,16 @@ impl Notch {
         self.wheel.set(Some(gesture));
         if steps == 0 {
             return Ok(());
+        }
+        if touring {
+            // The last stop only ends with a click.
+            let mut d = cell.borrow_mut();
+            let ends = d.tour.is_some_and(|(stop, _)| stop + 1 == STOPS.len()) && steps > 0;
+            if !ends {
+                d.show_tour(steps.signum(), now);
+            }
+            drop(d);
+            return self.update_live(hwnd, false);
         }
         match target {
             WheelTarget::Volume => {
@@ -415,6 +484,7 @@ impl Notch {
             WheelTarget::Timer => cell.borrow_mut().timer_control(TimerControl::Step(-steps)),
             WheelTarget::Words => cell.borrow_mut().words_scroll(steps.saturating_neg(), now),
             WheelTarget::Shelf => cell.borrow_mut().shelf_scroll(steps),
+            WheelTarget::Tasks => cell.borrow_mut().todo_wheel(steps, now),
             WheelTarget::Sessions => cell.borrow_mut().step(steps, now, false),
             WheelTarget::Tabs => {
                 let next = cell.borrow().neighbor(self.page.get(), steps);
@@ -476,6 +546,21 @@ impl Notch {
             selected
         }
     }
+    /// Opens the tour, wherever the notch is now.
+    pub(super) fn guide(&self, hwnd: HWND) -> Result<()> {
+        let Some(cell) = &self.dashboard else {
+            return Ok(());
+        };
+        {
+            let mut d = cell.borrow_mut();
+            (d.tour, d.paused) = (None, None);
+            d.show_tour(0, Instant::now());
+        }
+        self.update_visibility(hwnd)?;
+        self.wake(hwnd)?;
+        self.change_mode(hwnd, self.panel_mode())?;
+        self.update_live(hwnd, false)
+    }
     pub(super) fn menu(&self, hwnd: HWND) -> Result<()> {
         let Some(cell) = &self.dashboard else {
             return Ok(());
@@ -486,16 +571,22 @@ impl Notch {
         } else {
             w!("Pause for 1 hour")
         };
-        let items = [(w!("Settings"), true), (pause, true), (w!("Quit"), true)];
+        let items = [
+            (w!("Settings"), true),
+            (w!("Show the tour"), true),
+            (pause, true),
+            (w!("Quit"), true),
+        ];
         match self.popup(hwnd, &items)? {
             1 => self.send(Command::Settings),
-            2 => {
+            2 => return self.guide(hwnd),
+            3 => {
                 let mut d = cell.borrow_mut();
                 d.paused = (!paused).then(|| Instant::now() + Duration::from_secs(3600));
                 d.cancel_motion();
             }
             // SAFETY: This menu belongs to the window on this thread; state borrows ended above.
-            3 => return unsafe { DestroyWindow(hwnd) },
+            4 => return unsafe { DestroyWindow(hwnd) },
             _ => {}
         }
         self.refresh_hover(hwnd, pointer_inside(hwnd));

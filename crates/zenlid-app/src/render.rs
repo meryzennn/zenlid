@@ -21,17 +21,24 @@ use windows::core::{Error, Interface, Result, w};
 use zenlid_core::{
     CARD_TRANSITION_MS, ClaudeSnapshot, ClaudeStatus, ClaudeTool, DEMO_SESSIONS, DemoSession,
     DemoSessions, MAX_PANEL_HEIGHT, NotchMode, SHOULDER, card_frame, notch_dimensions,
+    theme::Theme,
 };
 
 use crate::clock::Clock;
+pub(crate) use mascot::Mood;
+pub(crate) use tour::{STOPS, label as tour_label};
 mod face;
+mod glass;
 mod icons;
 mod live;
 mod mascot;
+mod prayer;
 mod shelf;
 mod spin;
 mod system;
 mod timer;
+mod todo;
+mod tour;
 mod r#type;
 mod weather;
 
@@ -39,9 +46,18 @@ const WHITE: u32 = 0xffffff;
 const MUTED: u32 = 0xa3a3a3;
 const NOTCH_OUTLINE: u32 = 0x77777d;
 const NOTCH_STROKE: f32 = 1.0;
+/// Greys below this are surfaces and lines. Brighter ones are text.
+const DARKEST_TEXT: u32 = 0x60;
+/// Marks a color that no theme may change anymore, since a color can pass several helpers.
+const FINAL: u32 = 0x0100_0000;
+/// Marks a color of a picture, which also stays as it is on glass. A dark grey of a card
+/// becomes a wash there, but the eyes of the mascot must not.
+const SOLID: u32 = FINAL | 0x0200_0000;
 const CARD: u32 = 0x171719;
 const SURFACE: u32 = 0x2b2b2b;
 const ACCENT: u32 = 0xff9f45;
+/// Warnings keep this color. One step beside the default accent, so `tone` leaves it alone.
+const WARN: u32 = 0xff9f46;
 const MUSIC: u32 = 0xff6b8a;
 const CODEX: u32 = 0x89c7ff;
 const ANTIGRAVITY: u32 = 0xc29dff;
@@ -134,6 +150,8 @@ pub enum Page {
     Shelf,
     System,
     Weather,
+    Prayer,
+    Tasks,
 }
 
 impl Page {
@@ -146,6 +164,8 @@ impl Page {
             Self::Shelf => "shelf",
             Self::System => "system",
             Self::Weather => "weather",
+            Self::Prayer => "prayer",
+            Self::Tasks => "tasks",
         }
     }
 }
@@ -165,6 +185,18 @@ impl RingPosition {
             Self::ClaudeCard => ([154.0, 16.0], 6.0),
             Self::Header => ([202.0, 25.0], 7.0),
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn only_greys_turn_into_washes_and_brighter_text() {
+    for surface in [CARD, SURFACE, 0x24252a, 0x414145, 0x58585b] {
+        assert!(grey(surface).is_some_and(|g| (1..DARKEST_TEXT).contains(&g)));
+    }
+    assert!(grey(MUTED).is_some_and(|g| g >= DARKEST_TEXT));
+    for hue in [ACCENT, MUSIC, CODEX, 0x3a1a06, 0x762544] {
+        assert_eq!(grey(hue), None, "{hue:06x}");
     }
 }
 
@@ -269,6 +301,13 @@ pub struct Renderer {
     icons: icons::Icons,
     notch_outline: Option<NotchOutline>,
     contrast: Option<Contrast>,
+    hwnd: HWND,
+    /// Whether the user chose glass. Without `glass`, Windows cannot show it now.
+    wants_glass: bool,
+    theme: Theme,
+    /// The theme before it, and how much of the new one shows, while the colors change.
+    old_theme: (Theme, f32),
+    glass: Option<glass::Glass>,
     /// The accent color of the user.
     tint: u32,
     brush: ID2D1SolidColorBrush,
@@ -328,7 +367,7 @@ fn notch_outline_geometry(
     unsafe {
         let path = target.GetFactory()?.CreatePathGeometry()?;
         let sink = path.Open()?;
-        sink.BeginFigure(point(left - shoulder, 0.0), D2D1_FIGURE_BEGIN_HOLLOW);
+        sink.BeginFigure(point(left - shoulder, 0.0), D2D1_FIGURE_BEGIN_FILLED);
         sink.AddArc(&D2D1_ARC_SEGMENT {
             point: point(left, shoulder),
             size: D2D_SIZE_F {
@@ -468,6 +507,11 @@ impl Renderer {
                 artwork: None,
                 pictures: Vec::new(),
                 contrast: Contrast::read(),
+                hwnd,
+                wants_glass: false,
+                theme: Theme::Black,
+                old_theme: (Theme::Black, 1.0),
+                glass: None,
                 tint: ACCENT,
                 brush,
                 body: label_format(&text, &own.fonts, 13.0, DWRITE_FONT_WEIGHT_NORMAL)?,
@@ -505,8 +549,14 @@ impl Renderer {
 
     pub fn refresh_colors(&mut self) -> Result<bool> {
         let colors = Contrast::read();
+        // The next frame tries again when transparency effects were turned on or off.
+        let glass = self.wants_glass && self.glass.is_some() != glass::effects_enabled();
+        if glass {
+            self.wants_glass = false;
+            self.glass = None;
+        }
         if self.contrast == colors {
-            return Ok(false);
+            return Ok(glass);
         }
         // The rotating texture is painted once, so discard it with the old palette.
         self.hide_ring()?;
@@ -515,12 +565,42 @@ impl Renderer {
     }
 
     fn ink(&self, default: u32) -> u32 {
-        self.contrast.map_or(self.tone(default), |c| c.text)
+        self.contrast
+            .map_or(self.lift(self.tone(default)) | FINAL, |c| c.text)
     }
 
-    /// Everything in the default accent color takes the one that the user chose.
+    /// Grey text gets brighter on glass, which is never as dark as the opaque notch.
+    fn lift(&self, rgb: u32) -> u32 {
+        match grey(rgb) {
+            Some(DARKEST_TEXT..) if self.glass.is_some() => live::mix(rgb, WHITE, 0.5),
+            _ => rgb,
+        }
+    }
+
+    /// A color as the brush takes it. On glass a dark grey becomes a white wash that is as
+    /// bright as the grey on black, so cards keep their order and let the desktop through.
+    fn paint(&self, rgb: u32, alpha: f32) -> D2D1_COLOR_F {
+        let solid = rgb & SOLID == SOLID;
+        let rgb = self.tone(rgb);
+        match grey(rgb) {
+            Some(level @ 1..DARKEST_TEXT) if self.glass.is_some() && !solid => {
+                with_alpha(WHITE, level as f32 / 255.0 * alpha)
+            }
+            _ => with_alpha(rgb, alpha),
+        }
+    }
+
+    /// A color in the chosen theme. The default accent becomes the one that the user chose.
     fn tone(&self, color: u32) -> u32 {
-        if color == ACCENT { self.tint } else { color }
+        if color & FINAL != 0 || self.contrast.is_some() {
+            return color;
+        }
+        let color = if color == ACCENT { self.tint } else { color };
+        let shade = self.theme.shade(color);
+        match self.old_theme {
+            (old, part) if part < 1.0 => live::mix(old.shade(color), shade, part) | FINAL,
+            _ => shade | FINAL,
+        }
     }
 
     fn draw_ring_with_style(
@@ -563,10 +643,65 @@ impl Renderer {
         }
     }
 
-    fn outline_notch(&mut self, shape: NotchShape) {
-        let ink = self
-            .contrast
-            .map_or(NOTCH_OUTLINE, |contrast| contrast.text);
+    /// Creates, moves or releases the blur behind the notch. The compositor publishes a new
+    /// shape from the message loop, so in a fast motion it can be one frame late.
+    fn follow_glass(&mut self, view: &View<'_>) {
+        let chosen = view
+            .dashboard
+            .is_some_and(|d| d.config.display.theme == "glass" && !d.saving);
+        // Glass stays until the color of the next theme has closed it.
+        let leaves = matches!(self.old_theme, (Theme::Glass, part) if part < 1.0);
+        let wanted = (chosen || leaves) && self.contrast.is_none();
+        if self.wants_glass != wanted {
+            self.wants_glass = wanted;
+            // One attempt for each choice. A notch without blur is opaque instead.
+            self.glass = if wanted {
+                glass::Glass::new(self.hwnd, &self.target).ok()
+            } else {
+                None
+            };
+        }
+        if self
+            .glass
+            .as_ref()
+            .is_some_and(|glass| glass.place(view.shape, view.dpi).is_err())
+        {
+            self.glass = None;
+        }
+    }
+
+    /// Fills the whole silhouette once, since translucent parts must not overlap.
+    fn fill_notch(&self, shape: NotchShape, brush: &ID2D1Brush) {
+        // SAFETY: The cached geometry, brush and target share this renderer and draw batch.
+        unsafe {
+            if shape.shoulder == 0.0 {
+                let rounded = D2D1_ROUNDED_RECT {
+                    rect: rect([shape.left, 0.0, shape.right, shape.height]),
+                    radiusX: shape.radius,
+                    radiusY: shape.radius,
+                };
+                self.target.FillRoundedRectangle(&rounded, brush);
+            } else if let Some(outline) = &self.notch_outline {
+                self.target.FillGeometry(&outline.geometry, brush, None);
+            }
+        }
+    }
+
+    /// Keeps the path of the silhouette while the shape is still.
+    fn trace_notch(&mut self, shape: NotchShape) {
+        if shape.shoulder > 0.0
+            && self
+                .notch_outline
+                .as_ref()
+                .is_none_or(|outline| outline.shape != shape)
+        {
+            self.notch_outline = notch_outline_geometry(&self.target, shape)
+                .ok()
+                .map(|geometry| NotchOutline { shape, geometry });
+        }
+    }
+
+    fn outline_notch(&self, shape: NotchShape, brush: &ID2D1Brush) {
         if shape.shoulder == 0.0 {
             // Keep the pill's top stroke inside the surface instead of clipping it at y = 0.
             let inset = NOTCH_STROKE / 2.0;
@@ -582,31 +717,19 @@ impl Renderer {
             };
             // SAFETY: The rounded rectangle and brush are valid for the active draw batch.
             unsafe {
-                self.brush.SetColor(&color(ink));
                 self.target
-                    .DrawRoundedRectangle(&rounded, &self.brush, NOTCH_STROKE, None);
+                    .DrawRoundedRectangle(&rounded, brush, NOTCH_STROKE, None);
             }
             return;
-        }
-        // Reuse the path while the shape is still; rebuild only when its animated geometry changes.
-        if self
-            .notch_outline
-            .as_ref()
-            .is_none_or(|outline| outline.shape != shape)
-        {
-            self.notch_outline = notch_outline_geometry(&self.target, shape)
-                .ok()
-                .map(|geometry| NotchOutline { shape, geometry });
         }
         let Some(outline) = &self.notch_outline else {
             return;
         };
         // SAFETY: The cached geometry, brush and target share this renderer and draw batch.
         unsafe {
-            self.brush.SetColor(&color(ink));
             self.target.DrawGeometry(
                 &outline.geometry,
-                &self.brush,
+                brush,
                 NOTCH_STROKE,
                 Some(self.icons.notch()),
             );
@@ -627,9 +750,27 @@ impl Renderer {
                 .dashboard
                 .map_or(view.rotation.is_none(), |d| !d.transitioning());
         self.spinner.begin(view.now, view.animate, settled);
+        let theme = view
+            .dashboard
+            .map_or(Theme::Black, |d| Theme::from_name(&d.config.display.theme));
+        if self.theme != theme {
+            // Its bars were painted in the old colors.
+            self.hide_ring()?;
+            self.theme = theme;
+        }
+        self.old_theme = (theme, 1.0);
         self.tint = view
             .dashboard
             .map_or(ACCENT, |d| d.config.display.accent_color());
+        if let Some(d) = view.dashboard {
+            let part = d.fx.colors(view.now);
+            if part < 1.0 {
+                self.old_theme = (d.worn.0, part);
+                self.tint = live::mix(d.worn.1, self.tint, part);
+            }
+        }
+        self.follow_glass(&view);
+        self.trace_notch(view.shape);
         // SAFETY: The target uses this swap chain's back buffer on the owner
         // thread. Release its bitmap before resizing, outside any draw batch.
         unsafe {
@@ -650,20 +791,41 @@ impl Renderer {
             self.target.BeginDraw();
             self.target.Clear(None);
         }
-        self.fill_card(
-            [left, 0.0, right, height],
-            radius,
-            self.contrast.map_or(0, |c| c.background),
-            1.0,
-        );
-        if shoulder > 0.0 {
+        if let Some(glass) = &self.glass {
+            let darkness = view
+                .dashboard
+                .map_or(100, |d| d.config.display.glass.clamp(20, 90));
             // SAFETY: Drawing is active and the brush is owned by the same target.
             unsafe {
-                self.target
-                    .FillRectangle(&rect([left, 0.0, right, radius]), &self.brush);
+                let glass = |theme| {
+                    if theme == Theme::Glass {
+                        darkness as f32 / 100.0
+                    } else {
+                        1.0
+                    }
+                };
+                let (old, part) = self.old_theme;
+                let alpha = glass(old) + (glass(self.theme) - glass(old)) * part;
+                self.brush.SetColor(&with_alpha(self.tone(0), alpha));
             }
-            self.shoulder(left - shoulder, shoulder, shoulder);
-            self.shoulder(right + shoulder, -shoulder, shoulder);
+            self.fill_notch(view.shape, &self.brush);
+            self.fill_notch(view.shape, &glass.sheen);
+        } else {
+            self.fill_card(
+                [left, 0.0, right, height],
+                radius,
+                self.contrast.map_or(0, |c| c.background),
+                1.0,
+            );
+            if shoulder > 0.0 {
+                // SAFETY: Drawing is active and the brush is owned by the same target.
+                unsafe {
+                    self.target
+                        .FillRectangle(&rect([left, 0.0, right, radius]), &self.brush);
+                }
+                self.shoulder(left - shoulder, shoulder, shoulder);
+                self.shoulder(right + shoulder, -shoulder, shoulder);
+            }
         }
         // SAFETY: Clip only the content; the anti-aliased contour extends past these bounds.
         unsafe {
@@ -761,7 +923,17 @@ impl Renderer {
                 .dashboard
                 .is_none_or(|dashboard| dashboard.config.display.outline)
         {
-            self.outline_notch(view.shape);
+            let ink = match (self.contrast, &self.glass) {
+                (Some(c), _) => color(c.text),
+                (None, Some(_)) => with_alpha(WHITE, 0.16),
+                (None, None) => color(self.tone(NOTCH_OUTLINE)),
+            };
+            // SAFETY: Drawing is active and the brush is owned by the same target.
+            unsafe { self.brush.SetColor(&ink) };
+            self.outline_notch(view.shape, &self.brush);
+            if let Some(glass) = &self.glass {
+                self.outline_notch(view.shape, &glass.edge);
+            }
         }
         // SAFETY: Finish this thread's draw batch before presenting its buffer.
         unsafe { self.target.EndDraw(None, None)? };
@@ -1443,7 +1615,7 @@ impl Renderer {
             self.fill_card(bounds, radius, fill, alpha);
             return;
         };
-        match fill {
+        match fill & 0xff_ffff {
             CARD | SURFACE | 0x1c1c1e | 0x3e3e41 | 0x58585b | 0x454549 | 0x313134 | 0x24252a => {
                 self.fill_card(bounds, radius, c.background, alpha);
                 let outline = D2D1_ROUNDED_RECT {
@@ -1471,7 +1643,7 @@ impl Renderer {
         };
         // SAFETY: All data and the target-owned brush remain valid during this draw call.
         unsafe {
-            self.brush.SetColor(&with_alpha(self.tone(fill), alpha));
+            self.brush.SetColor(&self.paint(fill, alpha));
             self.target.FillRoundedRectangle(&rounded, &self.brush);
         }
     }
@@ -1857,6 +2029,12 @@ fn color(rgb: u32) -> D2D1_COLOR_F {
         b: (rgb & 255) as f32 / 255.0,
         a: 1.0,
     }
+}
+
+/// How bright a color without a hue is, from 0 to 255. Greys may be slightly blue.
+fn grey(rgb: u32) -> Option<u32> {
+    let [_, r, g, b] = rgb.to_be_bytes().map(u32::from);
+    (r.max(g).max(b) - r.min(g).min(b) <= 12).then_some(g)
 }
 
 fn with_alpha(rgb: u32, alpha: f32) -> D2D1_COLOR_F {

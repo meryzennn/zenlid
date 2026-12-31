@@ -1,9 +1,11 @@
 use super::{
     face::Face,
     icons::Icon,
+    prayer::PRAYER,
     shelf::SHELF,
     system::SYSTEM,
     timer::TIMER,
+    todo::TASKS,
     r#type::Anchor::{self, End, Middle, Start},
     weather::{self, WEATHER},
     *,
@@ -70,7 +72,7 @@ const PANEL: [Sheet; 3] = [
     ([34.0, 65.0, 506.0, 147.0], 0x313134),
 ];
 
-fn mix(from: u32, to: u32, t: f32) -> u32 {
+pub(super) fn mix(from: u32, to: u32, t: f32) -> u32 {
     let channel = |shift: u32| {
         let (a, b) = ((from >> shift & 255) as f32, (to >> shift & 255) as f32);
         ((a + (b - a) * t).round() as u32) << shift
@@ -88,7 +90,7 @@ fn face_text(ms: Option<f32>) -> f32 {
 }
 
 /// The sign and color of an agent.
-fn agent(host: Host) -> (Icon, u32) {
+pub(super) fn agent(host: Host) -> (Icon, u32) {
     match host {
         Host::Claude => (Icon::Claude, ACCENT),
         Host::Codex => (Icon::Codex, CODEX),
@@ -104,7 +106,7 @@ fn agent(host: Host) -> (Icon, u32) {
 fn state(row: zenlid_core::ClaudeRow) -> (&'static str, u32) {
     match row.status {
         ClaudeStatus::Working => ("Working", agent(row.host).1),
-        ClaudeStatus::Waiting => ("Needs you", ACCENT),
+        ClaudeStatus::Waiting => ("Needs you", WARN),
         ClaudeStatus::Done => ("Done", GOOD),
         ClaudeStatus::Failed => ("Failed", CRITICAL),
         ClaudeStatus::Idle => ("Idle", MUTED),
@@ -147,7 +149,7 @@ fn percent(m: Option<&Meter>, now: i64) -> Option<(String, u32)> {
         Freshness::Expired | Freshness::Checking => return None,
         Freshness::Stale => MUTED,
         Freshness::Fresh if meter.used_percent >= 90.0 => CRITICAL,
-        Freshness::Fresh if meter.used_percent >= 70.0 => ACCENT,
+        Freshness::Fresh if meter.used_percent >= 70.0 => WARN,
         Freshness::Fresh => WHITE,
     };
     Some((format!("{}%", meter.used_percent.floor() as u8), color))
@@ -157,6 +159,8 @@ struct Announcement {
     detail: String,
     action: &'static str,
     tone: u32,
+    /// Whose news it is. A timer belongs to no agent.
+    host: Option<Host>,
 }
 fn announcement(d: &Dashboard, notice: &Notice) -> Announcement {
     let (title, detail, action, tone) = match notice {
@@ -171,7 +175,7 @@ fn announcement(d: &Dashboard, notice: &Notice) -> Announcement {
             if d.snapshot.waiting > 1 {
                 detail += &format!("   ·   {} waiting", d.snapshot.waiting);
             }
-            (title, detail, "Answer there", ACCENT)
+            (title, detail, "Answer there", WARN)
         }
         Notice::Session(SessionNotice::Done { session, seconds }) => (
             format!("{} finished", d.sessions.host(*session).short()),
@@ -197,7 +201,7 @@ fn announcement(d: &Dashboard, notice: &Notice) -> Announcement {
         Notice::Limit(a) => {
             let (action, tone) = match a.kind {
                 LimitAlertKind::Reached(p) => {
-                    (format!("at {p}%"), if p >= 90 { CRITICAL } else { ACCENT })
+                    (format!("at {p}%"), if p >= 90 { CRITICAL } else { WARN })
                 }
                 LimitAlertKind::Reset => ("reset".into(), GOOD),
             };
@@ -228,12 +232,36 @@ fn announcement(d: &Dashboard, notice: &Notice) -> Announcement {
             let started = d.timer.clock().active();
             (title, detail, if started { "Open" } else { next }, TIMER)
         }
+        Notice::Prayer(call) => {
+            let name = call.prayer.name();
+            let title = if call.soon {
+                let minutes = (call.at - unix_now() + 59) / 60;
+                format!("{name} in {} min", minutes.max(1))
+            } else {
+                format!("Time for {name}")
+            };
+            let time = crate::clock::local_time(call.at);
+            let time = time.map_or_else(String::new, |at| crate::clock::label(&at));
+            let place = d.prayer_place().map_or("", |(name, ..)| name);
+            (title, format!("{time}   ·   {place}"), "Open", PRAYER)
+        }
+    };
+    let host = match notice {
+        // The logo tells who it is, also when several agents finish together.
+        Notice::Session(
+            SessionNotice::Permission { session, .. }
+            | SessionNotice::Done { session, .. }
+            | SessionNotice::Failed { session },
+        ) => Some(d.sessions.host(*session)),
+        Notice::Limit(_) => Some(Host::Claude),
+        Notice::Timer(_) | Notice::Prayer(_) => None,
     };
     Announcement {
         title,
         detail,
         action,
         tone,
+        host,
     }
 }
 fn timecode(seconds: f64) -> String {
@@ -264,7 +292,7 @@ fn agent_value(d: &Dashboard, row: &zenlid_core::ClaudeRow) -> (String, u32, Opt
         Some((text, color, Some(*name)))
     });
     match (row.status, limit) {
-        (ClaudeStatus::Waiting, _) => ("Needs you".into(), ACCENT, None),
+        (ClaudeStatus::Waiting, _) => ("Needs you".into(), WARN, None),
         (_, Some(limit)) => limit,
         (_, None) => {
             let (status, color) = state(*row);
@@ -393,7 +421,8 @@ fn fit(fonts: &super::r#type::Type, d: &Dashboard, clock: &Clock) -> Fit {
         } else if weather > 0.0 {
             weather
         } else {
-            measure("Idle", 13.0, 500)
+            // Room for the face, also with something on its head.
+            26.0
         };
     let middle = left + COMPACT_GAP;
     let (center, split) = if shows_clock {
@@ -478,20 +507,31 @@ impl Renderer {
     /// and color of the one before it, so nothing jumps when the text changes.
     fn stack(&self, sheets: &[Sheet], radius: f32, ms: Option<f32>) -> f32 {
         let Some(ms) = ms else {
-            for &(bounds, color) in sheets.iter().rev() {
-                self.card(bounds, radius, color);
+            for (i, &(bounds, color)) in sheets.iter().enumerate().rev() {
+                let front = i.checked_sub(1).map(|i| sheets[i].0);
+                self.sheet(bounds, radius, color, 1.0, front);
             }
             return 0.0;
         };
         let t = (ms / CARD_TRANSITION_MS as f32).min(1.0);
         let moved = t * t * (3.0 - 2.0 * t);
-        if let Some(&(bounds, color)) = sheets.last() {
-            self.card_alpha(bounds, radius, color, moved);
-        }
-        for pair in sheets.windows(2).rev() {
-            let [(to, front), (from, back)] = [pair[0], pair[1]];
-            let bounds = std::array::from_fn(|i| from[i] + (to[i] - from[i]) * moved);
-            self.card(bounds, radius, mix(back, front, moved));
+        // Where a card is on its way to the place of the one before it.
+        let place = |i: usize| -> [f32; 4] {
+            let [to, from] = [sheets[i - 1].0, sheets[i].0];
+            std::array::from_fn(|i| from[i] + (to[i] - from[i]) * moved)
+        };
+        let last = sheets.len() - 1;
+        let (bounds, color) = sheets[last];
+        self.sheet(
+            bounds,
+            radius,
+            color,
+            moved,
+            (last > 0).then(|| place(last)),
+        );
+        for i in (1..=last).rev() {
+            let color = mix(sheets[i].1, sheets[i - 1].1, moved);
+            self.sheet(place(i), radius, color, 1.0, (i > 1).then(|| place(i - 1)));
         }
         let leaving = (ms / 176.0).min(1.0).powi(2);
         let drop = 3.0 * leaving;
@@ -508,18 +548,65 @@ impl Renderer {
             _ => drop,
         }
     }
+    /// The logo of the agent with a dot in the color of the news, or Zenlid without an agent.
+    fn notice_mark(&self, [x, y]: [f32; 2], radius: f32, a: &Announcement, mood: (Mood, f32)) {
+        let Some(host) = a.host else {
+            return self.buddy([x, y], radius * 0.86, mood.0, mood.1);
+        };
+        self.mark([x, y], radius, host);
+        let (x, y) = (x + radius * 0.8, y + radius * 0.8);
+        for (radius, ink) in [(radius * 0.42, 0), (radius * 0.28, self.ink(a.tone))] {
+            let dot = [x - radius, y - radius, x + radius, y + radius];
+            self.fill_card(dot, radius, ink, 1.0);
+        }
+    }
+
+    /// One card of a stack. Glass shows what is below it, so there a card starts where the one
+    /// in front of it ends.
+    fn sheet(
+        &self,
+        bounds: [f32; 4],
+        radius: f32,
+        color: u32,
+        alpha: f32,
+        front: Option<[f32; 4]>,
+    ) {
+        let Some([.., top]) = front.filter(|_| self.glass.is_some()) else {
+            self.card_alpha(bounds, radius, color, alpha);
+            return;
+        };
+        let [left, _, right, bottom] = bounds;
+        // SAFETY: The clip is nested in the active draw batch and popped after the card.
+        unsafe {
+            self.target.PushAxisAlignedClip(
+                &rect([left, top, right, bottom.max(top)]),
+                D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+            );
+            self.card_alpha(bounds, radius, color, alpha);
+            self.target.PopAxisAlignedClip();
+        }
+    }
     fn live_notice(&self, v: &View<'_>, d: &Dashboard) {
         let Some(notice) = &d.notice else {
             return;
         };
         let a = announcement(d, notice);
-        let waiting = matches!(notice, Notice::Session(SessionNotice::Permission { .. }));
-        self.ring([34.0, 36.0], 12.0, a.tone, waiting && v.animate);
+        let mood = (Mood::of(d, unix_now()), d.scene(v.now));
+        self.notice_mark([34.0, 36.0], 16.0, &a, mood);
+        // Beside a logo it stands on its own.
+        if a.host.is_some() && d.config.display.moods && self.contrast.is_none() {
+            let action = self.fonts.measure(a.action, 13.0, 600);
+            self.buddy([459.0 - action - 34.0, 38.0], 13.0, mood.0, mood.1);
+        }
         self.write([60.0, 30.0], 276.0, &a.title, (16.0, 650, WHITE), Start);
         self.write([60.0, 51.0], 276.0, &a.detail, (12.0, 500, SOFT), Start);
         self.write([459.0, 41.0], 118.0, a.action, (13.0, 600, ACCENT), End);
     }
     fn live_panel(&mut self, v: &View<'_>, d: &Dashboard) {
+        if let Some((stop, since)) = d.tour {
+            let since = v.now.saturating_duration_since(since).as_secs_f32();
+            return self.tour(v, d, stop, since);
+        }
         let footer = panel_footer_top(v.mode);
         let turned = d.slide.map_or(1.0, |(from, start)| {
             let t = v.now.saturating_duration_since(start).as_secs_f32() / SLIDE.as_secs_f32();
@@ -545,6 +632,13 @@ impl Renderer {
                 Some(_) => d.config.weather.place().into(),
                 None => "Weather".into(),
             }
+        } else if v.page == Page::Prayer {
+            "Prayer times".into()
+        } else if v.page == Page::Tasks {
+            match d.todo.open() {
+                0 => "To-do".into(),
+                count => format!("To-do  ·  {count}"),
+            }
         } else if v.page == Page::Shelf {
             match d.shelf.items().len() {
                 0 => "Shelf".into(),
@@ -560,8 +654,10 @@ impl Renderer {
             )
         };
         let busy = d.paused.is_none() && d.working_rows().next().is_some();
-        self.write([20.0, 31.0], 136.0, &title, (16.0, 650, WHITE), Start);
-        if busy {
+        self.write([20.0, 31.0], 130.0, &title, (16.0, 650, WHITE), Start);
+        if d.config.display.moods && self.contrast.is_none() {
+            self.buddy([165.0, 27.0], 9.0, Mood::of(d, unix_now()), d.scene(v.now));
+        } else if busy {
             self.ring([164.0, 25.0], 7.0, ACCENT, true);
         } else {
             let ink = self.contrast.map_or(ACCENT, |c| c.selection);
@@ -639,10 +735,11 @@ impl Renderer {
             let shown = banner_offset / BANNER;
             let y = 46.0 - 8.0 * (1.0 - shown);
             let hot = d.fx.hover(Action::Banner(d.banner_id), v.now);
+            let mood = (Mood::of(d, unix_now()), d.scene(v.now));
             self.faded(shown, |s| {
                 s.card([18.0, y, 522.0, y + 34.0], 13.0, CARD);
                 s.glow([18.0, y, 522.0, y + 34.0], hot);
-                s.ring([37.0, y + 17.0], 6.0, a.tone, true);
+                s.notice_mark([36.0, y + 17.0], 11.0, &a, mood);
                 s.write([53.0, y + 21.5], 190.0, &a.title, (13.0, 600, WHITE), Start);
                 s.write([492.0, y + 21.0], 236.0, &a.detail, (12.0, 500, MUTED), End);
                 s.icon(Icon::Right, [506.0, y + 17.0], 13.0, s.ink(MUTED), 1.0);
@@ -691,6 +788,8 @@ impl Renderer {
                 Page::Shelf => (Icon::Shelf, SHELF),
                 Page::System => (Icon::System, SYSTEM),
                 Page::Weather => (Icon::CloudSun, WEATHER),
+                Page::Prayer => (Icon::Moon, PRAYER),
+                Page::Tasks => (Icon::Tasks, TASKS),
             };
             let current = page == v.page;
             let size = if current { 20.0 } else { 6.0 };
@@ -856,11 +955,10 @@ impl Renderer {
         // An agent only appears here while it has a session. Its limits stay in the panel.
         let Some(row) = row else {
             let center = (split + COMPACT_GAP + width - COMPACT_MARGIN) / 2.0;
-            let style = (13.0, 500, MUTED);
             if weather {
                 self.weather_compact(d, center - temperature / 2.0, temperature);
             } else {
-                self.write([center, 20.5], 130.0, "Idle", style, Middle);
+                self.buddy([center, 15.5], 8.5, Mood::of(d, unix_now()), 0.0);
             }
             return;
         };
@@ -949,7 +1047,7 @@ impl Renderer {
             };
             let hot = d.fx.hover(Action::Settings, v.now);
             let ink = if hot > 0.5 { WHITE } else { ACCENT };
-            self.icon(Icon::Zenlid, [270.0, 83.0], 34.0, self.ink(MUTED), 1.0);
+            self.buddy([270.0, 85.0], 17.0, Mood::of(d, unix_now()), d.scene(v.now));
             self.write([270.0, 127.0], 480.0, title, (16.0, 600, WHITE), Middle);
             self.write(
                 [270.0, 150.0],
@@ -968,8 +1066,12 @@ impl Renderer {
             self.system(v, d);
         } else if page == Page::Weather {
             self.weather(v, d);
+        } else if page == Page::Prayer {
+            self.prayer(v, d);
+        } else if page == Page::Tasks {
+            self.todo(v, d);
         } else if d.idle() {
-            self.icon(Icon::Zenlid, [270.0, 83.0], 34.0, self.ink(MUTED), 1.0);
+            self.buddy([270.0, 85.0], 17.0, Mood::of(d, unix_now()), d.scene(v.now));
             let hint = "Activity appears when an agent with hooks starts work.";
             self.write(
                 [270.0, 127.0],
@@ -1123,11 +1225,14 @@ impl Renderer {
             if i > 0 {
                 self.card([24.0, y - 22.0, 516.0, y - 21.0], 0.0, LINE);
             }
-            let today = d.usage.today.as_ref().filter(|_| row.opens_usage());
-            let today = today.map(|t| format!("{} today", compact_number(t.tokens())));
+            // Several groups of one agent keep their names, because they share the count.
+            let today = d
+                .today(host)
+                .filter(|_| label.is_empty() && row.usage.is_some());
+            let today = today.map(|count| format!("{} today", compact_number(count)));
             let label = today.as_deref().unwrap_or(label);
-            if row.opens_usage() {
-                let hot = d.fx.hover(Action::Usage, v.now);
+            if let Some(action) = row.usage {
+                let hot = d.fx.hover(action, v.now);
                 self.glow([18.0, y - 20.0, 522.0, y + 20.0], hot);
             }
             let (icon, tone) = agent(host);
@@ -1187,7 +1292,8 @@ impl Renderer {
             42.0
         };
         let working = row.is_some_and(|r| r.status == ClaudeStatus::Working);
-        let host = row.map_or(Host::Claude, |r| r.host);
+        let host = d.detail_host();
+        let (group, meters) = d.detail_limits();
         self.mark([x, 78.0], 18.0, host);
         self.write(
             [x + 29.0, 75.0],
@@ -1198,10 +1304,12 @@ impl Renderer {
         );
         let label = row.map_or_else(
             || {
-                if d.rows.is_empty() {
-                    "No active sessions"
-                } else {
-                    "On this PC"
+                match (group, host) {
+                    // Codex counts for the account, on every device that uses it.
+                    ("", Host::Codex) => "This account",
+                    ("", Host::Claude) if d.rows.is_empty() => "No active sessions",
+                    ("", _) => "On this PC",
+                    (group, _) => group,
                 }
                 .into()
             },
@@ -1222,9 +1330,8 @@ impl Renderer {
         if row.is_some() || d.rows.is_empty() {
             self.status([516.0, 81.0], &status, 14.0, color, working);
         }
-        if host != Host::Claude {
+        if d.plain_detail() {
             self.card([24.0, 113.0, 516.0, 114.0], 0.0, LINE);
-            let meters = row.map_or(&[][..], |row| d.meters(row));
             if meters.is_empty() {
                 let note = if host.reports_limits() {
                     "No limits reported yet"
@@ -1240,16 +1347,33 @@ impl Renderer {
         }
 
         let session = row.and_then(|r| d.sessions.session_id(r.number));
-        let amounts = [
-            match session {
-                Some(_) if session == d.usage.session_id.as_deref() => d.usage.session,
-                Some(_) => None,
-                None => d.usage.week,
-            },
-            d.usage.five_hour,
-            None,
-            d.usage.today,
-        ];
+        let amounts = if host == Host::Claude {
+            [
+                match session {
+                    Some(_) if session == d.usage.session_id.as_deref() => d.usage.session,
+                    Some(_) => None,
+                    None => d.usage.week,
+                },
+                d.usage.five_hour,
+                None,
+                d.usage.today,
+            ]
+        } else {
+            [None; 4]
+        };
+        let tokens = d.tokens(host);
+        let own = tokens.zip(session).and_then(|(tokens, id)| {
+            let mut sessions = tokens.sessions.iter();
+            sessions.find_map(|(known, count)| (known == id).then_some(*count))
+        });
+        // Agents that do not count a session show the week instead.
+        let whole = session.is_none() || (host != Host::Claude && own.is_none());
+        let counts = if host == Host::Claude {
+            [0, 1, 2, 3].map(|i| amounts[i].map(|t: Totals| t.tokens()))
+        } else {
+            let week = tokens.and_then(|t| t.week);
+            [own.or(week), None, None, tokens.and_then(|t| t.today)]
+        };
         let cost = |t: &Totals| {
             if d.config.claude.show_cost {
                 t.cost_label().replace('≈', "≈ ")
@@ -1257,11 +1381,7 @@ impl Renderer {
                 String::new()
             }
         };
-        let first = if session.is_some() {
-            "This session"
-        } else {
-            "Last 7 days"
-        };
+        let first = if whole { "Last 7 days" } else { "This session" };
         for (i, title) in [first, "5-hour limit", "Weekly limit", "Today"]
             .into_iter()
             .enumerate()
@@ -1271,21 +1391,22 @@ impl Renderer {
                 self.card([x - 10.0, 120.0, x - 9.0, 199.0], 0.0, LINE);
             }
             let (value, sub, ink, tint) = if i == 0 || i == 3 {
-                match &amounts[i] {
-                    Some(t) => (
-                        format!("{} tok", compact_number(t.tokens())),
-                        cost(t),
+                match counts[i] {
+                    Some(count) => (
+                        format!("{} tok", compact_number(count)),
+                        amounts[i].as_ref().map_or_else(String::new, cost),
                         WHITE,
                         MUTED,
                     ),
                     None => ("—".into(), "No data".into(), WHITE, MUTED),
                 }
             } else {
-                let meter = d.meter(if i == 1 {
-                    &LimitWindow::FiveHour
+                let window = if i == 1 {
+                    LimitWindow::FiveHour
                 } else {
-                    &LimitWindow::Weekly
-                });
+                    LimitWindow::Weekly
+                };
+                let meter = meters.iter().find(|m| m.window == window);
                 match percent(meter, now) {
                     Some((text, color)) => (
                         format!("{text} used"),
@@ -1303,8 +1424,9 @@ impl Renderer {
 
         let details = d.hover.map(|i| match i {
             1 => {
-                let reset = d
-                    .meter(&LimitWindow::FiveHour)
+                let reset = meters
+                    .iter()
+                    .find(|m| m.window == LimitWindow::FiveHour)
                     .and_then(|m| m.resets_at)
                     .and_then(local_reset);
                 let used = amounts[1].map(|t| {
@@ -1317,9 +1439,7 @@ impl Renderer {
                     .collect::<Vec<_>>()
                     .join("   ·   ")
             }
-            2 => d
-                .limits
-                .meters
+            2 => meters
                 .iter()
                 .filter(|m| m.window != LimitWindow::FiveHour)
                 .filter_map(|m| {
@@ -1351,20 +1471,22 @@ impl Renderer {
             self.write([24.0, 229.0], 492.0, &details, (12.0, 500, SOFT), Start);
             return;
         }
-        let updated = d.limits.meters.iter().map(|m| m.observed_at).max();
+        let updated = meters.iter().map(|m| m.observed_at).max();
         let updated = match updated.map(|at| (now - at) / 60) {
             None => "No limit data".to_owned(),
             Some(minutes) if minutes < 1 => "Updated just now".into(),
             Some(minutes) => format!("Updated {minutes} min ago"),
         };
-        let mut status = if !d.status.is_empty() {
+        let mut status = if host != Host::Claude {
+            updated
+        } else if !d.status.is_empty() {
             d.status.to_owned()
         } else if !d.limits.status.is_empty() {
             d.limits.status.clone()
         } else {
             updated
         };
-        for m in d.scopes() {
+        for m in d.scopes().filter(|_| host == Host::Claude) {
             if let LimitWindow::WeeklyScoped {
                 model: Some(model), ..
             } = &m.window
@@ -1376,7 +1498,7 @@ impl Renderer {
         let hot = d.fx.hover(Action::Refresh, v.now);
         let ink = if hot > 0.5 { WHITE } else { MUTED };
         self.write([24.0, 229.0], 320.0, &status, (12.0, 500, ink), Start);
-        if d.config.claude.show_cost {
+        if d.config.claude.show_cost && host == Host::Claude {
             let note = "Estimate at API rates";
             self.write([516.0, 229.0], 160.0, note, (12.0, 500, MUTED), End);
         }

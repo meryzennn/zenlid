@@ -1,10 +1,10 @@
 //! Blocking operations run only on the worker, never inside the window procedure.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     env, fs,
     io::{self, Read},
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 use windows::{
@@ -168,14 +168,23 @@ impl Action {
 }
 
 fn notify() {
+    tell(0);
+}
+
+/// Asks the notch for the tour. Returns whether it runs.
+pub fn show_tour() -> bool {
+    tell(1)
+}
+
+/// The notch reads its settings again, or shows the tour if `what` is 1.
+fn tell(what: usize) -> bool {
     // SAFETY: Static class, title and registered-message strings; no pointers cross processes.
     unsafe {
         let message = RegisterWindowMessageW(w!("Zenlid.Config.Changed"));
-        if message != 0
-            && let Ok(hwnd) = FindWindowW(w!("Zenlid.Preview"), w!("Zenlid Preview"))
-        {
-            let _ = PostMessageW(Some(hwnd), message, WPARAM(0), LPARAM(0));
-        }
+        message != 0
+            && FindWindowW(w!("Zenlid.Preview"), w!("Zenlid Preview")).is_ok_and(|hwnd| {
+                PostMessageW(Some(hwnd), message, WPARAM(what), LPARAM(0)).is_ok()
+            })
     }
 }
 
@@ -278,11 +287,7 @@ impl Diagnostics {
             "off"
         };
         let version = match cli.as_deref() {
-            Some(exe) if check_version => match connection::version(exe) {
-                Ok(version) => clean(&version),
-                Err(error) => format!("Check failed: {}", clean(&error.to_string())),
-            },
-            Some(_) => "Not checked".into(),
+            Some(exe) => version(exe, check_version),
             None => "Unavailable".into(),
         };
         Self {
@@ -297,6 +302,52 @@ impl Diagnostics {
                 "Last event: —\r\nLast limits: —  ·  No local diagnostics".into()
             }),
         }
+    }
+}
+
+/// What the last check found, and the file it belongs to.
+#[derive(Deserialize, Serialize)]
+struct Checked {
+    path: PathBuf,
+    modified: SystemTime,
+    version: String,
+}
+
+/// The version stays known after the first check. A program that has changed since is asked
+/// again, and one that was never checked is left alone.
+fn version(exe: &Path, check: bool) -> String {
+    let modified = fs::metadata(exe).and_then(|file| file.modified());
+    let store = local().map(|local| local.join("claude.json"));
+    let known: Option<Checked> = store
+        .as_ref()
+        .ok()
+        .and_then(|store| fs::read(store).ok())
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    if let Some(known) = known.as_ref().filter(|_| !check)
+        && known.path == exe
+        && modified.as_ref().is_ok_and(|at| *at == known.modified)
+    {
+        return clean(&known.version);
+    }
+    if !check && known.is_none() {
+        return "Not checked".into();
+    }
+    match connection::version(exe) {
+        Ok(version) => {
+            if let (Ok(store), Ok(modified)) = (store, modified) {
+                let checked = Checked {
+                    path: exe.to_owned(),
+                    modified,
+                    version: version.clone(),
+                };
+                // Without the file, the next visit only has to ask again.
+                if let (Some(folder), Ok(bytes)) = (store.parent(), serde_json::to_vec(&checked)) {
+                    let _ = fs::create_dir_all(folder).and_then(|()| fs::write(&store, bytes));
+                }
+            }
+            clean(&version)
+        }
+        Err(error) => format!("Check failed: {}", clean(&error.to_string())),
     }
 }
 

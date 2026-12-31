@@ -1,56 +1,59 @@
-# Privasi dan keamanan
+# Privacy and security
 
-[Beranda](../README.md) · [Kontrak data](KONTRAK-DATA.md)
+[Home](../README.md) · [Data contract](KONTRAK-DATA.md)
 
-Dokumen ini mendefinisikan persyaratan implementasi. Setiap klaim privasi publik perlu dicocokkan dengan build rilis.
+This document defines implementation requirements. Every public privacy claim must be checked against the release build.
 
-## Data minimum
+## Minimum data
 
-| Informasi | Pemakaian | Penyimpanan dan penghapusan |
+| Information | Use | Storage and deletion |
 | --- | --- | --- |
-| Kuota dan reset | Tampilan dan ambang | Cache meter terakhir di `limits.json`. Buang saat profil berubah atau pengguna menghapus data |
-| Metadata sesi | Status, durasi dan folder | Memori selama sesi. Hapus pada SessionEnd |
-| Transkrip lokal | Hanya field statistik yang diizinkan | Tidak menyalin transkrip. Indeks agregat sementara. Jangan merekam prompt atau keluaran alat |
-| Pengaturan Claude | Connect dan Disconnect mulai v0.1 | Maksimal tiga backup lokal dengan perlindungan akses setara file asli. Jangan lampirkan ke laporan |
-| Media | Kontrol lokal melalui Windows | Sampul sementara. Hanya untuk sumber sah dan pilihan eksplisit. Cache maksimal 20 MB bila hak penyimpanan jelas |
-| Shelf | Menampilkan referensi berkas | Simpan lokasi lokal. Remove dan Clear tidak menghapus sumber |
-| Lirik | Teks lagu yang sedang diputar. Mati secara bawaan | Judul, artis, album dan durasi dikirim ke LRCLIB.net sekali per lagu, sampai lima permintaan bila namanya perlu dicoba ulang. Berlaku untuk semua pemutar, termasuk Spotify dan browser. Hasilnya hanya di memori |
-| Codex, Antigravity, omp | Status sesi setelah pengguna menekan Connect | Helper membaca payload hook dari agen lalu meneruskan hanya nama event, ID sesi, nama folder terakhir dan jenis alat yang dikenal. Prompt, jawaban dan perintah dibuang di helper dan tidak ditulis. Tidak ada permintaan jaringan. Ekstensi omp sendiri tidak mengirim prompt ke helper |
-| Cuaca | Prakiraan untuk lokasi pilihan. Tampil secara bawaan, tetapi tidak ada permintaan sebelum lokasi dipilih | Koordinat yang dibulatkan ke dua desimal dikirim ke Open-Meteo.com dua kali per jam. Teks pencarian kota dikirim ke layanan yang sama. Prakiraan terakhir di `weather.json`, dihapus saat cuaca dimatikan. Kota dan koordinat pilihan ada di konfigurasi |
-| Pembaruan | Daftar rilis Zenlid, lalu installer versi baru | Sekali sehari ke api.github.com dan github.com, menyala secara bawaan dan bisa dimatikan. Hanya nama dan versi Zenlid yang terkirim sebagai user agent. Installer disimpan di `%LOCALAPPDATA%\Zenlid\update` dan dihapus bila hash-nya salah |
-| Clipboard v1.0 | Riwayat lokal opsional | Maksimal 20 item, DPAPI per pengguna, hormati penanda pengecualian dan sediakan Clear |
-| Diagnostik | Kategori gagal, versi dan durasi | Tiga file maksimal 1 MB per file. Tidak ada pengiriman otomatis |
+| Quota and reset | Display and thresholds | Cache of the last meters in `limits.json`. Discard when the profile changes or the user deletes data |
+| Session metadata | Status, duration and folder | In memory during the session. Delete on SessionEnd |
+| Local transcripts | Only the allowed statistics fields | Does not copy transcripts. Temporary aggregate index. Do not record prompts or tool output |
+| Claude settings | Connect and Disconnect from v0.1 | At most three local backups with access protection equal to the original file. Do not attach them to reports |
+| Media | Local control through Windows | Temporary covers. Only for legitimate sources and an explicit choice. Cache of at most 20 MB if the storage rights are clear |
+| Shelf | Shows file references | Stores local locations. Remove and Clear do not delete the source |
+| Lyrics | Text of the song that is playing. Off by default | The title, artist, album and duration are sent to LRCLIB.net once per song, up to five requests if the name needs to be retried. Applies to all players, including Spotify and browsers. The results are only in memory |
+| Codex, Antigravity, omp | Session status after the user presses Connect | The helper reads the hook payload from the agent, then forwards only the event name, session ID, last folder name and known tool type. Prompts, answers and commands are discarded in the helper and not written. There are no network requests. The omp extension itself does not send prompts to the helper |
+| Codex and Antigravity usage | Tokens of today, the last 7 days and a session | Codex answers through its own app server, which asks its service. For Antigravity, Zenlid opens the local conversation databases read-only and keeps only counts, times and response IDs in memory. The text of a conversation is not read into the result, stored or sent |
+| To-do | The tasks that the user types | In `todo.json` on the PC, never sent. Finished tasks are removed the next day |
+| Prayer times | The five times and a reminder. Off by default | Calculated on the PC. Only a city search goes to Open-Meteo.com. The chosen city and coordinates are in the configuration |
+| Weather | Forecast for the chosen location. Shown by default, but there is no request before a location is chosen | Coordinates rounded to two decimals are sent to Open-Meteo.com twice per hour. City search text is sent to the same service. The last forecast is in `weather.json`, deleted when weather is turned off. The chosen city and coordinates are in the configuration |
+| Updates | The list of Zenlid releases, then the installer of the new version | Once a day to api.github.com and github.com, on by default and can be turned off. Only the Zenlid name and version are sent, as the user agent. The installer is stored in `%LOCALAPPDATA%\Zenlid\update` and deleted if its hash is wrong |
+| Clipboard v1.0 | Optional local history | At most 20 items, per-user DPAPI, respect exclusion markers and provide Clear |
+| Diagnostics | Failure category, version and duration | Three files of at most 1 MB per file. No automatic sending |
 
-Jangan membuka file kredensial, Credential Manager, cookie atau variabel token. Jangan mencetak seluruh environment, stream CLI, stdin hook, prompt, argumen alat, judul lagu, koordinat, ID akun atau lokasi file pribadi. Gunakan data contoh untuk screenshot dan laporan masalah.
+Do not open credential files, Credential Manager, cookies or token variables. Do not print the whole environment, CLI streams, hook stdin, prompts, tool arguments, song titles, coordinates, account IDs or personal file locations. Use sample data for screenshots and issue reports.
 
-## Batas kepercayaan
+## Trust boundaries
 
-- Jalankan CLI resmi melalui jalur absolut executable yang dipilih. Argumen tetap dan terpisah, tanpa shell. Jangan menjalankan teks dari kuota atau hook. Tolak lokasi yang tidak valid dan jangan menjalankan file dari folder Shelf secara otomatis.
-- Batasi named pipe ke SID pengguna dengan descriptor eksplisit dan tolak klien remote. Nama berbasis SID sendiri tidak membuktikan identitas. Perlakukan proses lain dalam akun yang sama sebagai sumber input yang perlu divalidasi. Jika identitas penerima tidak dapat dipercaya, jangan mengirim data sensitif atau keputusan.
-- Validasi ukuran, versi, tipe dan karakter kontrol. Tampilkan plain text. Jika penghilangan karakter bisa mengubah arti sebuah perintah, tampilkan peringatan dan arahkan ke host. Jangan menyetujui representasi yang dipotong.
-- Batasi pembacaan transkrip pada lokasi yang diizinkan dalam profil aktif. Validasi lokasi akhir, termasuk ketika ada reparse point. Jika gagal, sembunyikan statistik sesi. Jangan menjelajah ke lokasi lain.
-- Berkas sementara dan backup mengandung konfigurasi yang mungkin sensitif. Batasi akses, jangan memasukkan ke repo dan jangan mengembalikan backup tanpa verifikasi perubahan terbaru.
+- Run the official CLI through the absolute path of the chosen executable. Arguments are fixed and separate, without a shell. Do not run text from quotas or hooks. Reject invalid locations and do not automatically run files from the Shelf folder.
+- Restrict the named pipe to the user's SID with an explicit descriptor and reject remote clients. A SID-based name alone does not prove identity. Treat other processes in the same account as input sources that need validation. If the receiver's identity cannot be trusted, do not send sensitive data or decisions.
+- Validate size, version, types and control characters. Show plain text. If removing characters could change the meaning of a command, show a warning and direct the user to the host. Do not approve a truncated representation.
+- Limit transcript reading to the allowed locations in the active profile. Validate the final location, including when there is a reparse point. If it fails, hide the session statistics. Do not browse to other locations.
+- Temporary files and backups contain configuration that may be sensitive. Restrict access, do not put them in the repo and do not restore a backup without verifying the latest changes.
 
-## Jaringan
+## Network
 
-Zenlid tidak memerlukan port masuk atau telemetri. Permintaan `/usage` dapat menyebabkan CLI resmi mengakses layanan Claude. Tampilkan hal ini saat integrasi diaktifkan. Untuk LRCLIB, jelaskan pengiriman judul, artis, album dan durasi sebelum aktivasi. Untuk cuaca, jelaskan pengiriman kota atau koordinat ke Open-Meteo. Lokasi otomatis memerlukan izin. Pembaruan GitHub dapat dimatikan. Jangan menyertakan input Claude dalam permintaan layanan lain.
+Zenlid does not need inbound ports or telemetry. A `/usage` request can cause the official CLI to access Claude services. Show this when the integration is enabled. For LRCLIB, explain that the title, artist, album and duration are sent before activation. For weather, explain that the city or coordinates are sent to Open-Meteo. Automatic location requires permission. GitHub updates can be turned off. Do not include Claude input in requests to other services.
 
-## Beberapa agen dan media
+## Multiple agents and media
 
-Gunakan konteks profil berbeda untuk setiap adapter. Jangan membaca auth.json, menyalin kunci, memindai percakapan atau merekam layar. Buang prompt, jawaban model, argumen alat dan identitas pribadi di batas penerimaan. Setiap permintaan kuota melalui CLI atau App Server dapat memicu jaringan dari aplikasi tersebut. Jelaskan sebelum opt-in. Jangan mengakses akun hanya untuk menemukan jenis host.
+Use a different profile context for each adapter. Do not read auth.json, copy keys, scan the text of conversations or record the screen. Glass lets Windows blur what is behind the notch; Zenlid never receives that picture. Discard prompts, model answers, tool arguments and personal identities at the receiving boundary. Every quota request through a CLI or App Server can trigger network traffic from that application. Explain this before opt-in. Do not access an account just to discover the host type.
 
-Pemilik mengizinkan pencarian lirik untuk lagu dari Spotify (K35). Lagu tanpa artis atau durasi tidak dicari. Hindari cache permanen cover dan pisahkan data pemutar dari event agen. Lihat [batas sumber](MUSIK-DAN-LIRIK.md).
+The owner allows lyrics search for songs from Spotify (K35). Songs without an artist or duration are not searched. Avoid a permanent cover cache and separate player data from agent events. See the [source limits](MUSIK-DAN-LIRIK.md).
 
-## Keputusan izin khusus Claude v0.5
+## Permission decisions for Claude v0.5 only
 
-Fase 0 dan v0.1 hanya mengamati. Mode keputusan harus mati secara bawaan. Persyaratan berikut berlaku sebelum keputusan di notch tersedia.
+Phase 0 and v0.1 only observe. Decision mode must be off by default. The following requirements apply before decisions in the notch are available.
 
-1. Hanya handler sinkron untuk permintaan interaktif yang didukung. Pisahkan dari pengamatan biasa. Buat identitas lokal sekali pakai per koneksi permintaan. Hubungkan UI dengan sesi, generasi, isi utuh dan deadline.
-2. Saat ada dua permintaan, tampilkan yang tertua. Klik hanya berlaku untuk item yang terlihat. Saat item berubah, ulangi penundaan 500 ms dan pemeriksaan keterbacaan. Jangan mewariskan klik atau fokus.
-3. Jangan menampilkan Allow jika perintah tidak lengkap, memuat informasi sensitif, berubah, tidak didukung, atau status host meragukan. Bila harus menggulir, tunggu sampai bagian terakhir terlihat. Tidak ada Allow All.
-4. Saat timeout, batal, koneksi putus, host menjawab lebih dahulu, app berhenti atau layar tersembunyi, nonaktifkan kontrol dan abaikan jawaban terlambat. Jangan mengeluarkan keputusan otomatis. Host menjalankan aturan izinnya sendiri.
-5. Bila korelasi, pembatalan atau jalur kembali tidak bisa dibuktikan pada sebuah host, pertahankan mode pemberitahuan pada host tersebut.
+1. Only synchronous handlers for supported interactive requests. Separate them from ordinary observation. Create a single-use local identity per request connection. Link the UI to the session, generation, complete content and deadline.
+2. When there are two requests, show the oldest. A click applies only to the visible item. When the item changes, repeat the 500 ms delay and the readability check. Do not carry over clicks or focus.
+3. Do not show Allow if the command is incomplete, contains sensitive information, has changed, is not supported, or the host status is doubtful. If scrolling is needed, wait until the last part is visible. There is no Allow All.
+4. On timeout, cancellation, a lost connection, the host answering first, the app stopping or a hidden screen, disable the controls and ignore late answers. Do not issue automatic decisions. The host runs its own permission rules.
+5. If correlation, cancellation or the return path cannot be proven on a host, keep notification mode on that host.
 
-## Sebelum distribusi
+## Before distribution
 
-Periksa fixture, paket ZIP, log dan tangkapan layar agar bebas informasi pribadi. Uji Disconnect, uninstall, pembatalan pembaruan dan penghapusan data lokal pada profil uji. Sediakan pilihan yang membedakan data aplikasi dari file milik pengguna. Tinjau izin dependensi dan aset serta syarat layanan eksternal.
+Check that fixtures, ZIP packages, logs and screenshots are free of personal information. Test Disconnect, uninstall, update cancellation and local data deletion on a test profile. Provide a choice that distinguishes application data from files that belong to the user. Review the licenses of dependencies and assets and the terms of external services.

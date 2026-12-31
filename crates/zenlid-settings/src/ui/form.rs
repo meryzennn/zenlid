@@ -7,7 +7,7 @@ use std::{
 };
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, WPARAM},
+        Foundation::{HWND, LPARAM, POINT, WPARAM},
         UI::{
             Controls::{EM_SETLIMITTEXT, TBM_SETPAGESIZE, TBM_SETPOS, TBM_SETRANGE},
             Input::KeyboardAndMouse::EnableWindow,
@@ -17,12 +17,17 @@ use windows::{
     core::{HSTRING, Result, w},
 };
 use zenlid_core::{
-    config::{ACCENTS, CLOCKS, Config, General, TITLE_WIDTHS, Weather},
+    config::{
+        ACCENTS, CLOCKS, Config, FRAME_RATES, General, Prayer, REMIND_MINUTES, THEMES,
+        TITLE_WIDTHS, Weather,
+    },
+    theme::Theme,
     weather::{Place, valid_place},
 };
 use zenlid_hook::links::{SetupState, SetupStates};
 
 /// The first page ID. IDs of pages have no gaps.
+pub const PRAYER: i32 = 6;
 pub const LOOK: i32 = 7;
 pub const MORE: i32 = 8;
 pub const TABS: i32 = 9;
@@ -69,8 +74,8 @@ const LIMIT: i32 = 54;
 const RESET: i32 = 55;
 const MINIMUM: i32 = 56;
 const THRESHOLDS: i32 = 57;
-const SCALE: i32 = 58;
-const OFFSET: i32 = 59;
+pub const SCALE: i32 = 58;
+pub const OFFSET: i32 = 59;
 const AUDIO: i32 = 60;
 const ARTWORK: i32 = 61;
 const IGNORE: i32 = 62;
@@ -98,14 +103,14 @@ const LONGITUDE: i32 = 82;
 pub const RESULT: i32 = 83;
 pub const LAST_RESULT: i32 = 85;
 /// One row per tab in `PAGES`. Its place on the page follows the chosen order.
-pub const TAB: i32 = 86;
-pub const LAST_TAB: i32 = TAB + 5;
+pub const TAB: i32 = 240;
+pub const LAST_TAB: i32 = TAB + 7;
 const SOUND_NAME: i32 = 92;
 pub const SOUND_PLAY: i32 = 93;
 pub const SOUND_CHOOSE: i32 = 94;
 const SOUND_KIND: i32 = 95;
 pub const SOUND_FILE: i32 = SOUND_KIND + 101;
-const VOLUME: i32 = 96;
+pub const VOLUME: i32 = 96;
 const VOLUME_VALUE: i32 = 97;
 const LYRICS: i32 = 104;
 const CLOSED_LYRICS: i32 = 105;
@@ -122,26 +127,61 @@ pub const LAST_TINT: i32 = TINT + 5;
 const SHAPE: i32 = 220;
 const ROOM: i32 = 225;
 const MASCOT: i32 = 230;
+const MOODS: i32 = 233;
+/// The parts of the System page, in the order of `parts`.
+const PART: i32 = 250;
+pub const SCALE_VALUE: i32 = 258;
+pub const OFFSET_VALUE: i32 = 259;
+pub const THEME: i32 = 260;
+pub const LAST_THEME: i32 = THEME + 6;
+const GLASS: i32 = 268;
+const GLASS_VALUE: i32 = 269;
+const SHOW_PRAYER: i32 = 270;
+const FROM_WEATHER: i32 = 271;
+pub const PRAYER_CITY: i32 = 272;
+const PRAYER_PLACE: i32 = 274;
+const HANAFI: i32 = 275;
+const PRAYER_ALERTS: i32 = 276;
+const ADHAN_NAME: i32 = 277;
+pub const ADHAN_PLAY: i32 = 278;
+pub const ADHAN_CHOOSE: i32 = 279;
+pub const ADHAN_CLEAR: i32 = 280;
+const REMIND: i32 = 295;
+const FPS: i32 = 300;
+const SAVING: i32 = 304;
+pub const TOUR: i32 = 310;
+pub const SCALE_RESET: i32 = 311;
+pub const OFFSET_RESET: i32 = 312;
+pub const PRAYER_RESULT: i32 = 307;
+pub const LAST_PRAYER_RESULT: i32 = 309;
 const AUTO_UPDATE: i32 = 231;
 pub const UPDATE: i32 = 232;
 const MINIMAL: i32 = 112;
 const CLOCK: i32 = 113;
-pub const OUTLINE: i32 = 114;
+const OUTLINE: i32 = 114;
 const EXPANDED_LYRICS: i32 = 115;
 const LYRICS_OFFSET: i32 = 116;
 
 /// Tabs with a page, and the switch that turns each feature on.
-const PAGES: [(&str, &str, i32); 6] = [
+const PAGES: [(&str, &str, i32); 8] = [
     ("agents", "Agents", SHOW_AGENTS),
     ("music", "Music", AUDIO),
     ("timer", "Timer", COUNTDOWN),
     ("shelf", "Shelf", SHOW_SHELF),
     ("system", "System", SHOW_SYSTEM),
     ("weather", "Weather", SHOW_WEATHER),
+    ("prayer", "Prayer times", SHOW_PRAYER),
+    // It has nothing else to set, so its row is the switch itself.
+    ("tasks", "To-do", LAST_TAB),
 ];
+
+/// The size in the file that the notch calls 100%.
+const DEFAULT_SCALE: u32 = 125;
 
 /// Missing from the Windows metadata.
 pub const TBM_GETPOS: u32 = WM_USER;
+pub const TBM_GETRANGEMIN: u32 = WM_USER + 1;
+pub const TBM_GETRANGEMAX: u32 = WM_USER + 2;
 
 /// Supporting text inside a card, and its label above the card.
 pub const HINT: i32 = -1;
@@ -173,10 +213,12 @@ const ALERT_SOUNDS: [(&str, i32); 3] = [
     ("file", SOUND_FILE),
 ];
 
-pub const SIZE: (i32, i32) = (652, 552);
+pub const SIZE: (i32, i32) = (652, 620);
 pub const SIDEBAR: i32 = 192;
 pub const PANE: [i32; 2] = [214, 418];
-pub const FOOTER: i32 = 510;
+/// Where a page starts, below the heading.
+pub const PAGE_TOP: i32 = 52;
+pub const FOOTER: i32 = 578;
 /// The strip at the top that moves the window.
 pub const CAPTION: i32 = 40;
 
@@ -185,6 +227,8 @@ pub enum Kind {
     Label,
     /// Right-aligned text.
     Value,
+    /// Centered text.
+    Middle,
     Button,
     /// A checkbox drawn as a row with a switch. A second line is its hint.
     Toggle,
@@ -231,7 +275,8 @@ const CONTROLS: &[Spec] = &[
     (0, SHELF, Button, [10, 362, 172, 30], "Shelf"),
     (0, SYSTEM, Button, [10, 394, 172, 30], "System"),
     (0, WEATHER, Button, [10, 426, 172, 30], "Weather"),
-    (0, ABOUT, Button, [10, 516, 172, 30], "About"),
+    (0, PRAYER, Button, [10, 458, 172, 30], "Prayer times"),
+    (0, ABOUT, Button, [10, 584, 172, 30], "About"),
     (0, HEADING, Label, [214, 20, 418, 26], "General"),
 
     (GENERAL, SECTION, Label, section(64), "Startup"),
@@ -247,8 +292,11 @@ const CONTROLS: &[Spec] = &[
     (GENERAL, SECTION, Label, section(262), "Interface"),
     (GENERAL, 0, Label, [228, 292, 190, 20], "Language"),
     (GENERAL, 0, Value, [428, 292, 190, 20], "English"),
-    (GENERAL, SECTION, Label, section(336), "Updates"),
-    (GENERAL, AUTO_UPDATE, Toggle, row(354, 48), "Update automatically\nLooks on GitHub once a day and installs new versions"),
+    (GENERAL, SECTION, Label, section(336), "Mascot"),
+    (GENERAL, MOODS, Toggle, row(354, 46), "Show what is going on\nZenlid nods to music, types, waves and carries an umbrella"),
+    (GENERAL, MASCOT, Toggle, row(400, 46), "Sleepy goodbye\nZenlid dozes off before the notch hides"),
+    (GENERAL, SECTION, Label, section(458), "Updates"),
+    (GENERAL, AUTO_UPDATE, Toggle, row(476, 48), "Update automatically\nLooks on GitHub once a day and installs new versions"),
 
     (LOOK, SECTION, Label, section(64), "Clock"),
     (LOOK, FACE, Tile, [226, 92, 75, 62], "Mono"),
@@ -260,24 +308,37 @@ const CONTROLS: &[Spec] = &[
     (LOOK, HOURS, Segment, [391, 173, 74, 26], "Windows"),
     (LOOK, HOURS + 1, Segment, [466, 173, 74, 26], "12-hour"),
     (LOOK, HOURS + 2, Segment, [541, 173, 74, 26], "24-hour"),
-    (LOOK, SECTION, Label, section(222), "Color and shape"),
-    (LOOK, 0, Label, [228, 252, 150, 20], "Accent color"),
-    (LOOK, TINT, Tile, [440, 248, 28, 28], "Orange"),
-    (LOOK, TINT + 1, Tile, [470, 248, 28, 28], "Blue"),
-    (LOOK, TINT + 2, Tile, [500, 248, 28, 28], "Green"),
-    (LOOK, TINT + 3, Tile, [530, 248, 28, 28], "Pink"),
-    (LOOK, TINT + 4, Tile, [560, 248, 28, 28], "Purple"),
-    (LOOK, TINT + 5, Tile, [590, 248, 28, 28], "Silver"),
-    (LOOK, 0, Label, [228, 296, 150, 20], "Shape"),
-    (LOOK, SHAPE, Segment, [391, 292, 112, 26], "Notch"),
-    (LOOK, SHAPE + 1, Segment, [504, 292, 111, 26], "Floating pill"),
-    (LOOK, SECTION, Label, section(342), "Closed notch"),
-    (LOOK, 0, Label, [228, 371, 160, 20], "Room for song titles"),
-    (LOOK, ROOM, Segment, [391, 367, 52, 26], "Short"),
-    (LOOK, ROOM + 1, Segment, [443, 367, 68, 26], "Medium"),
-    (LOOK, ROOM + 2, Segment, [511, 367, 52, 26], "Long"),
-    (LOOK, ROOM + 3, Segment, [563, 367, 52, 26], "Full"),
-    (LOOK, MASCOT, Toggle, row(402, 48), "Sleepy goodbye\nZenlid dozes off before the notch hides"),
+    (LOOK, SECTION, Label, section(222), "Theme"),
+    (LOOK, THEME, Tile, [226, 250, 52, 52], "Black"),
+    (LOOK, THEME + 1, Tile, [282, 250, 52, 52], "Graphite"),
+    (LOOK, THEME + 2, Tile, [339, 250, 52, 52], "Midnight"),
+    (LOOK, THEME + 3, Tile, [395, 250, 52, 52], "Forest"),
+    (LOOK, THEME + 4, Tile, [452, 250, 52, 52], "Plum"),
+    (LOOK, THEME + 5, Tile, [508, 250, 52, 52], "Light"),
+    (LOOK, THEME + 6, Tile, [565, 250, 52, 52], "Glass"),
+    (LOOK, 0, Label, [228, 319, 110, 20], "Glass tint"),
+    (LOOK, HINT, Label, [350, 321, 40, 16], "Clear"),
+    (LOOK, GLASS, Slider, [390, 317, 150, 24], "Glass tint"),
+    (LOOK, HINT, Value, [540, 321, 36, 16], "Dark"),
+    (LOOK, GLASS_VALUE, Value, [578, 319, 40, 20], ""),
+    (LOOK, SECTION, Label, section(364), "Color and shape"),
+    (LOOK, 0, Label, [228, 386, 200, 18], "Accent color"),
+    (LOOK, HINT, Label, [228, 404, 200, 18], "Rings and highlights"),
+    (LOOK, TINT, Tile, [440, 390, 28, 28], "Orange"),
+    (LOOK, TINT + 1, Tile, [470, 390, 28, 28], "Blue"),
+    (LOOK, TINT + 2, Tile, [500, 390, 28, 28], "Green"),
+    (LOOK, TINT + 3, Tile, [530, 390, 28, 28], "Pink"),
+    (LOOK, TINT + 4, Tile, [560, 390, 28, 28], "Purple"),
+    (LOOK, TINT + 5, Tile, [590, 390, 28, 28], "Silver"),
+    (LOOK, 0, Label, [228, 438, 150, 20], "Shape"),
+    (LOOK, SHAPE, Segment, [391, 434, 112, 26], "Notch"),
+    (LOOK, SHAPE + 1, Segment, [504, 434, 111, 26], "Floating pill"),
+    (LOOK, SECTION, Label, section(482), "Closed notch"),
+    (LOOK, 0, Label, [228, 511, 160, 20], "Room for song titles"),
+    (LOOK, ROOM, Segment, [391, 507, 52, 26], "Short"),
+    (LOOK, ROOM + 1, Segment, [443, 507, 68, 26], "Medium"),
+    (LOOK, ROOM + 2, Segment, [511, 507, 52, 26], "Long"),
+    (LOOK, ROOM + 3, Segment, [563, 507, 52, 26], "Full"),
 
     (TABS, SECTION, Label, section(64), "Order and visibility"),
     (TABS, TAB, Toggle, tab(0), "Agents"),
@@ -286,8 +347,10 @@ const CONTROLS: &[Spec] = &[
     (TABS, TAB + 3, Toggle, tab(3), "Shelf"),
     (TABS, TAB + 4, Toggle, tab(4), "System"),
     (TABS, TAB + 5, Toggle, tab(5), "Weather"),
-    (TABS, SECTION, Label, section(356), "Drag a tab to move it, or select it and press Alt+Up or Alt+Down."),
-    (TABS, SECTION, Label, section(376), "Turning a tab off also stops its alerts and background work."),
+    (TABS, TAB + 6, Toggle, tab(6), "Prayer times"),
+    (TABS, TAB + 7, Toggle, tab(7), "To-do"),
+    (TABS, SECTION, Label, section(444), "Drag a tab to move it, or select it and press Alt+Up or Alt+Down."),
+    (TABS, SECTION, Label, section(464), "Turning a tab off also stops its alerts and background work."),
 
     (AGENTS, SECTION, Label, section(64), "Visibility"),
     (AGENTS, SHOW_AGENTS, Toggle, row(82, 38), "Show Agents in the notch"),
@@ -369,20 +432,37 @@ const CONTROLS: &[Spec] = &[
     (ALERTS, SOUND_CHOOSE, Button, [546, 473, 72, 28], "Choose…"),
 
     (DISPLAY, SECTION, Label, section(64), "Size and position"),
-    (DISPLAY, 0, Label, [228, 93, 280, 20], "Size (100–150%)"),
-    (DISPLAY, SCALE, Edit, [530, 88, 88, 30], ""),
-    (DISPLAY, 0, Label, [228, 135, 280, 20], "Distance from the top (0–120 DIP)"),
-    (DISPLAY, OFFSET, Edit, [530, 130, 88, 30], ""),
-    (DISPLAY, MINIMAL, Toggle, row(166, 42), "Minimal notch\nA smaller pill when nothing is playing"),
-    (DISPLAY, OUTLINE, Toggle, row(208, 42), "Contrast outline\nThin edge for dark wallpapers"),
-    (DISPLAY, SECTION, Label, section(258), "Show in the closed notch"),
-    (DISPLAY, NOTCH_MUSIC, Toggle, row(276, 36), "Music"),
-    (DISPLAY, CLOCK, Toggle, row(312, 36), "Date and time"),
-    (DISPLAY, CLOSED, Toggle, row(348, 36), "Weather"),
-    (DISPLAY, NOTCH_AGENTS, Toggle, row(384, 36), "Agent and its limit"),
-    (DISPLAY, SECTION, Label, section(428), "Screen"),
-    (DISPLAY, 0, Label, [228, 455, 244, 20], "Windows primary display"),
-    (DISPLAY, HINT, Label, [228, 475, 244, 18], "Shown on dark and light wallpapers"),
+    (DISPLAY, 0, Label, [228, 90, 110, 20], "Size"),
+    (DISPLAY, SCALE_RESET, Button, [228, 111, 54, 22], "Reset"),
+    (DISPLAY, HINT, Label, [366, 90, 50, 16], "Small"),
+    (DISPLAY, HINT, Middle, [416, 90, 102, 16], "100% · Default"),
+    (DISPLAY, HINT, Value, [510, 90, 60, 16], "Big"),
+    (DISPLAY, SCALE, Slider, [358, 106, 218, 24], "Size"),
+    (DISPLAY, SCALE_VALUE, Value, [578, 108, 40, 20], ""),
+    (DISPLAY, 0, Label, [228, 148, 124, 20], "Distance from top"),
+    (DISPLAY, OFFSET_RESET, Button, [228, 169, 54, 22], "Reset"),
+    (DISPLAY, HINT, Label, [366, 148, 90, 16], "Screen edge"),
+    (DISPLAY, HINT, Value, [510, 148, 60, 16], "Lower"),
+    (DISPLAY, OFFSET, Slider, [358, 164, 218, 24], "Distance from top"),
+    (DISPLAY, OFFSET_VALUE, Value, [578, 166, 40, 20], ""),
+    (DISPLAY, MINIMAL, Toggle, row(198, 44), "Minimal notch\nA smaller pill when nothing is playing"),
+    (DISPLAY, OUTLINE, Toggle, row(242, 44), "Contrast outline\nThin edge for dark wallpapers"),
+    (DISPLAY, SECTION, Label, section(300), "Show in the closed notch"),
+    (DISPLAY, NOTCH_MUSIC, Toggle, row(318, 34), "Music"),
+    (DISPLAY, CLOCK, Toggle, row(352, 34), "Date and time"),
+    (DISPLAY, CLOSED, Toggle, row(386, 34), "Weather"),
+    (DISPLAY, NOTCH_AGENTS, Toggle, row(420, 34), "Agent and its limit"),
+    (DISPLAY, SECTION, Label, section(466), "Motion"),
+    (DISPLAY, 0, Label, [228, 496, 150, 20], "Frames per second"),
+    (DISPLAY, FPS, Segment, [391, 493, 74, 26], "Adaptive"),
+    (DISPLAY, FPS + 1, Segment, [465, 493, 50, 26], "30"),
+    (DISPLAY, FPS + 2, Segment, [515, 493, 50, 26], "60"),
+    (DISPLAY, FPS + 3, Segment, [565, 493, 50, 26], "90"),
+    (DISPLAY, 0, Label, [228, 533, 150, 20], "Power saving"),
+    (DISPLAY, HINT, Label, [228, 551, 170, 16], "Auto: while on battery"),
+    (DISPLAY, SAVING, Segment, [421, 537, 64, 26], "Auto"),
+    (DISPLAY, SAVING + 1, Segment, [485, 537, 65, 26], "Off"),
+    (DISPLAY, SAVING + 2, Segment, [550, 537, 65, 26], "On"),
 
     (MUSIC, SECTION, Label, section(64), "Playback"),
     (MUSIC, AUDIO, Toggle, row(82, 42), "Show Music\nSee and control what Windows is playing"),
@@ -420,6 +500,14 @@ const CONTROLS: &[Spec] = &[
 
     (SYSTEM, SECTION, Label, section(64), "Performance"),
     (SYSTEM, SHOW_SYSTEM, Toggle, row(82, 48), "Show System\nMeasures your PC only while this page is open"),
+    (SYSTEM, SECTION, Label, section(144), "What it shows"),
+    (SYSTEM, PART, Toggle, row(162, 36), "CPU"),
+    (SYSTEM, PART + 1, Toggle, row(198, 36), "Memory"),
+    (SYSTEM, PART + 2, Toggle, row(234, 36), "GPU"),
+    (SYSTEM, PART + 3, Toggle, row(270, 36), "Disk"),
+    (SYSTEM, PART + 4, Toggle, row(306, 36), "Network"),
+    (SYSTEM, PART + 5, Toggle, row(342, 36), "Time since Windows started"),
+    (SYSTEM, PART + 6, Toggle, row(378, 48), "Temperature\nWhere Windows can read it. That is rarely the CPU"),
 
     (WEATHER, SECTION, Label, section(64), "Forecast"),
     (WEATHER, SHOW_WEATHER, Toggle, row(82, 48), "Show Weather\nSends the area below to Open-Meteo.com twice an hour"),
@@ -439,20 +527,46 @@ const CONTROLS: &[Spec] = &[
     (WEATHER, RESULT + 1, Button, [214, 393, 418, 27], ""),
     (WEATHER, RESULT + 2, Button, [214, 423, 418, 27], ""),
 
+    (PRAYER, SECTION, Label, section(64), "Prayer times"),
+    (PRAYER, SHOW_PRAYER, Toggle, row(82, 46), "Show Prayer times\nCalculated on this PC, without the internet"),
+    (PRAYER, SECTION, Label, section(140), "Location"),
+    (PRAYER, FROM_WEATHER, Toggle, row(158, 46), "Use the location from Weather\nOr turn this off and choose another city"),
+    (PRAYER, 0, Label, [228, 215, 60, 20], "City"),
+    (PRAYER, PRAYER_CITY, Edit, [300, 210, 318, 30], ""),
+    (PRAYER, PRAYER_PLACE, Label, [228, 250, 390, 18], ""),
+    (PRAYER, PRAYER_RESULT, Button, [224, 247, 398, 27], ""),
+    (PRAYER, PRAYER_RESULT + 1, Button, [224, 276, 398, 27], ""),
+    (PRAYER, PRAYER_RESULT + 2, Button, [224, 305, 398, 27], ""),
+    (PRAYER, SECTION, Label, section(348), "Calculation"),
+    (PRAYER, HANAFI, Toggle, row(366, 46), "Later Asr of the Hanafi school\nThe rest follows the authority of your region"),
+    (PRAYER, SECTION, Label, section(424), "Reminder"),
+    (PRAYER, PRAYER_ALERTS, Toggle, row(442, 44), "Tell me when it is time\nIn a full-screen game you only hear it"),
+    (PRAYER, 0, Label, [228, 498, 150, 20], "Also before"),
+    (PRAYER, REMIND, Segment, [391, 494, 56, 26], "Off"),
+    (PRAYER, REMIND + 1, Segment, [447, 494, 56, 26], "5 min"),
+    (PRAYER, REMIND + 2, Segment, [503, 494, 56, 26], "10 min"),
+    (PRAYER, REMIND + 3, Segment, [559, 494, 56, 26], "15 min"),
+    (PRAYER, 0, Label, [228, 542, 60, 20], "Sound"),
+    (PRAYER, ADHAN_NAME, Value, [290, 542, 134, 20], ""),
+    (PRAYER, ADHAN_PLAY, Button, [434, 538, 50, 28], "Play"),
+    (PRAYER, ADHAN_CHOOSE, Button, [488, 538, 72, 28], "Choose…"),
+    (PRAYER, ADHAN_CLEAR, Button, [564, 538, 54, 28], "Reset"),
+
     (ABOUT, SECTION, Label, section(64), "Application"),
     (ABOUT, 0, Label, [290, 95, 170, 20], "Zenlid for Windows"),
     (ABOUT, 0, Value, [460, 95, 158, 20], env!("CARGO_PKG_VERSION")),
     (ABOUT, HINT, Label, [290, 117, 328, 18], "Free and open source under the MIT License"),
-    (ABOUT, UPDATE, Button, [228, 152, 138, 30], "Check for updates"),
-    (ABOUT, RELEASES, Button, [374, 152, 118, 30], "Release notes"),
-    (ABOUT, LOGS, Button, [500, 152, 118, 30], "Open logs"),
+    (ABOUT, UPDATE, Button, [228, 152, 130, 30], "Check for updates"),
+    (ABOUT, RELEASES, Button, [363, 152, 98, 30], "Release notes"),
+    (ABOUT, LOGS, Button, [466, 152, 76, 30], "Open logs"),
+    (ABOUT, TOUR, Button, [547, 152, 71, 30], "Take tour"),
     (ABOUT, SECTION, Label, section(208), "Data sources"),
     (ABOUT, 0, Label, [228, 239, 390, 20], "Where the numbers come from"),
     (ABOUT, HINT, Label, [228, 265, 390, 56], "Claude Code supplies session events and usage limits. Token counts come from local logs. API cost estimates use Anthropic’s published rates."),
     (ABOUT, HINT, Label, [228, 327, 390, 62], "Windows supplies media controls and artwork. Lyrics by LRCLIB.net. Weather by Open-Meteo.com, licensed under CC BY 4.0. Zenlid does not send diagnostics automatically."),
     (ABOUT, SECTION, Label, section(409), "Fonts: Geist and JetBrains Mono, under the SIL Open Font License."),
 
-    (0, MESSAGE, Label, [220, 516, 406, 34], "Loading settings…"),
+    (0, MESSAGE, Label, [220, 584, 406, 34], "Loading settings…"),
     (0, CLOSE, Button, [12, 10, 22, 22], "Close"),
 ];
 
@@ -462,11 +576,13 @@ const GROUPS: &[Group] = &[
     (GENERAL, 82, 124, &[]),
     (GENERAL, 154, 250, &[202]),
     (GENERAL, 280, 324, &[]),
-    (GENERAL, 354, 402, &[]),
+    (GENERAL, 354, 446, &[400]),
+    (GENERAL, 476, 524, &[]),
     (LOOK, 82, 208, &[164]),
-    (LOOK, 240, 328, &[284]),
-    (LOOK, 360, 450, &[402]),
-    (TABS, 82, 346, &[126, 170, 214, 258, 302]),
+    (LOOK, 240, 350, &[308]),
+    (LOOK, 382, 468, &[426]),
+    (LOOK, 500, 540, &[]),
+    (TABS, 82, 434, &[126, 170, 214, 258, 302, 346, 390]),
     (AGENTS, 82, 234, &[120, 158, 196]),
     (AGENTS, 264, 382, &[302, 342]),
     (AGENTS, 412, 476, &[]),
@@ -478,25 +594,33 @@ const GROUPS: &[Group] = &[
     (ALERTS, 82, 224, &[124, 156, 192]),
     (ALERTS, 248, 348, &[280, 316]),
     (ALERTS, 372, 504, &[404, 434, 470]),
-    (DISPLAY, 82, 250, &[124, 166, 208]),
-    (DISPLAY, 276, 420, &[312, 348, 384]),
-    (DISPLAY, 446, 504, &[]),
+    (DISPLAY, 82, 286, &[140, 198, 242]),
+    (DISPLAY, 318, 454, &[352, 386, 420]),
+    (DISPLAY, 484, 572, &[528]),
     (MUSIC, 82, 166, &[124]),
     (MUSIC, 192, 362, &[234, 276, 314]),
     (MUSIC, 388, 486, &[]),
     (TIMER, 82, 130, &[]),
     (TIMER, 160, 368, &[200, 240, 280, 320]),
     (SHELF, 82, 218, &[130, 170]),
+    (PRAYER, 82, 128, &[]),
+    (PRAYER, 158, 338, &[204]),
+    (PRAYER, 366, 412, &[]),
+    (PRAYER, 442, 574, &[486, 530]),
     (SYSTEM, 82, 130, &[]),
+    (SYSTEM, 162, 426, &[198, 234, 270, 306, 342, 378]),
     (ABOUT, 82, 195, &[]),
     (WEATHER, 82, 170, &[130]),
     (WEATHER, 200, 330, &[248, 288]),
     (ABOUT, 226, 397, &[]),
 ];
-const SEGMENTS: [(i32, [i32; 4]); 7] = [
+const SEGMENTS: [(i32, [i32; 4]); 10] = [
+    (DISPLAY, [388, 490, 230, 32]),
+    (DISPLAY, [418, 534, 200, 32]),
+    (PRAYER, [388, 491, 230, 32]),
     (LOOK, [388, 170, 230, 32]),
-    (LOOK, [388, 289, 230, 32]),
-    (LOOK, [388, 364, 230, 32]),
+    (LOOK, [388, 431, 230, 32]),
+    (LOOK, [388, 504, 230, 32]),
     (WEATHER, [388, 134, 230, 32]),
     (ALERTS, [388, 436, 230, 32]),
     (GENERAL, [388, 210, 230, 32]),
@@ -508,6 +632,11 @@ pub fn groups(page: i32) -> impl Iterator<Item = ([i32; 4], &'static [i32])> {
         .iter()
         .filter(move |g| g.0 == page)
         .map(|&(_, top, bottom, rows)| ([PANE[0], top, PANE[1], bottom - top], rows))
+}
+
+/// A button with a city that was found. It is only there while it has one.
+fn is_result(id: i32) -> bool {
+    (RESULT..=LAST_RESULT).contains(&id) || (PRAYER_RESULT..=LAST_PRAYER_RESULT).contains(&id)
 }
 
 /// Rounded fields drawn behind borderless edit controls, with the control's ID.
@@ -533,6 +662,9 @@ pub struct Form {
     /// Where each tab row is now, in pixels. It glides to its place in the order.
     tops: Cell<[i32; PAGES.len()]>,
     sound: RefCell<Option<String>>,
+    /// The city for the prayer times, when it differs from the weather.
+    prayer_place: RefCell<Option<Place>>,
+    adhan: RefCell<Option<String>>,
 }
 
 pub type Invalid = (i32, String);
@@ -564,6 +696,7 @@ impl Form {
                 Label => (w!("STATIC"), WINDOW_STYLE(0x80)),
                 // SS_ENDELLIPSIS shortens long file names.
                 Value => (w!("STATIC"), WINDOW_STYLE(0x4082)),
+                Middle => (w!("STATIC"), WINDOW_STYLE(0x81)),
                 // TBS_NOTICKS
                 Slider => (
                     w!("msctls_trackbar32"),
@@ -581,7 +714,19 @@ impl Form {
                     // The first option starts the group that arrow keys move within.
                     let first = if matches!(
                         id,
-                        METER | IDLE | UNIT | SOUND_KIND | FACE | HOURS | TINT | SHAPE | ROOM
+                        METER
+                            | IDLE
+                            | UNIT
+                            | SOUND_KIND
+                            | FACE
+                            | HOURS
+                            | TINT
+                            | SHAPE
+                            | ROOM
+                            | THEME
+                            | REMIND
+                            | FPS
+                            | SAVING
                     ) {
                         WS_GROUP | WS_TABSTOP
                     } else {
@@ -624,7 +769,13 @@ impl Form {
             if matches!(kind, Button | Toggle | Segment | Tile) {
                 super::skin::adopt(hwnd)?;
             } else if kind == Slider {
-                send(hwnd, TBM_SETRANGE, 0, 100 << 16);
+                let (low, high) = match id {
+                    SCALE => (100, 150),
+                    OFFSET => (0, 120),
+                    GLASS => (20, 90),
+                    _ => (0, 100),
+                };
+                send(hwnd, TBM_SETRANGE, 0, high << 16 | low);
                 send(hwnd, TBM_SETPAGESIZE, 0, 10);
                 super::skin::adopt_slider(hwnd)?;
             } else if kind == List {
@@ -638,6 +789,8 @@ impl Form {
             order: RefCell::default(),
             tops: Cell::default(),
             sound: RefCell::default(),
+            prayer_place: RefCell::default(),
+            adhan: RefCell::default(),
         })
     }
 
@@ -659,24 +812,19 @@ impl Form {
         super::skin::show_page(self.controls[0], selected, || self.show(selected));
     }
 
-    pub fn hide(&self, page: i32) {
-        for (hwnd, ..) in self.widgets().filter(|widget| widget.1 == page) {
-            // SAFETY: Each control belongs to this UI thread.
-            unsafe {
-                let _ = ShowWindow(hwnd, SW_HIDE);
-            }
-        }
-    }
-
     fn show(&self, selected: i32) {
         for (hwnd, page, id, _, _) in self.widgets() {
             // SAFETY: Each control belongs to this UI thread. USERDATA holds only a selection flag.
             unsafe {
-                if (LOOK..=ABOUT).contains(&id) {
+                if (PRAYER..=ABOUT).contains(&id) {
                     SetWindowLongPtrW(hwnd, GWLP_USERDATA, isize::from(id == selected));
                     let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(hwnd), None, true);
                 }
-                let unused = (RESULT..=LAST_RESULT).contains(&id) && self.text(id).is_empty();
+                let unused = if id == PRAYER_PLACE {
+                    !self.text(PRAYER_RESULT).is_empty()
+                } else {
+                    is_result(id) && self.text(id).is_empty()
+                };
                 let _ = ShowWindow(
                     hwnd,
                     if page == 0 || (page == selected && !unused) {
@@ -693,9 +841,9 @@ impl Form {
     pub fn enable(&self, writable: bool, startup_known: bool, busy: bool) {
         for (hwnd, _, id, kind, _) in self.widgets() {
             let enabled = match kind {
-                Label | Value | Readout => continue,
-                Button if (LOOK..=ABOUT).contains(&id) || id == CLOSE => true,
-                Button if matches!(id, LOGS | RELEASES | GUIDE | UPDATE) => !busy,
+                Label | Value | Middle | Readout => continue,
+                Button if (PRAYER..=ABOUT).contains(&id) || id == CLOSE => true,
+                Button if matches!(id, LOGS | RELEASES | GUIDE | UPDATE | TOUR) => !busy,
                 _ => !busy && writable && (id != STARTUP || startup_known),
             };
             // SAFETY: The live controls are owned by the window on this thread.
@@ -809,9 +957,9 @@ impl Form {
         }
     }
 
-    /// Moves the rows toward their places, except the one that is held. Returns whether any
-    /// of them has farther to go.
-    pub fn settle_tabs(&self, held: Option<i32>, at_once: bool) -> bool {
+    /// Moves the rows by a share of the way to their places, except the one that is held.
+    /// Returns whether any of them has farther to go.
+    pub fn settle_tabs(&self, held: Option<i32>, share: f32) -> bool {
         let mut moving = false;
         for id in TAB..=LAST_TAB {
             let Some(slot) = self.slot(id).filter(|_| held != Some(id)) else {
@@ -819,12 +967,9 @@ impl Form {
             };
             let goal = px(tab(slot as i32)[1]);
             let left = goal - self.tops.get()[(id - TAB) as usize];
-            let step = if at_once || left.abs() < 3 {
-                left
-            } else {
-                left * 2 / 5 + left.signum()
-            };
-            if step != 0 || at_once {
+            let step = (left as f32 * share).round() as i32;
+            let step = if step == 0 { left.signum() } else { step };
+            if step != 0 || share >= 1.0 {
                 self.put_tab(id, goal - left + step);
             }
             moving |= step != left;
@@ -854,11 +999,33 @@ impl Form {
     }
 
     pub fn volume(&self) -> u32 {
-        send(self.handle(VOLUME), TBM_GETPOS, 0, 0).clamp(0, 100) as u32
+        self.slider(VOLUME)
     }
 
-    pub fn show_volume(&self) {
-        self.set(VOLUME_VALUE, &format!("{}%", self.volume()));
+    fn slider(&self, id: i32) -> u32 {
+        send(self.handle(id), TBM_GETPOS, 0, 0).max(0) as u32
+    }
+
+    /// Puts a slider of the Display page back to its default.
+    pub fn reset(&self, id: i32) {
+        self.slide(id, if id == SCALE { DEFAULT_SCALE } else { 0 });
+    }
+
+    fn slide(&self, id: i32, value: u32) {
+        send(self.handle(id), TBM_SETPOS, 1, value as isize);
+        self.show_value(id);
+    }
+
+    /// The number beside a slider. The size counts from the default, which is 125 in the file.
+    pub fn show_value(&self, id: i32) {
+        let value = self.slider(id);
+        let (label, text) = match id {
+            SCALE => (SCALE_VALUE, format!("{}%", (value * 100 + 62) / 125)),
+            OFFSET => (OFFSET_VALUE, value.to_string()),
+            GLASS => (GLASS_VALUE, format!("{value}%")),
+            _ => (VOLUME_VALUE, format!("{value}%")),
+        };
+        self.set(label, &text);
     }
 
     /// The sound settings on the page, for a trial before they are saved.
@@ -916,17 +1083,23 @@ impl Form {
         (new && (2..=100).contains(&text.chars().count())).then_some(text)
     }
 
-    /// Shows search results on the Weather page.
-    pub fn results(&self, places: &[Place], visible: bool) {
-        for (index, id) in (RESULT..=LAST_RESULT).enumerate() {
-            let label = places.get(index).map_or("", |place| &place.label);
-            self.set(id, label);
-            let show = visible && !label.is_empty();
-            // SAFETY: The button belongs to this UI thread.
+    /// Shows search results on the open page.
+    pub fn results(&self, places: &[Place], page: i32) {
+        let show = |id, on| {
+            // SAFETY: The control belongs to this UI thread.
             unsafe {
-                let _ = ShowWindow(self.handle(id), if show { SW_SHOW } else { SW_HIDE });
+                let _ = ShowWindow(self.handle(id), if on { SW_SHOW } else { SW_HIDE });
+            }
+        };
+        for (home, first) in [(WEATHER, RESULT), (PRAYER, PRAYER_RESULT)] {
+            for (index, id) in (first..first + 3).enumerate() {
+                let place = places.get(index).filter(|_| page == home);
+                self.set(id, place.map_or("", |place| &place.label));
+                show(id, place.is_some());
             }
         }
+        // The chosen city makes room for the ones to choose from.
+        show(PRAYER_PLACE, page == PRAYER && places.is_empty());
     }
 
     pub fn choose(&self, place: Option<Place>) {
@@ -1010,6 +1183,19 @@ impl Form {
             (SOUNDS, cfg.general.sounds),
             (AUTO_UPDATE, cfg.general.auto_update),
             (MASCOT, cfg.display.mascot),
+            (MOODS, cfg.display.moods),
+            (PART, cfg.system.cpu),
+            (PART + 1, cfg.system.memory),
+            (PART + 2, cfg.system.gpu),
+            (PART + 3, cfg.system.disk),
+            (PART + 4, cfg.system.network),
+            (PART + 5, cfg.system.uptime),
+            (PART + 6, cfg.system.temperature),
+            (SHOW_PRAYER, cfg.prayer.enabled && shown("prayer")),
+            (LAST_TAB, cfg.tasks.enabled && shown("tasks")),
+            (FROM_WEATHER, cfg.prayer.use_weather_location),
+            (HANAFI, cfg.prayer.hanafi),
+            (PRAYER_ALERTS, cfg.prayer.alerts),
             (MINIMAL, cfg.display.minimal),
             (CLOCK, cfg.display.clock),
             (NOTCH_MUSIC, cfg.display.show_music),
@@ -1046,21 +1232,20 @@ impl Form {
         for ((_, _, switch), id) in PAGES.into_iter().zip(TAB..) {
             self.check(id, self.checked(switch));
         }
-        self.settle_tabs(None, true);
+        self.settle_tabs(None, 1.0);
         self.stack_tabs(None);
-        send(
-            self.handle(VOLUME),
-            TBM_SETPOS,
-            1,
-            cfg.general.sound_volume as isize,
-        );
-        self.show_volume();
+        for (id, value) in [
+            (VOLUME, cfg.general.sound_volume),
+            (SCALE, cfg.display.scale),
+            (OFFSET, cfg.display.offset_top),
+            (GLASS, cfg.display.glass),
+        ] {
+            self.slide(id, value);
+        }
         self.show_sound(&cfg.general);
         for (id, value) in [
             (DWELL, cfg.agents.dwell_ms),
             (TRANSITION, cfg.agents.transition_ms),
-            (SCALE, cfg.display.scale),
-            (OFFSET, cfg.display.offset_top),
             (CAPACITY, cfg.shelf.max_items),
             (FOCUS, cfg.timer.focus_min),
             (SHORT_BREAK, cfg.timer.short_break_min),
@@ -1101,7 +1286,10 @@ impl Form {
             let mine = match id {
                 FACE..=LAST_FACE => &display.clock_style,
                 TINT..=LAST_TINT => &display.accent,
-                SHAPE.. => &display.style,
+                SHAPE..ROOM => &display.style,
+                THEME..=LAST_THEME => &display.theme,
+                FPS..SAVING => &display.fps,
+                SAVING.. => &display.power_saving,
                 _ => &display.hours,
             };
             self.check(id, name == mine);
@@ -1109,6 +1297,20 @@ impl Form {
         for (width, id) in TITLE_WIDTHS.into_iter().zip(ROOM..) {
             self.check(id, width == display.title_width);
         }
+        for (minutes, id) in REMIND_MINUTES.into_iter().zip(REMIND..) {
+            self.check(id, minutes == cfg.prayer.remind_minutes);
+        }
+        let prayer = &cfg.prayer;
+        self.show_adhan(prayer.sound_file.as_deref());
+        self.choose_prayer_place(prayer.lat.zip(prayer.lon).map(|(latitude, longitude)| {
+            let name = prayer.city.clone().unwrap_or_default();
+            Place {
+                label: name.clone(),
+                name,
+                latitude,
+                longitude,
+            }
+        }));
         for (minutes, id) in IDLE_DELAYS {
             let checked = usize::from(minutes == cfg.general.hide_when_idle_minutes);
             send(self.handle(id), BM_SETCHECK, checked, 0);
@@ -1119,7 +1321,12 @@ impl Form {
         }
     }
 
-    /// Every named choice on the Appearance page.
+    pub fn accent(&self) -> Option<u32> {
+        let mut choices = ACCENTS.into_iter().zip(TINT..);
+        choices.find_map(|((_, color), id)| self.checked(id).then_some(color))
+    }
+
+    /// Every named choice of a radio group.
     fn looks() -> impl Iterator<Item = (&'static str, i32)> {
         CLOCKS
             .into_iter()
@@ -1127,6 +1334,96 @@ impl Form {
             .chain(HOUR_FORMATS)
             .chain(ACCENTS.into_iter().map(|(name, _)| name).zip(TINT..))
             .chain(SHAPES)
+            .chain(THEMES.into_iter().zip(THEME..))
+            .chain(FRAME_RATES.into_iter().zip(FPS..))
+            .chain(["auto", "off", "on"].into_iter().zip(SAVING..))
+    }
+
+    pub fn choose_prayer_place(&self, place: Option<Place>) {
+        let text = |of: fn(&Place) -> &String| place.as_ref().map_or("", |place| of(place));
+        let (name, label) = (
+            text(|place| &place.name).to_owned(),
+            text(|place| &place.label).to_owned(),
+        );
+        // The change notification of the city field compares with this.
+        self.prayer_place.replace(place);
+        self.set(PRAYER_CITY, &name);
+        let hint = "Type a city, then click the right one here.";
+        self.set(PRAYER_PLACE, if label.is_empty() { hint } else { &label });
+    }
+
+    /// A city to look up for the prayer times, unless it is the one already chosen.
+    pub fn prayer_query(&self) -> Option<String> {
+        let text = self.text(PRAYER_CITY).trim().to_string();
+        let place = self.prayer_place.borrow();
+        let new = !place.as_ref().is_some_and(|place| place.name == text);
+        (new && (2..=100).contains(&text.chars().count())).then_some(text)
+    }
+
+    /// A city of its own replaces the one from Weather.
+    pub fn own_prayer_place(&self) {
+        self.check(FROM_WEATHER, false);
+    }
+
+    /// The default size is easy to hit, since the thumb stays there for a while.
+    pub fn settle_size(&self, id: i32) {
+        let near = self.slider(id).abs_diff(DEFAULT_SCALE);
+        if id == SCALE && (1..=2).contains(&near) {
+            send(self.handle(id), TBM_SETPOS, 1, DEFAULT_SCALE as isize);
+        }
+    }
+
+    pub fn adhan(&self) -> Option<String> {
+        self.adhan.borrow().clone()
+    }
+
+    pub fn show_adhan(&self, file: Option<&str>) {
+        let name = file.map(|file| {
+            let name = Path::new(file).file_name();
+            name.map_or(file.into(), |name| name.to_string_lossy())
+        });
+        self.set(ADHAN_NAME, name.as_deref().unwrap_or("Zenlid tone"));
+        self.adhan.replace(file.map(str::to_owned));
+    }
+
+    fn prayer(&self, prayer: &mut Prayer) -> std::result::Result<(), Invalid> {
+        prayer.hanafi = self.checked(HANAFI);
+        prayer.alerts = self.checked(PRAYER_ALERTS);
+        prayer.use_weather_location = self.checked(FROM_WEATHER);
+        prayer.sound_file = self.adhan();
+        for (minutes, id) in REMIND_MINUTES.into_iter().zip(REMIND..) {
+            if self.checked(id) {
+                prayer.remind_minutes = minutes;
+            }
+        }
+        if self.text(PRAYER_CITY).trim().is_empty() {
+            (prayer.city, prayer.lat, prayer.lon) = (None, None, None);
+            return Ok(());
+        }
+        if self.prayer_query().is_some() {
+            let reason = "Pick a city from the results.";
+            return Err((PRAYER_CITY, reason.into()));
+        }
+        if let Some(place) = self.prayer_place.borrow().as_ref() {
+            prayer.city = Some(place.name.clone());
+            (prayer.lat, prayer.lon) = (Some(place.latitude), Some(place.longitude));
+        }
+        Ok(())
+    }
+
+    /// The middle of a control, in pixels of the window.
+    pub fn center(&self, id: i32) -> POINT {
+        let place = CONTROLS.iter().find(|spec| spec.1 == id);
+        let [x, y, w, h] = place.map_or([0; 4], |spec| spec.3);
+        POINT {
+            x: px(x + w / 2),
+            y: px(y + h / 2),
+        }
+    }
+
+    pub fn theme(&self) -> Option<Theme> {
+        let mut choices = THEMES.into_iter().zip(THEME..);
+        choices.find_map(|(name, id)| self.checked(id).then(|| Theme::from_name(name)))
     }
 
     pub fn startup_change(&self, startup: Option<bool>) -> Option<bool> {
@@ -1170,13 +1467,17 @@ impl Form {
         cfg.display.show_agents = self.checked(NOTCH_AGENTS);
         cfg.display.outline = self.checked(OUTLINE);
         cfg.display.mascot = self.checked(MASCOT);
+        cfg.display.moods = self.checked(MOODS);
         cfg.general.auto_update = self.checked(AUTO_UPDATE);
         // A value from another version has no button, and stays until another one is chosen.
         for (name, id) in Self::looks().filter(|(_, id)| self.checked(*id)) {
             let slot = match id {
                 FACE..=LAST_FACE => &mut cfg.display.clock_style,
                 TINT..=LAST_TINT => &mut cfg.display.accent,
-                SHAPE.. => &mut cfg.display.style,
+                SHAPE..ROOM => &mut cfg.display.style,
+                THEME..=LAST_THEME => &mut cfg.display.theme,
+                FPS..SAVING => &mut cfg.display.fps,
+                SAVING.. => &mut cfg.display.power_saving,
                 _ => &mut cfg.display.hours,
             };
             *slot = name.into();
@@ -1251,8 +1552,9 @@ impl Form {
             .map(|s| s.trim().parse())
             .collect::<std::result::Result<_, _>>()
             .map_err(|_| (THRESHOLDS, "Separate whole percentages with commas.".into()))?;
-        cfg.display.scale = number(SCALE, "Notch size", 100, 150)?;
-        cfg.display.offset_top = number(OFFSET, "Distance from top", 0, 120)?;
+        cfg.display.scale = self.slider(SCALE);
+        cfg.display.offset_top = self.slider(OFFSET);
+        cfg.display.glass = self.slider(GLASS);
         cfg.audio.enabled = on("music", AUDIO, original.audio.enabled);
         cfg.audio.show_artwork = self.checked(ARTWORK);
         cfg.audio.online_lyrics = self.checked(LYRICS);
@@ -1280,6 +1582,24 @@ impl Form {
         cfg.shelf.max_items = number(CAPACITY, "Items to keep", 1, 30)?;
         cfg.shelf.remove_after_drag = self.checked(AFTER_DRAG);
         cfg.system.enabled = on("system", SHOW_SYSTEM, original.system.enabled);
+        let system = &mut cfg.system;
+        for (part, id) in [
+            &mut system.cpu,
+            &mut system.memory,
+            &mut system.gpu,
+            &mut system.disk,
+            &mut system.network,
+            &mut system.uptime,
+            &mut system.temperature,
+        ]
+        .into_iter()
+        .zip(PART..)
+        {
+            *part = self.checked(id);
+        }
+        cfg.prayer.enabled = on("prayer", SHOW_PRAYER, original.prayer.enabled);
+        cfg.tasks.enabled = on("tasks", LAST_TAB, original.tasks.enabled);
+        self.prayer(&mut cfg.prayer)?;
         self.weather(&mut cfg.weather)?;
         cfg.weather.enabled = on("weather", SHOW_WEATHER, original.weather.enabled);
         cfg.audio.ignored_apps = self
@@ -1343,13 +1663,13 @@ mod tests {
 
     #[test]
     fn a_dragged_tab_keeps_the_other_tabs_in_order() {
-        let order: Vec<_> = ["agents", "music", "tasks", "timer", "shelf"]
+        let order: Vec<_> = ["agents", "music", "later", "timer", "shelf"]
             .map(String::from)
             .into();
         let moved = |tab, to| reordered(&order, tab, to).join(" ");
-        assert_eq!(moved("agents", 2), "music timer tasks agents shelf");
-        assert_eq!(moved("shelf", 0), "shelf agents tasks music timer");
-        assert_eq!(moved("music", 9), "agents timer tasks shelf music");
-        assert_eq!(moved("tasks", 0), order.join(" "));
+        assert_eq!(moved("agents", 2), "music timer later agents shelf");
+        assert_eq!(moved("shelf", 0), "shelf agents later music timer");
+        assert_eq!(moved("music", 9), "agents timer later shelf music");
+        assert_eq!(moved("later", 0), order.join(" "));
     }
 }

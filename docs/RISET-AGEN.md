@@ -1,108 +1,108 @@
-# Riset Zenlid 1.6 · Aktivitas beberapa agen AI
+# Zenlid 1.6 research · Activity of multiple AI agents
 
-**27 Desember 2026 · Riset dokumentasi publik · Belum diuji pada Windows 11**
+**27 December 2026 · Public documentation research · Not yet tested on Windows 11**
 
-[Cara WacOS membaca sesi Claude lokal dan pilihan untuk Zenlid](WACOS-CLAUDE.md)
+[How WacOS reads local Claude sessions and the options for Zenlid](WACOS-CLAUDE.md)
 
-**Rekomendasi.** Jadikan `Agents` satu halaman untuk semua sesi lokal. Setiap kartu mewakili satu pekerjaan induk. Tampilkan nama aplikasi yang menjalankan pekerjaan, alias sesi, status dan durasi. Nama proyek hanya muncul bila pengguna mengaktifkannya. Persentase hanya muncul bila sumber kuota yang sesuai tersedia. Di sebelah kiri, informasi musik tetap menetap.
+**Recommendation.** Make `Agents` one page for all local sessions. Each card represents one parent job. Show the name of the app running the job, the session alias, the status and the duration. The project name appears only if the user enables it. A percentage appears only if a matching quota source is available. On the left, the music information stays in place.
 
-Contoh pentingnya pemisahan ini adalah Antigravity yang menjalankan model Claude. Kartu itu tetap bernama `Antigravity`. Memilih model Claude di dalam aplikasi lain tidak membuktikan bahwa kuotanya sama dengan akun Claude Code.
+An important example of this separation is Antigravity running a Claude model. That card is still named `Antigravity`. Choosing a Claude model inside another app does not prove that its quota is the same as the Claude Code account's.
 
-## 1. Apa yang masuk akal didukung?
+## 1. What makes sense to support?
 
-**Terdokumentasi** berarti penerbit menjelaskan mekanismenya. **Uji** berarti interoperabilitas versi Windows, akun, latensi atau ketersediaan field belum dibuktikan. Label tidak menyatakan Zenlid sudah berfungsi.
+**Documented** means the publisher describes the mechanism. **Test** means that interoperability of the Windows version, account, latency or field availability is not yet proven. The labels do not state that Zenlid already works.
 
-| Host | Sinyal mulai dan akhir | Perlu perhatian | Sumber meter yang diteliti |
+| Host | Start and end signals | Needs attention | Meter source researched |
 | --- | --- | --- | --- |
-| Claude Code CLI | `UserPromptSubmit`, `Stop`, `StopFailure`, `Interrupt` | `PermissionRequest` dan pertanyaan yang dikenali. Notification sebagai cadangan | Laporan `/usage` bersyarat atau status line opt-in |
-| Claude Desktop, Code lokal | Uji event yang sama pada sesi lokal | Verifikasi terpisah dari CLI | Cocokkan akun dan paket sebelum menggunakan meter CLI |
-| Codex CLI | `UserPromptSubmit`, `Stop`, `Interrupt`, `SessionEnd` | `PermissionRequest` untuk persetujuan yang dicakup | Codex App Server `account/rateLimits/read` jika didukung |
-| Codex Desktop, agen lokal Windows | Konfigurasi hook dan peninjauan tersedia. Uji event per build | Uji apakah permintaan tertentu mencapai helper | Uji kecocokan konteks akun. Jangan menebak dari proses yang terbuka |
-| Antigravity App, CLI dan IDE mandiri | `PreInvocation`, aktivitas alat dan `Stop` dengan `fullyIdle` | Daftar hook native yang ditinjau belum memberi event khusus permintaan izin | `agy usage --json` untuk konteks CLI yang sesuai |
-| Gemini CLI | `BeforeAgent` dan `AfterAgent` | `Notification` jenis `ToolPermission` | Belum dipilih untuk riset ini |
-| GitHub Copilot CLI | `userPromptSubmitted`, `agentStop`, `sessionEnd` | Jangan menyimpulkan izin dari `preToolUse` | Belum dipilih untuk riset ini |
-| Klien lain | Uji dukungan hook portabel atau API event resmi per versi | Hanya untuk sinyal eksplisit | Tampilkan status saja bila meter tidak tersedia |
+| Claude Code CLI | `UserPromptSubmit`, `Stop`, `StopFailure`, `Interrupt` | `PermissionRequest` and recognized questions. Notification as a backup | Conditional `/usage` report or opt-in status line |
+| Claude Desktop, local Code | Test the same events in a local session | Verify separately from the CLI | Match the account and plan before using the CLI meter |
+| Codex CLI | `UserPromptSubmit`, `Stop`, `Interrupt`, `SessionEnd` | `PermissionRequest` for the approvals it covers | Codex App Server `account/rateLimits/read` if supported |
+| Codex Desktop, local Windows agent | Hook configuration and review are available. Test events per build | Test whether specific requests reach the helper | Test that the account context matches. Do not guess from open processes |
+| Antigravity App, CLI and standalone IDE | `PreInvocation`, tool activity and `Stop` with `fullyIdle` | The native hook list reviewed does not yet provide a dedicated permission request event | `agy usage --json` for the matching CLI context |
+| Gemini CLI | `BeforeAgent` and `AfterAgent` | `Notification` of type `ToolPermission` | Not yet selected for this research |
+| GitHub Copilot CLI | `userPromptSubmitted`, `agentStop`, `sessionEnd` | Do not infer permission from `preToolUse` | Not yet selected for this research |
+| Other clients | Test portable hook support or the official event API per version | Only for explicit signals | Show status only if no meter is available |
 
-Sesi browser biasa, proses AI yang sekadar terbuka, tugas cloud, SSH dan agent yang berjalan di WSL membutuhkan bukti sendiri. Jangan memberi label Working dari nama proses, konsumsi CPU atau judul window. Tampilkan hanya integrasi yang didukung di **Agent setup**; agen lain tidak membuat kartu dari deteksi proses atau SVG.
+Ordinary browser sessions, AI processes that are merely open, cloud tasks, SSH and agents running in WSL need their own evidence. Do not apply a Working label based on a process name, CPU consumption or window title. Show only supported integrations in **Agent setup**; other agents do not create cards from process detection or an SVG.
 
-## 2. Codex CLI dan Codex Desktop
+## 2. Codex CLI and Codex Desktop
 
-### Jalur utama untuk aktivitas lokal
+### Main path for local activity
 
-[Dokumentasi hooks Codex](https://learn.chatgpt.com/docs/hooks) membedakan konfigurasi tingkat pengguna, proyek tepercaya dan plugin. Jalur pengguna pada Windows dengan lokasi bawaan adalah `%USERPROFILE%\.codex\hooks.json`. Bila `CODEX_HOME` dipilih, gunakan lokasi aktif. Deklarasi inline di `config.toml` juga ada. Satu sumber pemasangan per integrasi menghindari event ganda.
+The [Codex hooks documentation](https://learn.chatgpt.com/docs/hooks) distinguishes user-level, trusted project and plugin configuration. The user path on Windows with the default location is `%USERPROFILE%\.codex\hooks.json`. If `CODEX_HOME` is set, use the active location. Inline declarations in `config.toml` also exist. One installation source per integration avoids duplicate events.
 
-- **CLI.** Pengguna meninjau hook melalui `/hooks`. Definisi berubah dapat memerlukan persetujuan ulang. Tampilkan `Needs review` bila ada bukti yang sesuai. Jangan mengubah persetujuan secara otomatis.
-- **Desktop.** Dokumentasi menyebut peninjauan hook plugin di composer atau `Settings › Hooks`. Uji plugin dan konfigurasi lokal secara terpisah, jangan memasang keduanya sekaligus. [Panduan Windows](https://learn.chatgpt.com/docs/windows/windows-app) membedakan agen native dan WSL. Mulai dari native. Jangan menyamakan seluruh percakapan aplikasi desktop dengan sesi Codex lokal.
-- **Atribusi.** `session_id` dan `turn_id` yang tersedia berguna untuk korelasi. `SessionStart.source` menjelaskan startup, resume atau fork, bukan aplikasi pengirim. Jika tidak ada penanda tepercaya, gunakan `Codex · Local`. Jangan menebak host dari model, folder atau parent process.
+- **CLI.** The user reviews hooks through `/hooks`. A changed definition may require approval again. Show `Needs review` if there is matching evidence. Do not change approvals automatically.
+- **Desktop.** The documentation mentions reviewing plugin hooks in the composer or `Settings › Hooks`. Test the plugin and the local configuration separately, and do not install both at once. The [Windows guide](https://learn.chatgpt.com/docs/windows/windows-app) distinguishes native and WSL agents. Start with native. Do not equate every desktop app conversation with a local Codex session.
+- **Attribution.** The available `session_id` and `turn_id` are useful for correlation. `SessionStart.source` describes startup, resume or fork, not the sending app. If there is no trusted marker, use `Codex · Local`. Do not guess the host from the model, folder or parent process.
 
-| Peristiwa | Interpretasi Zenlid | Batas |
+| Event | Zenlid interpretation | Limit |
 | --- | --- | --- |
-| `SessionStart` | Sesi dikenali, belum tentu sibuk | Resume dapat berasal dari sesi lama |
-| `UserPromptSubmit` | Awal giliran, mulai penghitung durasi | Jangan simpan prompt |
-| `PreToolUse` / `PostToolUse` | Aktivitas selama giliran | Pertahankan waktu awal. Jangan anggap setiap alat meminta izin |
-| `PermissionRequest` | `Needs review`, prioritaskan di depan | Jawab di Codex. Jangan menyimpan input alat |
-| `SubagentStart` / `SubagentStop` | Status anak di dalam kartu induk | Berakhirnya anak tidak mengakhiri induk |
-| `Stop` | Giliran mencapai akhir respons | Lanjutkan bila ada giliran baru. Tidak membuktikan pengujian proyek berhasil |
-| `Interrupt` / `SessionEnd` | `Interrupted` atau hapus sesi aktif | Berpindah tab tidak selalu menutup sesi |
+| `SessionStart` | Session recognized, not necessarily busy | A resume can come from an old session |
+| `UserPromptSubmit` | Start of a turn, start the duration counter | Do not store the prompt |
+| `PreToolUse` / `PostToolUse` | Activity during a turn | Keep the start time. Do not assume every tool asks for permission |
+| `PermissionRequest` | `Needs review`, prioritize at the front | Answer in Codex. Do not store tool input |
+| `SubagentStart` / `SubagentStop` | Child status inside the parent card | The end of a child does not end the parent |
+| `Stop` | The turn reached the end of the response | Continue if there is a new turn. Does not prove that project tests succeeded |
+| `Interrupt` / `SessionEnd` | `Interrupted` or remove the active session | Switching tabs does not always close a session |
 
-**Output helper harus mengikuti kontrak host.** Codex mengharapkan JSON saat `Stop` berhasil. `Interrupt` mendukung keluar tanpa output. Antigravity juga memiliki aturan JSON per event. Jangan menyalin aturan stdout kosong milik helper Claude ke semua adapter. Untuk setiap event uji bentuk netral, ketiadaan output tambahan, tidak adanya kelanjutan giliran dan tidak berubahnya dialog host. Jangan aktifkan event bila efek netral belum terbukti.
+**Helper output must follow the host's contract.** Codex expects JSON when `Stop` succeeds. `Interrupt` supports exiting without output. Antigravity also has JSON rules per event. Do not copy the Claude helper's empty stdout rule to every adapter. For each event, test the neutral form, the absence of extra output, that the turn does not continue and that the host dialog does not change. Do not enable an event if its neutral effect is not yet proven.
 
-### Jalur terpisah untuk kuota
+### Separate path for quota
 
-[Codex App Server](https://learn.chatgpt.com/docs/app-server) mendokumentasikan handshake `initialize` dan `initialized`, pembacaan `account/rateLimits/read` serta notifikasi `account/rateLimits/updated`. Usulan uji memakai koneksi stdio lokal terisolasi dengan identitas akun yang sudah dipilih pengguna. Jangan membuka port. Jangan memulai atau melanjutkan thread hanya untuk observasi. Jangan mengakses file login atau meminta operasi penukaran kredit.
+[Codex App Server](https://learn.chatgpt.com/docs/app-server) documents the `initialize` and `initialized` handshake, reading `account/rateLimits/read` and the `account/rateLimits/updated` notification. The proposed test uses an isolated local stdio connection with the account identity the user has already chosen. Do not open a port. Do not start or continue a thread just for observation. Do not access login files or request credit redemption operations.
 
-1. Gunakan `rateLimitsByLimitId` saat tersedia. `rateLimits` dapat mewakili bucket yang sama, sehingga keduanya tidak dijumlah.
-2. Baca `primary` dan `secondary` bila ada. Ambil `windowDurationMins`, `usedPercent` dan `resetsAt` dalam detik Unix. `primary` tidak selalu lima jam. Contoh 15 menit dan 25% menjadi `15m 25% used`.
-3. Saat durasi hilang, tampilkan `Usage` tanpa label waktu rekaan. Saat kuota gagal, pertahankan status dan durasi. Bedakan token akun, token thread, kapasitas konteks, sisa kredit dan pemakaian jendela.
-4. `thread/tokenUsage/updated`, `thread/status/changed` dan `turn/completed` berguna pada thread yang memang disubskripsi oleh koneksi yang sah. Membuka server baru tidak membuktikan bahwa seluruh sesi CLI atau Desktop lain terlihat. Gunakan hook untuk sesi independen.
-5. Ukur overhead server bersama proses anak. Awali dengan refresh manual. Jangan menahan server terus hidup hanya untuk menampilkan angka lama bila total penggunaan memori terlalu besar.
+1. Use `rateLimitsByLimitId` when available. `rateLimits` can represent the same bucket, so the two are not added together.
+2. Read `primary` and `secondary` if present. Take `windowDurationMins`, `usedPercent` and `resetsAt` in Unix seconds. `primary` is not always five hours. For example, 15 minutes and 25% become `15m 25% used`.
+3. When the duration is missing, show `Usage` without an invented time label. When quota fails, keep the status and duration. Distinguish account tokens, thread tokens, context capacity, remaining credits and window usage.
+4. `thread/tokenUsage/updated`, `thread/status/changed` and `turn/completed` are useful for threads that a legitimate connection actually subscribes to. Opening a new server does not prove that all other CLI or Desktop sessions are visible. Use hooks for independent sessions.
+5. Measure the overhead of the server together with its child processes. Start with manual refresh. Do not keep the server alive just to show old numbers if total memory use is too high.
 
-Bandingkan dengan [perintah UI resmi Codex](https://learn.chatgpt.com/docs/developer-commands) yang tersedia pada build uji. `/status`, `/usage` dan status line dapat menampilkan metrik berbeda. Cocokkan satuan dan rentang yang sama.
+Compare with the [official Codex UI commands](https://learn.chatgpt.com/docs/developer-commands) available in the test build. `/status`, `/usage` and the status line can show different metrics. Match the same units and range.
 
-## 3. Claude Code dan Desktop lokal
+## 3. Claude Code and local Desktop
 
-Pertahankan fitur PRD sebelumnya. [Hooks Anthropic](https://code.claude.com/docs/en/hooks) menyediakan sinyal giliran, alat, kegagalan dan permintaan keputusan. Prioritaskan `PermissionRequest`. Pemberitahuan `permission_prompt` bisa tiba sekitar enam detik kemudian dan dapat menggandakan kabar. Satu permintaan yang dikenali menghasilkan satu bunyi.
+Keep the features of the previous PRD. [Anthropic hooks](https://code.claude.com/docs/en/hooks) provide signals for turns, tools, failures and decision requests. Prioritize `PermissionRequest`. The `permission_prompt` notification can arrive about six seconds later and can duplicate the notice. One recognized request produces one sound.
 
-[Laporan SDK](https://code.claude.com/docs/en/agent-sdk/typescript) menjelaskan `usage_report` eksperimental yang bergantung pada sesi dan paket. [Status line](https://code.claude.com/docs/en/statusline) dapat kehilangan salah satu jendela dan memerlukan respons awal. Keduanya berbeda dari hitungan token JSONL. Uji [Desktop lokal](https://code.claude.com/docs/en/desktop) sendiri dan bersamaan dengan terminal. Chat biasa tidak mendapat kartu Code hanya karena akun yang sama.
+The [SDK report](https://code.claude.com/docs/en/agent-sdk/typescript) describes an experimental `usage_report` that depends on the session and plan. The [status line](https://code.claude.com/docs/en/statusline) can lack one of the windows and needs an initial response. Both differ from the JSONL token count. Test [local Desktop](https://code.claude.com/docs/en/desktop) on its own and together with the terminal. An ordinary chat does not get a Code card just because the account is the same.
 
-## 4. Antigravity App, CLI, dan IDE
+## 4. Antigravity App, CLI, and IDE
 
-[Hook native Google](https://antigravity.google/docs/hooks/) memakai nama field camelCase. Lokasi workspace `.agents/hooks.json` dan global `~/.gemini/config/hooks.json` dapat digunakan bersama oleh beberapa klien. Uji host satu per satu. Pada Windows perintah hook native melewati `cmd.exe`. Hanya gunakan definisi helper tetap yang ditinjau. Jangan membentuk perintah dari isi pesan.
+[Google's native hooks](https://antigravity.google/docs/hooks/) use camelCase field names. The workspace location `.agents/hooks.json` and the global location `~/.gemini/config/hooks.json` can be shared by several clients. Test hosts one by one. On Windows, native hook commands go through `cmd.exe`. Use only a fixed, reviewed helper definition. Do not build commands from message content.
 
-- `conversationId` menunjukkan percakapan. Gunakan `rootConversationId` untuk keluarga induk dan anak. Jangan meneruskan `lastUserInput`, isi alat, hasil alat, lokasi artefak atau transkrip.
-- `PreInvocation` menunjukkan permintaan model. Banyak panggilan model bisa terjadi dalam satu pekerjaan. `PostInvocation` tidak mengakhiri pekerjaan. Jangan mengulang timer atau memajukan kartu setiap panggilan.
-- `Stop` dengan `fullyIdle=false` menjadi `Background` jika masih ada pekerjaan. Jangan membunyikan Done. Bila tidak ada konfirmasi akhir setelahnya, kedaluwarsa menjadi `Status unknown`. Jangan berasumsi event kedua pasti dikirim.
-- Jika `fullyIdle=true`, periksa `terminationReason`. Bedakan `ERROR`, `USER_CANCELED`, batas eksekusi dan akhir normal. Jika error dan pekerjaan latar bersamaan, pertahankan penanda error serta konteks Background. Jangan memetakan kegagalan satu alat menjadi kegagalan seluruh sesi.
-- Hook `PreToolUse` menyatakan rencana penggunaan alat. Itu tidak membuktikan dialog izin muncul. Jangan memaksa dialog agar Zenlid memperoleh status Waiting.
+- `conversationId` identifies the conversation. Use `rootConversationId` for the parent and child family. Do not forward `lastUserInput`, tool content, tool results, artifact locations or transcripts.
+- `PreInvocation` indicates a model request. Many model calls can happen in one job. `PostInvocation` does not end the job. Do not restart the timer or move the card forward on every call.
+- `Stop` with `fullyIdle=false` becomes `Background` if work remains. Do not play the Done sound. If no final confirmation follows, it expires to `Status unknown`. Do not assume a second event is guaranteed to be sent.
+- If `fullyIdle=true`, check `terminationReason`. Distinguish `ERROR`, `USER_CANCELED`, execution limits and a normal end. If an error and background work coincide, keep the error marker and the Background context. Do not map the failure of one tool to the failure of the whole session.
+- The `PreToolUse` hook states a plan to use a tool. It does not prove that a permission dialog appeared. Do not force a dialog so that Zenlid gets a Waiting status.
 
-[Kuota Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/) mendokumentasikan `agy usage --json` tanpa membuka TUI. Ini kandidat yang lebih tepat untuk diuji daripada membaca teks layar. Perintah tidak tersedia saat login dengan Gemini API key. Format JSON aktual perlu disampel per versi. Pertahankan kelompok model, jenis jendela, nilai tersisa dan reset. Jika angka merupakan jumlah tersisa, tulis `12 left`. Hanya persentase tersisa yang diketahui semantiknya boleh dikonversi menjadi persen terpakai. Jangan membagi saldo kredit dengan kuota token.
+[Antigravity CLI quota](https://antigravity.google/docs/cli/commands/usage/) documents `agy usage --json` without opening the TUI. This is a better candidate to test than reading screen text. The command is not available when logged in with a Gemini API key. The actual JSON format needs to be sampled per version. Keep the model group, window type, remaining value and reset. If the number is a remaining amount, write `12 left`. Only a remaining percentage with known semantics may be converted to a used percentage. Do not divide a credit balance by a token quota.
 
-## 5. Menambah agen berikutnya
+## 5. Adding the next agent
 
-[Agent Plugins](https://agent-plugins.org/plugin-authors/hooks) memberi kosakata portabel untuk klien yang mendukungnya. Antigravity App juga mendokumentasikan pilihan ini. Uji versi dan event yang tersedia sebelum memasang. Hindari pendaftaran native dan portabel sekaligus untuk sesi yang sama.
+[Agent Plugins](https://agent-plugins.org/plugin-authors/hooks) provides a portable vocabulary for clients that support it. Antigravity App also documents this option. Test the available version and events before installing. Avoid registering native and portable hooks at the same time for the same session.
 
-[Gemini CLI](https://geminicli.com/docs/hooks/reference/) dan [GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/customizations/hooks) adalah kandidat berikutnya. Untuk setiap host baru, catat lima kemampuan terpisah, yaitu aktivitas, identitas induk, perhatian, kuota dan statistik. Status dukungan tiap kemampuan harus bisa bernilai tersedia, tidak tersedia, belum teruji atau dinonaktifkan.
+[Gemini CLI](https://geminicli.com/docs/hooks/reference/) and [GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/customizations/hooks) are the next candidates. For each new host, record five separate capabilities, namely activity, parent identity, attention, quota and statistics. The support status of each capability must be able to be available, not available, not yet tested or disabled.
 
-**Syarat menambahkan adapter** meliputi sumber resmi yang dapat diperiksa, versi uji tercatat, identitas sesi stabil, keluaran hook pasif yang terbukti, pemutusan tanpa merusak konfigurasi lain, dan pengujian bahwa tidak ada isi percakapan pada pipe atau log. Bila hanya dua kemampuan terbukti, rilis hanya dua kemampuan itu.
+**Requirements for adding an adapter** include an official source that can be checked, a recorded test version, a stable session identity, proven passive hook output, disconnection without breaking other configuration, and a test that no conversation content is on the pipe or in the log. If only two capabilities are proven, release only those two capabilities.
 
-## 6. Data minimum lintas host
+## 6. Minimum data across hosts
 
-| Objek | Identitas | Aturan |
+| Object | Identity | Rule |
 | --- | --- | --- |
-| Kartu | Provider, konteks profil lokal dan ID sesi induk | Gunakan ID lokal sementara untuk UI. Folder sama tidak menyatukan pekerjaan |
-| Giliran | Kunci kartu dan turn ID, atau generasi penerima bila tidak tersedia | Sinyal lama tidak boleh menutup giliran baru. Tandai konflik bila urutan tidak dapat dipastikan |
-| Anak | Kunci kartu dan ID anak | Jangan membuat kartu tambahan secara default |
-| Perhatian | Kunci giliran dan permintaan yang dapat dikorelasikan | Prioritas FIFO lintas provider. Jika identitas ambigu, arahkan ke host |
-| Meter | Provider, konteks akun, bucket, scope dan jendela | Cache di tingkat akun. Dua kartu memakai satu meter tanpa menggandakan biaya |
-| Asal | CLI, Desktop, App, IDE atau Unknown | Metadata tampilan. Berbeda asal saja tidak cukup untuk memecah sesi yang sama |
+| Card | Provider, local profile context and parent session ID | Use a temporary local ID for the UI. The same folder does not merge jobs |
+| Turn | Card key and turn ID, or the receiver generation if not available | An old signal must not close a new turn. Flag a conflict if the order cannot be determined |
+| Child | Card key and child ID | Do not create extra cards by default |
+| Attention | Turn key and a request that can be correlated | FIFO priority across providers. If the identity is ambiguous, direct the user to the host |
+| Meter | Provider, account context, bucket, scope and window | Cache at account level. Two cards use one meter without doubling the cost |
+| Origin | CLI, Desktop, App, IDE or Unknown | Display metadata. A different origin alone is not enough to split the same session |
 
-**Kasus keputusan.** Dua proyek berbeda pada Codex CLI dan Desktop harus tampil sebagai dua kartu bila sesi induknya berbeda. Bila satu sesi yang sama terlihat dari kedua host dalam konteks profil yang terverifikasi, tampilkan satu kartu. Bila bukti untuk menyatukan sesi ambigu, jangan menggabungkan data privat, jangan menggandakan suara dari event identik yang dapat dibuktikan, dan tampilkan asal sebagai tidak pasti.
+**Decision case.** Two different projects in Codex CLI and Desktop must appear as two cards if their parent sessions differ. If one and the same session is visible from both hosts in a verified profile context, show one card. If the evidence for merging sessions is ambiguous, do not combine private data, do not duplicate the sound of events that can be proven identical, and show the origin as uncertain.
 
-## 7. Urutan validasi yang disarankan
+## 7. Suggested validation order
 
-1. Gunakan event sintetis tiga agen untuk membuktikan pergantian kartu, interupsi dan privasi tanpa akun.
-2. Uji Claude Code dan Codex CLI pada dua sesi Windows native. Buktikan bahwa hook pasif tidak menyentuh isi prompt dan tidak mengubah keputusan.
-3. Tambahkan masing-masing Desktop secara terpisah. Catat bila event bisa diterima tetapi asal tidak dapat dibedakan.
-4. Uji Antigravity App, CLI dan IDE secara terpisah, lalu bersama. Prioritaskan kasus Background dan sesi berantai.
-5. Uji kuota tiap provider secara independen, diikuti konsumsi total memori dan CPU. Jangan menjadikan kegagalan meter sebagai alasan mematikan kartu aktivitas.
-6. Setelah ada bukti, pilih Gemini CLI, Copilot CLI atau klien portabel berdasarkan kebutuhan harian. Penambahan host tidak mengubah tata letak dasar.
+1. Use synthetic events for three agents to prove card switching, interruption and privacy without an account.
+2. Test Claude Code and Codex CLI in two native Windows sessions. Prove that passive hooks do not touch prompt content and do not change decisions.
+3. Add each Desktop separately. Record when events can be received but the origin cannot be distinguished.
+4. Test Antigravity App, CLI and IDE separately, then together. Prioritize Background cases and chained sessions.
+5. Test each provider's quota independently, followed by total memory and CPU consumption. Do not treat a meter failure as a reason to turn off activity cards.
+6. Once there is evidence, choose Gemini CLI, Copilot CLI or a portable client based on daily needs. Adding a host does not change the basic layout.

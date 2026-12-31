@@ -10,12 +10,42 @@ pub(super) struct Icons {
     round: ID2D1StrokeStyle,
     notch: ID2D1StrokeStyle,
     dashed: ID2D1StrokeStyle,
-    /// The curve between the edge of the screen and the notch, in a unit square.
     shoulder: ID2D1PathGeometry,
     /// Multi-color radial gradient layers for the Antigravity mark in its 24×24 grid.
     antigravity: [ID2D1RadialGradientBrush; 4],
     /// The OMP SVG's diagonal three-stop brand gradient.
     omp: ID2D1LinearGradientBrush,
+}
+
+/// The curve between the edge of the screen and the notch, in a unit square.
+pub(super) fn shoulder(factory: &ID2D1Factory) -> Result<ID2D1PathGeometry> {
+    let point = |x, y| {
+        let mut p = D2D1_ELLIPSE::default().point;
+        p.X = x;
+        p.Y = y;
+        p
+    };
+    // SAFETY: The factory owns the geometry, whose sink gets one closed figure.
+    unsafe {
+        let shape = factory.CreatePathGeometry()?;
+        let sink = shape.Open()?;
+        sink.BeginFigure(point(0.0, 0.0), D2D1_FIGURE_BEGIN_FILLED);
+        sink.AddLine(point(1.0, 0.0));
+        sink.AddLine(point(1.0, 1.0));
+        sink.AddArc(&D2D1_ARC_SEGMENT {
+            point: point(0.0, 0.0),
+            size: D2D_SIZE_F {
+                width: 1.0,
+                height: 1.0,
+            },
+            rotationAngle: 0.0,
+            sweepDirection: D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
+            arcSize: D2D1_ARC_SIZE_SMALL,
+        });
+        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        sink.Close()?;
+        Ok(shape)
+    }
 }
 
 impl Icons {
@@ -86,23 +116,7 @@ impl Icons {
                 sink.Close()?;
                 shapes.push(shape);
             }
-            let shoulder = factory.CreatePathGeometry()?;
-            let sink = shoulder.Open()?;
-            sink.BeginFigure(point(0.0, 0.0), D2D1_FIGURE_BEGIN_FILLED);
-            sink.AddLine(point(1.0, 0.0));
-            sink.AddLine(point(1.0, 1.0));
-            sink.AddArc(&D2D1_ARC_SEGMENT {
-                point: point(0.0, 0.0),
-                size: D2D_SIZE_F {
-                    width: 1.0,
-                    height: 1.0,
-                },
-                rotationAngle: 0.0,
-                sweepDirection: D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
-                arcSize: D2D1_ARC_SIZE_SMALL,
-            });
-            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
-            sink.Close()?;
+            let shoulder = shoulder(&factory)?;
             let round = factory.CreateStrokeStyle(
                 &D2D1_STROKE_STYLE_PROPERTIES {
                     startCap: D2D1_CAP_STYLE_ROUND,
@@ -262,7 +276,7 @@ impl Renderer {
                     self.target.FillGeometry(shape, &self.brush, None);
                 }
                 Icon::Codex => {
-                    self.brush.SetColor(&with_alpha(0xffffff, alpha));
+                    self.brush.SetColor(&with_alpha(self.tone(WHITE), alpha));
                     self.target.FillGeometry(shape, &self.brush, None);
                 }
                 Icon::Antigravity => {
@@ -310,7 +324,7 @@ impl Renderer {
             transform.M31 += x - size / 2.0;
             transform.M32 += y - size / 2.0;
             self.target.SetTransform(&transform);
-            self.brush.SetColor(&with_alpha(ink, alpha));
+            self.brush.SetColor(&self.paint(ink, alpha));
             if fill {
                 self.target.FillGeometry(shape, &self.brush, None);
             }

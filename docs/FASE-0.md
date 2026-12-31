@@ -1,12 +1,12 @@
-# Fase 0 · Pembuktian di Windows 11
+# Phase 0 · Proof on Windows 11
 
-[Beranda](../README.md) · [Kriteria uji](PENGUJIAN.md) · [Isi hasil di sini](temuan.md)
+[Home](../README.md) · [Test criteria](PENGUJIAN.md) · [Enter results here](temuan.md)
 
-**Tujuan** menentukan apakah Zenlid bisa membaca kuota dan status sesi secara aman sambil menjaga notch tetap ringan. Seluruh perintah di sini adalah panduan untuk mesin uji Windows. Implementasi uji Fase 0 ada di workspace; status dan bukti aktual dicatat di [temuan](temuan.md).
+**The goal** is to determine whether Zenlid can read quota and session status safely while keeping the notch light. All commands here are a guide for the Windows test machine. The Phase 0 test implementation is in the workspace; the actual status and evidence are recorded in the [findings](temuan.md).
 
-## P0-01 · Workspace dan pemeriksaan awal
+## P0-01 · Workspace and initial checks
 
-Gunakan Windows 11 x64, Rust stable dengan toolchain MSVC, Visual Studio Build Tools dengan workload Desktop development with C++, Windows SDK dan Git. Catat versi dengan PowerShell.
+Use Windows 11 x64, Rust stable with the MSVC toolchain, Visual Studio Build Tools with the Desktop development with C++ workload, the Windows SDK and Git. Record the versions with PowerShell.
 
 ```powershell
 rustup show active-toolchain
@@ -16,20 +16,20 @@ git --version
 Get-Command claude.exe -CommandType Application -ErrorAction SilentlyContinue
 ```
 
-Jika komponen belum ada, ikuti [panduan Windows untuk Rust](https://learn.microsoft.com/en-us/windows/dev-environment/rust/setup). CLI Claude tidak dibutuhkan untuk membangun UI contoh.
+If a component is missing, follow the [Windows guide for Rust](https://learn.microsoft.com/en-us/windows/dev-environment/rust/setup). The Claude CLI is not needed to build the sample UI.
 
-1. Siapkan virtual workspace Cargo di root, folder `crates`, `fixtures` dan workflow `.github/workflows/ci.yml`. Jadikan `zenlid-core` library serta `zenlid-app` dan `zenlid-hook` binary. Target binary app bernama `zenlid`. Tunda `zenlid-settings` sampai pemilihan toolkit v0.1.
-2. Terapkan profil release PRD bagian 12. Commit `Cargo.lock` untuk workspace aplikasi setelah dependency resolution berhasil. Abaikan `target/`, log, cache, konfigurasi lokal, dan materi uji mentah.
-3. CI berjalan pada `windows-latest` untuk push dan pull request, akses minimum `contents: read`. Gunakan checkout dan toolchain yang ditinjau, format, lint, tes fixture dan build release. Jangan memasukkan akun Claude, memicu sesi nyata, atau menganggap runner mewakili desktop 165 Hz.
-4. Jalankan [empat pemeriksaan repo](../AGENTS.md) dari root. Periksa nama binary di `target\x86_64-pc-windows-msvc\release`. Simpan status masing-masing pemeriksaan.
+1. Set up a Cargo virtual workspace at the root, the `crates` and `fixtures` folders and the `.github/workflows/ci.yml` workflow. Make `zenlid-core` a library and `zenlid-app` and `zenlid-hook` binaries. The app's binary target is named `zenlid`. Postpone `zenlid-settings` until the v0.1 toolkit selection.
+2. Apply the release profile from PRD section 12. Commit `Cargo.lock` for the application workspace after dependency resolution succeeds. Ignore `target/`, logs, caches, local configuration, and raw test material.
+3. CI runs on `windows-latest` for pushes and pull requests, with minimum access `contents: read`. Use reviewed checkout and toolchain actions, format, lint, fixture tests and a release build. Do not include a Claude account, trigger real sessions, or assume the runner represents a 165 Hz desktop.
+4. Run the [four repo checks](../AGENTS.md) from the root. Check the binary names in `target\x86_64-pc-windows-msvc\release`. Save the status of each check.
 
-**Lulus** ketika build dan tes berjalan lokal di Windows dan CI Windows. Core bebas dari impor platform. Jika repo remote belum ada, tandai CI tertunda dan lanjutkan pembuktian independen.
+**Passed** when the build and tests run locally on Windows and in Windows CI. Core is free of platform imports. If the remote repo does not exist yet, mark CI as pending and continue with independent proof.
 
-## P0-02 · Uji sumber limit satu kali
+## P0-02 · Test the limit source once
 
-### Pisahkan profil
+### Separate the profile
 
-Buka sesi PowerShell baru untuk pengujian. Blok berikut membuat dua folder baru dengan identitas acak. Folder konfigurasi hanya dipakai untuk uji. Folder kerja probe harus kosong. Jangan memakai `Zenlid\probe`, karena aplikasi menolak membaca limit jika folder itu berisi sesuatu. Tidak ada perubahan variabel permanen.
+Open a new PowerShell session for testing. The following block creates two new folders with a random identity. The configuration folder is used only for testing. The probe working folder must be empty. Do not use `Zenlid\probe`, because the app refuses to read limits if that folder contains anything. No variables are changed permanently.
 
 ```powershell
 $runId = [guid]::NewGuid().ToString('N')
@@ -43,12 +43,12 @@ $cli = (Get-Command claude.exe -CommandType Application -ErrorAction Stop |
 & $cli --version
 ```
 
-Jika CLI tidak ditemukan, catat `cli_missing`. Jika profil uji belum login, pengguna dapat masuk melalui alur resmi CLI di profil itu. Jangan menyalin konfigurasi akun atau kredensial dari profil utama. Pastikan hak akses dan metode masuk sesuai tujuan pengujian. Jangan mengasumsikan isolasi file menjamin isolasi seluruh sesi login sistem.
+If the CLI is not found, record `cli_missing`. If the test profile is not logged in yet, the user can sign in through the CLI's official flow in that profile. Do not copy account configuration or credentials from the main profile. Make sure the access rights and sign-in method fit the purpose of the test. Do not assume that file isolation guarantees isolation of the whole system login session.
 
-### Probe dan bukti
+### Probe and evidence
 
-1. Periksa dukungan flag dengan `& $cli --help`. Catat versi CLI, jenis paket secara umum, jam lokal dan zona waktu. Buka `/usage` interaktif di profil uji dan catat hanya persen serta reset. Hentikan aktivitas lain pada akun selama pengamatan bila memungkinkan.
-2. Jalankan satu kali dari folder kosong. Blok di bawah hanya menampilkan jenis meter yang dikenal, persentase, reset dan status proses. Jangan aktifkan transkripsi PowerShell, pengalihan stream mentah ke file atau logging verbose tambahan. Hentikan manual dengan Ctrl+C jika melewati 30 detik. Implementasi Rust harus menegakkan timeout sendiri.
+1. Check flag support with `& $cli --help`. Record the CLI version, the general plan type, the local time and the time zone. Open interactive `/usage` in the test profile and record only the percentages and resets. Stop other activity on the account during the observation where possible.
+2. Run once from an empty folder. The block below only shows known meter types, percentages, resets and process status. Do not enable PowerShell transcription, redirection of the raw stream to a file or additional verbose logging. Stop it manually with Ctrl+C if it exceeds 30 seconds. The Rust implementation must enforce its own timeout.
 
 ```powershell
 $previousProbe = $env:ZENLID_PROBE
@@ -87,28 +87,28 @@ try {
 }
 ```
 
-3. Bandingkan angka pada jendela dan zona waktu yang sama sebelum memeriksa pembulatan. Jika hanya ada teks, jangan merekam isinya. Klasifikasikan hasil sesuai tabel berikut.
-4. Catat durasi proses dan puncak memori CLI secara terpisah dari Zenlid. Periksa apakah ada indikasi respons model, penggunaan token atau biaya. Bila ada atau hasilnya ambigu, hentikan pengulangan dan laporkan.
-5. Hanya bila probe pertama berhasil dan pemilik menyetujui uji berulang, lakukan pengamatan hingga **20 kali total**. Catat jumlah percobaan sebenarnya, perubahan limit, median dan nilai terburuk durasi. Jika meter dibulatkan, tulis “tidak ada perubahan yang terlihat pada resolusi meter”. Hindari simpulan biaya nol.
+3. Compare the numbers for the same window and time zone before checking rounding. If there is only text, do not record its content. Classify the result according to the following table.
+4. Record the CLI's process duration and peak memory separately from Zenlid. Check for any indication of a model response, token usage or cost. If there is any, or the result is ambiguous, stop repeating and report it.
+5. Only if the first probe succeeds and the owner approves repeated tests, make observations up to **20 times in total**. Record the actual number of attempts, limit changes, and the median and worst duration. If the meter is rounded, write “no change visible at the meter's resolution”. Avoid concluding that the cost is zero.
 
-| Hasil | Langkah berikutnya |
+| Result | Next step |
 | --- | --- |
-| `session` dan `weekly_all` valid | Bandingkan dengan CLI interaktif dan Desktop untuk akun yang sama |
-| Hanya satu jendela | Tampilkan sebagian. Periksa apakah sumber pembanding memang menyediakan jendela lain |
-| `usage_report` hilang | Cek versi, mode login, paket dan dukungan flag. Jangan mengganti login otomatis |
-| `rate_limits` atau `limits` null | Data tidak tersedia. Jangan isi nol |
-| `limits` kosong | Tidak ada meter yang dilaporkan. Bedakan dari JSON rusak |
-| CLI tidak ada, offline atau timeout | Simulasikan UI terdegradasi. Tidak ada loop retry dalam Fase 0 |
+| `session` and `weekly_all` valid | Compare with the interactive CLI and Desktop for the same account |
+| Only one window | Show partial data. Check whether the comparison source really provides the other window |
+| `usage_report` missing | Check the version, login mode, plan and flag support. Do not switch the login automatically |
+| `rate_limits` or `limits` null | Data is unavailable. Do not fill in zero |
+| `limits` empty | No meters were reported. Distinguish this from broken JSON |
+| CLI missing, offline or timeout | Simulate the degraded UI. There is no retry loop in Phase 0 |
 
-**Pemeriksaan tanpa akun.** `rtk proxy powershell -NoProfile -ExecutionPolicy Bypass -File tools\Test-UsageReport.ps1 -SelfTest` hanya menggunakan data sintetis, tanpa memulai Claude. `meters_reported` berarti kedua meter utama valid; `meters_partial` berarti ada pembacaan valid tetapi salah satu atau kedua meter utama tidak tersedia. `no_known_meters` menandai jenis baru saja, `invalid_meters` menandai daftar tanpa pembacaan valid yang berisi entri rusak. `invalid_report` membedakan format rusak dari `report_missing`, `meters_unavailable` dan `no_meters`. Periksa juga `invalidLines`, `invalidMeters` dan `unknownMeters` bila sebagian data berhasil terbaca.
+**Check without an account.** `rtk proxy powershell -NoProfile -ExecutionPolicy Bypass -File tools\Test-UsageReport.ps1 -SelfTest` uses only synthetic data, without starting Claude. `meters_reported` means both main meters are valid; `meters_partial` means there is a valid reading but one or both main meters are unavailable. `no_known_meters` marks new types only, `invalid_meters` marks a list without valid readings that contains broken entries. `invalid_report` distinguishes a broken format from `report_missing`, `meters_unavailable` and `no_meters`. Also check `invalidLines`, `invalidMeters` and `unknownMeters` if part of the data was read successfully.
 
-**Jalur cadangan.** Hanya di profil uji dan dengan persetujuan, amati `rate_limits` dari status line setelah respons API pertama pada sesi yang memang sedang dipakai. Uji jendela yang tidak ada. Jika hanya jalur ini yang berhasil, laporkan keterbatasan untuk pengguna Desktop saja dan minta keputusan sebelum mengubah sumber utama.
+**Fallback path.** Only in the test profile and with approval, observe `rate_limits` from the status line after the first API response in a session that is genuinely in use. Test a missing window. If only this path succeeds, report the limitation for Desktop-only users and ask for a decision before changing the primary source.
 
-## P0-03 · Hook pasif dan dua host
+## P0-03 · Passive hook and two hosts
 
-Bangun helper minimal dan penerima lokal sesuai [kontrak data](KONTRAK-DATA.md). Mulai dengan fixture sintetis. Uji pipe hilang, sibuk, payload rusak, helper ganda, event probe dan penutupan app. Pastikan stdout dan stderr kosong, exit 0 serta latensi tercatat.
+Build a minimal helper and local receiver according to the [data contract](KONTRAK-DATA.md). Start with synthetic fixtures. Test a missing pipe, a busy pipe, a broken payload, duplicate helpers, probe events and closing the app. Make sure stdout and stderr are empty, the exit code is 0 and latency is recorded.
 
-Contoh konfigurasi lengkap minimal **hanya untuk profil uji baru** setelah executable tersedia. Ganti lokasi contoh dengan path absolut hasil build. Jangan menimpa file konfigurasi berisi pengaturan lain.
+A minimal complete configuration example, **only for a new test profile** after the executable is available. Replace the example location with the absolute path of the build output. Do not overwrite a configuration file that contains other settings.
 
 ```json
 {
@@ -129,27 +129,27 @@ Contoh konfigurasi lengkap minimal **hanya untuk profil uji baru** setelah execu
 }
 ```
 
-1. Mulai sesi interaktif baru pada direktori demo kosong. Verifikasi hook dikenali host. Tambahkan grup dengan pola sama untuk `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop` dan `SessionEnd` yang didukung. Uji event lain dari PRD dengan fixture dahulu.
-2. Gunakan tugas demo sederhana yang menyentuh file uji, misalnya membuat `demo.txt` di direktori demo. Pertahankan kebijakan izin normal. Jika host tidak meminta izin, catat kondisi tersebut. Jangan memaksa melalui perubahan kebijakan global.
-3. Uji Desktop lokal terpisah. Ikuti [petunjuk Desktop](https://code.claude.com/docs/en/desktop) tentang `CLAUDE_CONFIG_DIR`, keluar sepenuhnya dan buka kembali. Jangan mengandalkan variabel dari terminal lain. Jika tidak dapat membuktikan profil uji aktif, gunakan profil Windows uji yang terisolasi atau tandai blokir.
-4. Jalankan dua sesi bersamaan, jawab melalui host asli dan cocokkan urutan status per sesi. Tidak boleh ada tombol Allow atau Deny di Zenlid. Bedakan asal yang diatur penguji dari asal yang terdeteksi otomatis.
-5. Catat hanya kategori event, waktu relatif, ID pengganti dan hasil. Periksa format JSONL pada proyek demo, termasuk baris duplikat dan subagent bila ada. Buat ulang fixture dari field yang diizinkan. Jangan menyalin berkas sumber.
-6. Sesudah uji, tutup sesi, lepas hanya entri uji, pulihkan pengaturan lingkungan Desktop yang diubah untuk pengujian, kemudian tutup PowerShell uji. Pertahankan profil uji sampai proses aktif berhenti. Jangan menghapus folder Claude milik pengguna.
+1. Start a new interactive session in an empty demo directory. Verify that the host recognizes the hook. Add groups with the same pattern for `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop` and `SessionEnd` where supported. Test other events from the PRD with fixtures first.
+2. Use a simple demo task that touches a test file, for example creating `demo.txt` in the demo directory. Keep the normal permission policy. If the host does not ask for permission, record that condition. Do not force it through global policy changes.
+3. Test local Desktop separately. Follow the [Desktop instructions](https://code.claude.com/docs/en/desktop) on `CLAUDE_CONFIG_DIR`, quit completely and reopen. Do not rely on variables from another terminal. If you cannot prove that the test profile is active, use an isolated Windows test profile or mark it as blocked.
+4. Run two sessions at the same time, answer through the original host and match the status order per session. There must be no Allow or Deny button in Zenlid. Distinguish an origin set by the tester from an origin detected automatically.
+5. Record only event categories, relative times, substitute IDs and results. Check the JSONL format in the demo project, including duplicate lines and subagents if any. Recreate fixtures from the allowed fields. Do not copy the source files.
+6. After the test, close the sessions, remove only the test entries, restore the Desktop environment settings that were changed for testing, then close the test PowerShell. Keep the test profile until active processes stop. Do not delete the user's Claude folder.
 
-## P0-04 dan P0-05 · Bentuk dan gerak
+## P0-04 and P0-05 · Shape and motion
 
-Bangun notch dari [spesifikasi UX](UX.md) dengan tiga keadaan terlihat dan data sintetis. Gunakan input pengujian lokal untuk memicu kabar serta event selesai. Uji hover, klik, perubahan target saat bergerak, klik di sudut transparan, skala 100/125/150%, animasi Windows mati dan dua monitor dengan laju berbeda. Pisahkan gambar cincin 30 fps dari transisi bentuk dan kartu yang adaptif, maksimum 75 fps. Catat fokus dan frame time mengikuti [rencana uji](PENGUJIAN.md).
+Build the notch from the [UX specification](UX.md) with three visible states and synthetic data. Use local test input to trigger notice and done events. Test hover, click, target changes while moving, clicks on transparent corners, 100/125/150% scale, Windows animations off and two monitors with different refresh rates. Separate the 30 fps ring drawing from the adaptive shape and card transitions, 75 fps maximum. Record focus and frame time following the [test plan](PENGUJIAN.md).
 
-Untuk klik tembus manual, jalankan `powershell -NoProfile -ExecutionPolicy Bypass -File tools\Test-NotchClickThrough.ps1` setelah build release tersedia. Harness menunggu sampai notch terlihat. Classifier dapat menyembunyikannya saat jendela tanpa caption menutupi monitor utama; kondisi itu tidak membuktikan fullscreen. Tekan Ctrl+C untuk membatalkan. Klik marker `LC`, `BL`, `BC`, `BR`, dan `RC` dengan mouse fisik; penghitung berubah hanya bila jendela di bawah notch menerima klik. Tekan `Finish` untuk menutup probe dan preview. Hasil harness tidak menguji pertukaran monitor atau DPI lain; catat versi, skala dan hasil aktual di [temuan](temuan.md).
+For manual click-through, run `powershell -NoProfile -ExecutionPolicy Bypass -File tools\Test-NotchClickThrough.ps1` after a release build is available. The harness waits until the notch is visible. The classifier can hide it when a window without a caption covers the primary monitor; that condition does not prove full screen. Press Ctrl+C to cancel. Click the `LC`, `BL`, `BC`, `BR`, and `RC` markers with a physical mouse; the counter changes only when the window below the notch receives the click. Press `Finish` to close the probe and preview. The harness result does not test monitor swaps or other DPIs; record the version, scale and actual results in the [findings](temuan.md).
 
-## P0-06 · Ukur dan ambil keputusan
+## P0-06 · Measure and make a decision
 
-Gunakan release build tanpa debugger. Ukur idle tertutup selama satu jam dengan data statis dan ulangi dengan penerima hook pasif. Pisahkan proses anak. Isi tabel bukti dan keputusan di [temuan](temuan.md). Jika satu syarat belum terbukti, laporkan syarat itu sebagai tertunda. Lanjutkan pembuktian independen dan pengembangan A1–A7 sesuai [K21](KEPUTUSAN.md). Hasil sintetis tidak menggantikan bukti nyata.
+Use a release build without a debugger. Measure closed idle for one hour with static data and repeat with the passive hook receiver. Separate child processes. Fill in the evidence and decision tables in the [findings](temuan.md). If one requirement is not yet proven, report that requirement as pending. Continue independent proof and A1–A7 development according to [K21](KEPUTUSAN.md). Synthetic results do not replace real evidence.
 
-## Eksperimen tambahan 1.5 setelah pengembangan diizinkan
+## Additional 1.5 experiments after development is permitted
 
-P0-02 dan P0-03 di atas khusus Claude. Ikuti [urutan validasi agen](RISET-AGEN.md) beserta X01–X12 dalam [pengujian](PENGUJIAN.md). Mulai dari data sintetis. Uji satu host setiap kali sebelum menguji sesi bersamaan. Tidak ada konfigurasi lintas host yang boleh diasumsikan kompatibel. Jangan jalankan probe akun untuk menyelesaikan tugas riset dokumen.
+P0-02 and P0-03 above are specific to Claude. Follow the [agent validation order](RISET-AGEN.md) along with X01–X12 in [testing](PENGUJIAN.md). Start with synthetic data. Test one host at a time before testing simultaneous sessions. No cross-host configuration may be assumed to be compatible. Do not run account probes to complete document research tasks.
 
-## Penajaman P0-06 untuk 1.6
+## P0-06 refinement for 1.6
 
-Jalankan B01 dan O01 dengan cakupan proses terpisah sesuai [PERFORMA.md](PERFORMA.md). Tinjau [skenario sintetis](../fixtures/scenarios.json) untuk mengukur dampak rotasi. Tandai O02–O06 tertunda bila modul belum tersedia.
+Run B01 and O01 with separate process scopes according to [PERFORMA.md](PERFORMA.md). Review the [synthetic scenarios](../fixtures/scenarios.json) to measure the impact of rotation. Mark O02–O06 as pending if the modules are not available yet.

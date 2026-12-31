@@ -1,14 +1,17 @@
 mod canvas;
 mod form;
+mod pace;
 mod skin;
+mod stage;
 
 use crate::actions::{self, Action, Outcome};
 use form::Form;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     io,
     sync::mpsc::{self, Receiver},
     thread,
+    time::{Duration, Instant},
 };
 use windows::{
     Win32::{
@@ -51,20 +54,22 @@ const FOUND: u32 = WM_APP + 3;
 /// A tab row moves. The low word is its ID, the high word is one of the following.
 const MOVE_TAB: u32 = WM_APP + 4;
 const SAVED: u32 = WM_APP + 5;
+/// Something that this window paints is on its way.
+const FRAME: u32 = WM_APP + 6;
+/// The window is open, so there is time to prepare its page changes.
+const READY: u32 = WM_APP + 7;
 const TAB_DRAGGED: usize = 0;
 const TAB_DROPPED: usize = 1;
 const TAB_UP: usize = 2;
 const TAB_DOWN: usize = 3;
 const SEARCH_TIMER: usize = 1;
 const PAGE_TIMER: usize = 2;
-const TAB_TIMER: usize = 3;
 const SAVE_TIMER: usize = 4;
-const FRAME_MS: u32 = 10;
 const SEARCH_DELAY_MS: u32 = 300;
 /// A click settles at once, a number may still get another digit.
 const CLICK_DELAY_MS: u32 = 120;
 const TYPING_DELAY_MS: u32 = 800;
-const HINT: &str = "Changes save automatically.";
+const FOLLOW_DELAY_MS: u32 = 30;
 
 // State never leaves the owning GUI thread. Native control callbacks can be reentrant.
 thread_local! { static UI: RefCell<Option<Settings>> = const { RefCell::new(None) }; }
@@ -90,6 +95,8 @@ struct Settings {
     places: Vec<Place>,
     /// The new version that the last check found.
     release: Option<Release>,
+    /// When the last frame was painted.
+    framed: Cell<Instant>,
 }
 
 impl Settings {
@@ -97,31 +104,44 @@ impl Settings {
         self.current.as_ref().is_some_and(|cfg| !cfg.read_only())
     }
 
-    /// Returns whether frames will come, which they do not without Windows animations.
-    fn animate(&self, timer: usize) -> bool {
-        if !skin::animations_enabled() {
-            return false;
-        }
-        // SAFETY: This timer posts to our live window and has no callback.
-        unsafe { SetTimer(Some(self.hwnd), timer, FRAME_MS, None) != 0 }
-    }
-
     fn navigate(&mut self, page: i32) {
-        self.form.page(page);
-        if self.animate(PAGE_TIMER) {
-            skin::rise(self.hwnd, &self.form, page);
+        let stay = if skin::animations_enabled() {
+            stage::turn(self.hwnd, || self.form.page(page))
+        } else {
+            self.form.page(page);
+            None
+        };
+        self.keep_cover(stay);
+    }
+
+    fn keep_cover(&self, stay: Option<Duration>) {
+        if let Some(stay) = stay {
+            // SAFETY: This timer posts to our live window and has no callback.
+            unsafe {
+                SetTimer(Some(self.hwnd), PAGE_TIMER, stay.as_millis() as u32, None);
+            }
         }
     }
 
-    fn page_frame(&mut self) {
-        if skin::rising(self.hwnd) {
-            return;
-        }
+    fn page_arrived(&self) {
         // SAFETY: This timer belongs to the live Settings window on this thread.
         unsafe {
             let _ = KillTimer(Some(self.hwnd), PAGE_TIMER);
         }
-        self.form.page(self.page);
+        stage::uncover();
+    }
+
+    /// One step of everything that this window paints itself.
+    fn frame(&self) {
+        pace::taken();
+        let switches = skin::slide();
+        // The same speed on every display.
+        let since = self.framed.replace(Instant::now()).elapsed();
+        let share = 1.0 - (-since.min(Duration::from_millis(40)).as_secs_f32() / 0.045).exp();
+        let tabs = self.form.settle_tabs(self.held, share);
+        if !switches && !tabs {
+            pace::stop();
+        }
     }
 
     fn move_tab(&mut self, id: i32, how: usize, top: i32) {
@@ -139,21 +159,22 @@ impl Settings {
             self.form.stack_tabs(None);
             self.touch(CLICK_DELAY_MS);
         }
-        if !self.animate(TAB_TIMER) {
-            self.form.settle_tabs(self.held, true);
+        if skin::animations_enabled() {
+            pace::start(self.hwnd, FRAME);
+        } else {
+            self.form.settle_tabs(self.held, 1.0);
         }
     }
 
-    fn tab_frame(&self) {
-        if !self.form.settle_tabs(self.held, false) {
-            // SAFETY: This timer belongs to the live Settings window on this thread.
-            unsafe {
-                let _ = KillTimer(Some(self.hwnd), TAB_TIMER);
-            }
+    /// This window wears the accent color that is chosen on it.
+    fn recolor(&self) {
+        let theme = self.form.theme().unwrap_or_default();
+        if let Some(accent) = self.form.accent() {
+            skin::recolor(self.hwnd, theme, accent);
         }
     }
 
-    fn choose_sound(&self) {
+    fn choose_file(&self) -> Option<String> {
         let mut path = [0u16; 1024];
         let mut dialog = OPENFILENAMEW {
             lStructSize: size_of::<OPENFILENAMEW>() as u32,
@@ -168,10 +189,16 @@ impl Settings {
         // SAFETY: The sized structure, its static strings and the path buffer live through
         // the modal dialog, which terminates the path.
         let chosen = unsafe { GetOpenFileNameW(&mut dialog) }.as_bool();
-        let mut general = self.sound();
-        if chosen {
+        chosen.then(|| {
             let len = path.iter().position(|unit| *unit == 0).unwrap_or_default();
-            general.sound_file = Some(String::from_utf16_lossy(&path[..len]));
+            String::from_utf16_lossy(&path[..len])
+        })
+    }
+
+    fn choose_sound(&self) {
+        let mut general = self.sound();
+        if let Some(file) = self.choose_file() {
+            general.sound_file = Some(file);
             general.alert_sound = "file".into();
             self.form
                 .set(form::MESSAGE, "Alerts play up to 10 seconds of this file.");
@@ -180,6 +207,22 @@ impl Settings {
         }
         self.form.show_sound(&general);
         self.touch(CLICK_DELAY_MS);
+    }
+
+    fn choose_adhan(&self) {
+        if let Some(file) = self.choose_file() {
+            self.form.show_adhan(Some(&file));
+            self.touch(CLICK_DELAY_MS);
+        }
+    }
+
+    /// Plays the sound of a prayer, or stops it.
+    fn try_adhan(&self) {
+        if sound::playing() {
+            sound::stop();
+        } else {
+            sound::play_prayer(self.form.adhan().as_deref(), self.form.volume());
+        }
     }
 
     fn sound(&self) -> General {
@@ -210,13 +253,22 @@ impl Settings {
         };
     }
 
-    fn volume(&mut self, released: bool) {
-        self.form.show_volume();
-        sound::set_volume(self.form.volume());
-        if released && !sound::playing() {
-            sound::play(Tone::Done, &self.sound());
+    fn slid(&mut self, id: i32, released: bool) {
+        self.form.settle_size(id);
+        self.form.show_value(id);
+        if id == form::VOLUME {
+            sound::set_volume(self.form.volume());
+            if released && !sound::playing() {
+                sound::play(Tone::Done, &self.sound());
+            }
+            return self.touch(CLICK_DELAY_MS);
         }
-        self.touch(CLICK_DELAY_MS);
+        // The notch follows the thumb, as fast as the file can be written.
+        if self.saving.is_none() {
+            self.save();
+        } else {
+            self.touch(FOLLOW_DELAY_MS);
+        }
     }
 
     fn run(&self, action: Action, done: u32) -> io::Result<Receiver<io::Result<Outcome>>> {
@@ -280,7 +332,7 @@ impl Settings {
             }
             Ok(draft) if draft == *original && startup_change.is_none() => {
                 if std::mem::take(&mut self.unsaved) {
-                    self.form.set(form::MESSAGE, HINT);
+                    self.form.set(form::MESSAGE, "");
                 }
                 self.finish();
             }
@@ -382,6 +434,7 @@ impl Settings {
                 skin::set_claude_icon(self.form.handle(form::CLAUDE), icon);
                 self.startup = startup.as_ref().ok().copied();
                 self.form.load(&cfg, self.startup);
+                self.recolor();
                 if cfg.read_only() {
                     self.form.set(
                         form::MESSAGE,
@@ -395,7 +448,7 @@ impl Settings {
                 } else if let Err(error) = startup {
                     self.error(&error);
                 } else if !std::mem::take(&mut self.unsaved) {
-                    self.form.set(form::MESSAGE, HINT);
+                    self.form.set(form::MESSAGE, "");
                 }
                 self.form.setup(&cfg);
                 self.current = Some(cfg);
@@ -410,6 +463,7 @@ impl Settings {
                 self.unsaved = false;
                 if merged {
                     self.form.load(&cfg, self.startup);
+                    self.recolor();
                 }
                 let changed = |part: fn(&Config) -> (bool, Option<&str>)| {
                     let old = self.current.as_deref();
@@ -422,14 +476,14 @@ impl Settings {
                 if reconnect {
                     self.form.set(
                         form::MESSAGE,
-                        "Saved. Open Agent setup and scan again to update the status line.",
+                        "Open Agent setup and scan again to update the status line.",
                     );
                 } else if moved && self.page == form::CLAUDE && self.pending.is_none() {
                     self.inspect(false);
                 } else if agents && self.page == form::MORE && self.pending.is_none() {
                     self.inspect_agents();
                 } else {
-                    self.form.set(form::MESSAGE, "Saved.");
+                    self.form.set(form::MESSAGE, "");
                 }
             }
             Outcome::Inspected(info) => {
@@ -488,14 +542,19 @@ impl Settings {
     }
 
     fn show_places(&mut self, places: Vec<Place>) {
-        self.form.results(&places, self.page == form::WEATHER);
+        self.form.results(&places, self.page);
         self.places = places;
     }
 
     fn find_city(&mut self) {
         self.search = None;
         self.show_places(Vec::new());
-        let Some(query) = self.form.query() else {
+        let query = if self.page == form::PRAYER {
+            self.form.prayer_query()
+        } else {
+            self.form.query()
+        };
+        let Some(query) = query else {
             return self.touch(CLICK_DELAY_MS);
         };
         let (tx, rx) = mpsc::sync_channel(1);
@@ -523,6 +582,9 @@ impl Settings {
         };
         self.search = None;
         let message = match &answer {
+            None if self.page == form::PRAYER => {
+                "Open-Meteo.com cannot be reached. Try again later."
+            }
             None => "Open-Meteo.com cannot be reached. Enter coordinates or try again.",
             Some(places) if places.is_empty() => "No city found. Check the spelling.",
             Some(_) => "Pick a city from the results.",
@@ -552,7 +614,7 @@ impl Settings {
             return;
         }
         match id {
-            form::LOOK..=form::ABOUT => {
+            form::PRAYER..=form::ABOUT => {
                 let leaving = matches!(self.page, form::CLAUDE | form::MORE) && id != self.page;
                 if self.page != id {
                     self.page = id;
@@ -564,7 +626,7 @@ impl Settings {
                     } else if id == form::MORE {
                         self.inspect_agents();
                     } else if leaving {
-                        self.form.set(form::MESSAGE, HINT);
+                        self.form.set(form::MESSAGE, "");
                     }
                 }
             }
@@ -572,6 +634,16 @@ impl Settings {
                 if let Some(place) = self.places.get((id - form::RESULT) as usize) {
                     self.form.choose(Some(place.clone()));
                     self.form.prefer_city();
+                    self.show_places(Vec::new());
+                    self.touch(CLICK_DELAY_MS);
+                }
+            }
+            form::PRAYER_RESULT..=form::LAST_PRAYER_RESULT => {
+                let place = self.places.get((id - form::PRAYER_RESULT) as usize);
+                if let Some(place) = place.cloned() {
+                    self.form.choose_prayer_place(Some(place));
+                    self.form.own_prayer_place();
+                    self.form.set(form::MESSAGE, "");
                     self.show_places(Vec::new());
                     self.touch(CLICK_DELAY_MS);
                 }
@@ -593,27 +665,49 @@ impl Settings {
             form::SOUND_CHOOSE => self.choose_sound(),
             form::SOUND_FILE if !self.form.has_sound_file() => self.choose_sound(),
             form::SOUND_PLAY => self.try_sound(),
+            form::ADHAN_CHOOSE => self.choose_adhan(),
+            form::ADHAN_PLAY => self.try_adhan(),
+            form::ADHAN_CLEAR => {
+                self.form.show_adhan(None);
+                self.touch(CLICK_DELAY_MS);
+            }
             form::LOGS => self.start(Action::OpenLogs, "Opening logs…"),
             form::RELEASES => self.start(Action::Releases, "Opening GitHub…"),
             form::UPDATE => match self.release.take() {
                 Some(release) => self.start(Action::Install(release), "Downloading the update…"),
                 None => self.start(Action::Check, "Looking for a new version…"),
             },
+            form::SCALE_RESET | form::OFFSET_RESET => {
+                let slider = if id == form::SCALE_RESET {
+                    form::SCALE
+                } else {
+                    form::OFFSET
+                };
+                self.form.reset(slider);
+                self.slid(slider, true);
+            }
+            form::TOUR => {
+                if !actions::show_tour() {
+                    self.form.set(form::MESSAGE, "Start Zenlid first.");
+                }
+            }
             form::GUIDE => self.start(Action::InstallGuide, "Opening the Claude Code guide…"),
             form::CHECK if self.writable() => self.inspect(true),
             _ => {
                 self.form.mirror(id);
-                self.touch(CLICK_DELAY_MS);
-                if id == form::OUTLINE {
-                    // SAFETY: The parent window is live on this UI thread.
-                    unsafe {
-                        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
-                            Some(self.hwnd),
-                            None,
-                            true,
-                        );
-                    }
+                if (form::TINT..=form::LAST_TINT).contains(&id)
+                    || (form::THEME..=form::LAST_THEME).contains(&id)
+                {
+                    let from = self.form.center(id);
+                    let stay = if skin::animations_enabled() {
+                        stage::wash(self.hwnd, from, || self.recolor())
+                    } else {
+                        self.recolor();
+                        None
+                    };
+                    self.keep_cover(stay);
                 }
+                self.touch(CLICK_DELAY_MS);
             }
         }
     }
@@ -625,7 +719,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
     unsafe {
         match msg {
             WM_ERASEBKGND => {
-                skin::background(hwnd, HDC(w.0 as _));
+                skin::background(HDC(w.0 as _));
                 return LRESULT(1);
             }
             WM_CTLCOLORSTATIC | WM_CTLCOLORBTN | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
@@ -674,7 +768,8 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                 }
             }
             WM_COMMAND
-                if (w.0 >> 16) as u32 == EN_CHANGE && (w.0 & 0xffff) as i32 == form::CITY =>
+                if (w.0 >> 16) as u32 == EN_CHANGE
+                    && matches!((w.0 & 0xffff) as i32, form::CITY | form::PRAYER_CITY) =>
             {
                 SetTimer(Some(hwnd), SEARCH_TIMER, SEARCH_DELAY_MS, None);
             }
@@ -683,7 +778,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
             }
             WM_COMMAND if w.0 >> 16 != BN_CLICKED as usize => return LRESULT(0),
             WM_COMMAND | WM_CLOSE | WM_TIMER | WM_HSCROLL | COMPLETED | LAYOUT | FOUND | SAVED
-            | MOVE_TAB => {
+            | FRAME | READY | MOVE_TAB => {
                 if msg == WM_TIMER && w.0 == SEARCH_TIMER {
                     let _ = KillTimer(Some(hwnd), SEARCH_TIMER);
                 }
@@ -694,13 +789,17 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                     let Some(ui) = state.as_mut() else { return };
                     match msg {
                         COMPLETED => ui.completed(),
-                        WM_TIMER if w.0 == PAGE_TIMER => ui.page_frame(),
-                        WM_TIMER if w.0 == TAB_TIMER => ui.tab_frame(),
+                        WM_TIMER if w.0 == PAGE_TIMER => ui.page_arrived(),
+                        FRAME => ui.frame(),
+                        READY => stage::prepare(),
                         WM_TIMER if w.0 == SAVE_TIMER => ui.save(),
                         WM_TIMER => ui.find_city(),
                         SAVED => ui.saved(),
                         FOUND => ui.found_city(),
-                        WM_HSCROLL => ui.volume((w.0 & 0xffff) as u32 == TB_ENDTRACK),
+                        WM_HSCROLL => {
+                            let id = GetDlgCtrlID(HWND(l.0 as _));
+                            ui.slid(id, (w.0 & 0xffff) as u32 == TB_ENDTRACK);
+                        }
                         MOVE_TAB => ui.move_tab((w.0 & 0xffff) as i32, w.0 >> 16, l.0 as i32),
                         LAYOUT => {
                             if let Err(error) = ui.fonts.layout(hwnd, &ui.form, false) {
@@ -724,11 +823,23 @@ pub fn run() -> Result<()> {
     // live for the process, and this thread owns the window, controls and message queue.
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)?;
+        // The tour in the notch opens one of its topics.
+        let page = std::env::args()
+            .nth(1)
+            .and_then(|page| match page.as_str() {
+                "tabs" => Some(form::TABS),
+                "setup" => Some(form::MORE),
+                "look" => Some(form::LOOK),
+                _ => None,
+            });
         if let Ok(existing) = FindWindowW(CLASS, TITLE) {
             if IsIconic(existing).as_bool() {
                 let _ = ShowWindow(existing, SW_RESTORE);
             }
             let _ = SetForegroundWindow(existing);
+            if let Some(page) = page {
+                let _ = PostMessageW(Some(existing), WM_COMMAND, WPARAM(page as usize), LPARAM(0));
+            }
             return Ok(());
         }
         let _graphics = canvas::Session::start()?;
@@ -789,6 +900,7 @@ pub fn run() -> Result<()> {
             held: None,
             places: Vec::new(),
             release: None,
+            framed: Cell::new(Instant::now()),
         };
         ui.start(Action::Load, "Loading settings…");
         UI.with(|slot| slot.replace(Some(ui)));
@@ -805,6 +917,10 @@ pub fn run() -> Result<()> {
             None,
         );
         let _ = SetFocus(Some(first));
+        let _ = PostMessageW(Some(hwnd), READY, WPARAM(0), LPARAM(0));
+        if let Some(page) = page {
+            let _ = PostMessageW(Some(hwnd), WM_COMMAND, WPARAM(page as usize), LPARAM(0));
+        }
         let mut msg = MSG::default();
         loop {
             match GetMessageW(&mut msg, None, 0, 0).0 {
@@ -817,9 +933,10 @@ pub fn run() -> Result<()> {
                 let id = GetDlgCtrlID(focus);
                 if matches!(
                     id,
-                    form::LOOK
+                    form::PRAYER
                         ..=form::ABOUT
                             | form::SOUND_PLAY..=form::SOUND_CHOOSE
+                            | form::ADHAN_PLAY..=form::ADHAN_CLEAR
                             | form::CLOSE
                             | form::SETUP_AGENTS
                             | form::REMOVE_AGENT_HOOKS
@@ -828,7 +945,11 @@ pub fn run() -> Result<()> {
                             | form::LOGS
                             | form::RELEASES
                             | form::UPDATE
+                            | form::TOUR
+                            | form::SCALE_RESET
+                            | form::OFFSET_RESET
                             | form::RESULT..=form::LAST_RESULT
+                            | form::PRAYER_RESULT..=form::LAST_PRAYER_RESULT
                 ) {
                     SendMessageW(focus, BM_CLICK, None, None);
                     continue;

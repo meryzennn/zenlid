@@ -1,98 +1,98 @@
-# Musik · Cover Spotify dan lirik tersinkron
+# Music · Spotify cover and synced lyrics
 
-**Draf riset 1.6 · 27 Desember 2026 · Tanpa pengambilan lagu, cover atau lirik asli**
+**Research draft 1.6 · 27 December 2026 · No real songs, covers or lyrics retrieved**
 
-## 1. Keputusan untuk Zenlid
+## 1. Decisions for Zenlid
 
-| Kebutuhan | Pilihan desain | Batas ketersediaan |
+| Need | Design choice | Availability limits |
 | --- | --- | --- |
-| Cover saat Spotify aktif di PC | Gunakan thumbnail yang dipublikasikan sesi media Windows | Uji Spotify desktop pada Windows 11. Album art dapat kosong atau terlambat |
-| Kontrol, progres, judul dan artis | Gunakan kemampuan sesi media aktif | Integrasi browser dapat hanya mengidentifikasi browser. Jangan menebak aplikasi asal |
-| Lirik untuk pemutaran Spotify | Tampilkan petunjuk `View lyrics in Spotify`. Buka aplikasi hanya jika tujuan resmi dapat diverifikasi | Tidak ada jaminan lirik untuk setiap lagu. Lirik dari layanan lain di dalam notch Spotify ditahan sampai hak dan ketentuan integrasi jelas |
-| Lirik dalam Zenlid | Utamakan LRC milik pengguna untuk pemutar dan materi yang diizinkan. Tinjau layanan berlisensi untuk penggunaan lebih luas | Jangan menawarkan sinkronisasi eksternal untuk sesi yang belum memenuhi syarat |
-| Kandidat layanan metadata lirik | LRCLIB dapat diteliti untuk materi dan integrasi yang mengizinkannya | Akses endpoint dan hak menampilkan atau menyimpan lirik adalah pertanyaan berbeda |
+| Cover while Spotify is active on the PC | Use the thumbnail published by the Windows media session | Test Spotify desktop on Windows 11. Album art can be empty or late |
+| Controls, progress, title and artist | Use the capabilities of the active media session | Browser integration may identify only the browser. Do not guess the source app |
+| Lyrics for Spotify playback | Show the hint `View lyrics in Spotify`. Open the app only if an official destination can be verified | Lyrics are not guaranteed for every song. Lyrics from other services inside the Spotify notch are held back until the rights and integration terms are clear |
+| Lyrics in Zenlid | Prefer the user's own LRC files for permitted players and material. Review licensed services for wider use | Do not offer external sync for sessions that do not yet qualify |
+| Candidate lyrics metadata service | LRCLIB can be researched for material and integrations that allow it | Endpoint access and the right to display or store lyrics are different questions |
 
-**Jawaban untuk skenario utama.** Saat Spotify desktop bermain dan Codex serta Claude bekerja, pertahankan cover beserta informasi lagu di kiri. Hanya kartu di kanan yang bergerak. Saat Music terbuka, cover membesar, progres tetap mengikuti player dan izin agen datang sebagai baris atas. Jika pengguna ingin membaca lirik Spotify, arahkan ke fitur resmi sampai integrasi lirik di dalam Zenlid mendapat dasar yang jelas.
+**Answer for the main scenario.** While Spotify desktop is playing and Codex and Claude are working, keep the cover and the song information on the left. Only the cards on the right move. When Music is open, the cover grows, the progress keeps following the player and agent permissions arrive as a top row. If the user wants to read Spotify lyrics, direct them to the official feature until lyrics integration inside Zenlid has a clear basis.
 
-## 2. Jalur lokal melalui Windows
+## 2. Local path through Windows
 
-[Session Manager](https://learn.microsoft.com/en-us/uwp/api/windows.media.control.globalsystemmediatransportcontrolssessionmanager) menyediakan daftar dan sesi yang dipilih sistem. [Objek sesi](https://learn.microsoft.com/en-us/uwp/api/windows.media.control.globalsystemmediatransportcontrolssession) menyediakan metadata, kontrol, perubahan playback dan timeline. [Thumbnail](https://learn.microsoft.com/en-us/uwp/api/windows.media.control.globalsystemmediatransportcontrolssessionmediaproperties.thumbnail) adalah referensi stream gambar, sehingga Zenlid tidak harus mencari gambar melalui web.
+[Session Manager](https://learn.microsoft.com/en-us/uwp/api/windows.media.control.globalsystemmediatransportcontrolssessionmanager) provides the list of sessions and the session chosen by the system. The [session object](https://learn.microsoft.com/en-us/uwp/api/windows.media.control.globalsystemmediatransportcontrolssession) provides metadata, controls, playback changes and the timeline. The [thumbnail](https://learn.microsoft.com/en-us/uwp/api/windows.media.control.globalsystemmediatransportcontrolssessionmediaproperties.thumbnail) is an image stream reference, so Zenlid does not have to look for images on the web.
 
-1. Minta akses ke Session Manager. Verifikasi kebutuhan `globalMediaControl` untuk bentuk distribusi aktual. Bila gagal, tampilkan `Media unavailable` dan tetap jalankan Agents.
-2. Hormati pilihan pemutar manual yang masih valid. Jika tidak ada, pilih sesi Playing yang dipilih Windows, lalu sesi Playing terakhir yang relevan. Pertahankan pemutar saat lagu dijeda selama tidak ada pengganti aktif. `SourceAppUserModelId` adalah petunjuk aplikasi, bukan ID unik tab.
-3. Pantau `SessionsChanged` dan `CurrentSessionChanged`. Lepas listener lama sebelum berpindah. Pantau `MediaPropertiesChanged`, `PlaybackInfoChanged` dan `TimelinePropertiesChanged` pada sesi terpilih.
-4. Ambil metadata via `TryGetMediaPropertiesAsync`. Bentuk identitas lokal sementara dari instance sesi, nomor generasi, judul, artis, album dan durasi jika diketahui. Perubahan kecil durasi saja tidak selalu berarti lagu baru. Jangan menuliskannya ke log.
-5. Baca stream thumbnail secara asinkron, batasi ukuran dan dimensi sebelum alokasi besar. [Windows Imaging Component](https://learn.microsoft.com/en-us/windows/win32/wic/-wic-about-windows-imaging-codec) menjadi kandidat decoder. Turunkan resolusi untuk target DIP × DPI yang sedang dipakai. Serahkan hasil ke renderer pada thread UI.
-6. Terima hasil hanya bila sesi dan generasi masih identik. Pada perubahan lagu nyata, lepaskan teks lirik, progres lama dan sampul lama segera. Tampilkan ikon musik selama menunggu. Jika host sementara memberikan gambar lama bersama judul baru, lakukan satu pembacaan ulang terbatas sebelum mempercayai gambar yang meragukan. Sampul sama bisa sah pada dua lagu satu album.
-7. Jika hasil kosong, rusak atau terlalu besar, pertahankan ikon. Jangan mencari cover alternatif di web. Batalkan semua pekerjaan lama ketika sumber ditutup. Pengujian v0.1 tidak memerlukan Spotify Web API atau kredensial Spotify.
+1. Request access to Session Manager. Verify whether `globalMediaControl` is needed for the actual form of distribution. If it fails, show `Media unavailable` and keep Agents running.
+2. Respect a manual player choice that is still valid. If there is none, choose the Playing session selected by Windows, then the last relevant Playing session. Keep the player when a song is paused as long as there is no active replacement. `SourceAppUserModelId` is an app hint, not a unique tab ID.
+3. Watch `SessionsChanged` and `CurrentSessionChanged`. Remove old listeners before switching. Watch `MediaPropertiesChanged`, `PlaybackInfoChanged` and `TimelinePropertiesChanged` on the selected session.
+4. Get metadata via `TryGetMediaPropertiesAsync`. Build a temporary local identity from the session instance, generation number, title, artist, album and duration if known. A small change in duration alone does not always mean a new song. Do not write it to the log.
+5. Read the thumbnail stream asynchronously, and limit its size and dimensions before any large allocation. [Windows Imaging Component](https://learn.microsoft.com/en-us/windows/win32/wic/-wic-about-windows-imaging-codec) is a candidate decoder. Downscale to the DIP × DPI target currently in use. Hand the result to the renderer on the UI thread.
+6. Accept the result only if the session and generation are still identical. On a real song change, release the old lyrics text, old progress and old cover immediately. Show the music icon while waiting. If the host temporarily provides the old image with the new title, do one limited re-read before trusting a doubtful image. The same cover can be valid for two songs from one album.
+7. If the result is empty, corrupt or too large, keep the icon. Do not look for an alternative cover on the web. Cancel all old work when the source closes. Testing v0.1 does not require the Spotify Web API or Spotify credentials.
 
-### Tata letak dan biaya
+### Layout and cost
 
-Sampul kecil 22 × 22 DIP, panel 72 × 72 DIP. Tampilkan keseluruhan bidang dengan rasio asli. Jangan menaruh teks, ikon Zenlid atau kontrol di atas cover. Pertahankan gambar statis saat agen berganti. Saat lagu berubah, usulan fade masuk 120 ms jika gerak diizinkan. Peralihan tidak boleh menyiratkan cover lama milik lagu baru.
+Small cover 22 × 22 DIP, panel 72 × 72 DIP. Show the whole image at its original ratio. Do not place text, the Zenlid icon or controls over the cover. Keep the image still when agents switch. When the song changes, the proposal is a 120 ms fade-in if motion is allowed. The transition must not imply that the old cover belongs to the new song.
 
-Pada 150%, gambar 72 DIP menjadi 108 × 108 piksel. Satu bitmap BGRA 8 bit per kanal membutuhkan 46.656 byte untuk piksel sebelum padding dan resource tambahan. RAM proses perlu diukur terpisah. Gunakan satu bitmap bersama untuk dua ukuran jika memungkinkan, ditambah satu buffer sementara ketika memuat. Jangan menyimpan album art permanen secara bawaan.
+At 150%, a 72 DIP image becomes 108 × 108 pixels. One BGRA bitmap with 8 bits per channel needs 46,656 bytes for pixels, before padding and additional resources. Process RAM needs to be measured separately. Use one shared bitmap for both sizes if possible, plus one temporary buffer while loading. Do not store album art permanently by default.
 
-## 3. Batas Spotify dan sumber lirik
+## 3. Spotify limits and lyrics sources
 
-**Keputusan pemilik (K35).** Lirik LRCLIB juga berlaku untuk Spotify dan browser. Bagian ini tetap mencatat risiko yang perlu ditinjau sebelum distribusi luas.
+**Owner's decision (K35).** LRCLIB lyrics also apply to Spotify and browsers. This section still records the risks that need review before wide distribution.
 
-[Spotify Developer Policy](https://developer.spotify.com/policy) berlaku untuk penggunaan Spotify Platform. Bagian II.4 membahas atribusi dan tautan konten. Bagian III.5 membatasi integrasi dengan konten layanan lain termasuk lirik. Bagian III.6 membahas sinkronisasi dengan media visual. [Panduan desain](https://developer.spotify.com/documentation/design) menjelaskan integritas artwork dan identitas sumber. Tinjau seluruh ketentuan sebelum menambahkan SDK atau Web API. Pemisahan jalur Windows hanya menjelaskan asal teknis data. Itu tidak memberi izin otomatis untuk penggunaan konten.
+The [Spotify Developer Policy](https://developer.spotify.com/policy) applies to use of the Spotify Platform. Section II.4 covers attribution and content links. Section III.5 restricts integration with content from other services, including lyrics. Section III.6 covers synchronization with visual media. The [design guidelines](https://developer.spotify.com/documentation/design) describe artwork integrity and source identity. Review all the terms before adding the SDK or Web API. Separating out the Windows path only explains the technical origin of the data. It does not automatically grant permission to use the content.
 
-[Dukungan Spotify](https://support.spotify.com/us/article/lyrics/) menjelaskan lirik di aplikasi Spotify dan variasi ketersediaan. Referensi publik yang ditinjau belum menetapkan API lirik Spotify untuk Zenlid. Jangan mengakses endpoint internal, cookie, tampilan privat atau rekaman audio. Jangan mengirim metadata Spotify ke LRCLIB untuk mencocokkan lirik. Jika sesi browser tidak dapat dipastikan sumbernya, matikan permintaan lirik eksternal untuk sesi tersebut.
+[Spotify support](https://support.spotify.com/us/article/lyrics/) describes lyrics in the Spotify app and how availability varies. The public references reviewed do not establish a Spotify lyrics API for Zenlid. Do not access internal endpoints, cookies, private views or audio recordings. Do not send Spotify metadata to LRCLIB to match lyrics. If the source of a browser session cannot be determined, turn off external lyrics requests for that session.
 
-**Kriteria sebelum mengaktifkan lirik Spotify dalam notch.** Pastikan izin untuk model integrasi, hak teks dan sinkronisasi, wilayah, atribusi, cache, penggunaan komersial bila berlaku serta mekanisme pencabutan. Bila salah satu belum jelas, pertahankan petunjuk ke Spotify. Jangan menjanjikan deep link langsung ke halaman lirik tanpa dukungan resmi.
+**Criteria before enabling Spotify lyrics in the notch.** Confirm permission for the integration model, text and synchronization rights, territory, attribution, caching, commercial use where applicable and the revocation mechanism. If any of these is unclear, keep the pointer to Spotify. Do not promise a deep link straight to the lyrics page without official support.
 
-## 4. Mode lirik Zenlid untuk sumber yang memenuhi syarat
+## 4. Zenlid lyrics mode for sources that qualify
 
-**Opsi A, lokal.** Pengguna memilih berkas LRC atau teks yang berhak ditampilkan untuk media lokal yang diizinkan. Kaitkan pilihan dengan identitas rekaman yang dikonfirmasi pengguna. Jangan memindai seluruh disk. Gunakan fixture teks buatan sendiri saat pengujian. Untuk teks tanpa timestamp tampilkan scroll bebas.
+**Option A, local.** The user chooses an LRC or text file that they have the right to display, for permitted local media. Link the choice to a recording identity confirmed by the user. Do not scan the whole disk. Use self-made text fixtures when testing. For text without timestamps, show free scrolling.
 
-**Opsi B, layanan yang disetujui.** [Dokumentasi LRCLIB](https://lrclib.net/docs.txt) menjelaskan pengenalan berdasarkan judul dan artis dengan album serta durasi sebagai penguat. Selisih durasi hingga dua detik membantu pencocokan tetapi tidak menjamin versi benar. Periksa [ketentuan](https://lrclib.net/terms), syarat API yang berlaku dan hak materi sebelum distribusi. Batas cache 20 MB di rancangan lama hanya berlaku bila penyimpanan diizinkan. Tanpa kepastian, gunakan mode lokal.
+**Option B, an approved service.** The [LRCLIB documentation](https://lrclib.net/docs.txt) describes identification by title and artist, with album and duration as supporting signals. A duration difference of up to two seconds helps matching but does not guarantee the right version. Check the [terms](https://lrclib.net/terms), the applicable API conditions and the rights to the material before distribution. The 20 MB cache limit in the old design applies only if storage is permitted. Without certainty, use local mode.
 
-- Fitur daring harus dimatikan saat pemasangan. Sebelum aktivasi, jelaskan kepada pengguna metadata yang akan meninggalkan perangkat dan penerimanya. Jangan sertakan nama proyek, aplikasi lain, ID agen, lokasi lokal atau data akun.
-- Jika diizinkan, cocokkan versi judul asli lebih dulu. Pertahankan pembeda Live, Remix, Acoustic atau versi bahasa. Bila ada lebih dari satu rekaman yang masuk akal, minta pilihan pengguna atau tampilkan `No reliable match`. Jangan mengikat teks ke rekaman yang ambigu.
-- Bedakan `syncedLyrics`, `plainLyrics`, `instrumental` dan data kosong. Periksa status serta tipe respons. Hormati `Retry-After` untuk 429/503. Satu pencarian per generasi yang relevan. Batalkan ketika pengguna berpindah lagu atau menonaktifkan fitur.
-- Pengujian cukup menggunakan baris sintetis berlabel A, B dan C pada detik 1, 3 dan 5. Jangan menyertakan lirik berhak cipta, cuplikan lagu atau data pengguna di repo.
+- Online features must be off at installation. Before activation, explain to the user which metadata will leave the device and who receives it. Do not include project names, other apps, agent IDs, local paths or account data.
+- If permitted, match the original title version first. Keep distinguishing markers such as Live, Remix, Acoustic or a language version. If more than one recording is plausible, ask the user to choose or show `No reliable match`. Do not bind text to an ambiguous recording.
+- Distinguish `syncedLyrics`, `plainLyrics`, `instrumental` and empty data. Check the response status and type. Respect `Retry-After` for 429/503. One search per relevant generation. Cancel when the user changes songs or disables the feature.
+- For testing, synthetic lines labeled A, B and C at seconds 1, 3 and 5 are enough. Do not include copyrighted lyrics, song excerpts or user data in the repo.
 
-### Ketepatan waktu
+### Timing accuracy
 
-Baca status, judul dan posisi dari sesi yang baru diminta. Objek sesi lama dan kabarnya bisa tertinggal 10 detik pada sebagian pemutar, jadi kabar hanya memicu pembacaan ulang.
+Read the status, title and position from a newly requested session. An old session object and its notices can lag by 10 seconds in some players, so a notice only triggers a re-read.
 
-[Timeline Windows](https://learn.microsoft.com/en-us/uwp/api/windows.media.control.globalsystemmediatransportcontrolssessiontimelineproperties) menyatakan posisi berlaku pada `LastUpdatedTime`. Gunakan waktu sumber tersebut saat mengukur usia sampel, kemudian jam monoton selama playback. Hindari menghitung latensi dua kali.
+The [Windows timeline](https://learn.microsoft.com/en-us/uwp/api/windows.media.control.globalsystemmediatransportcontrolssessiontimelineproperties) states that the position applies at `LastUpdatedTime`. Use that source time when measuring the age of a sample, then a monotonic clock during playback. Avoid counting latency twice.
 
-| Kejadian | Aturan |
+| Event | Rule |
 | --- | --- |
-| Menerima sampel Playing | Estimasi posisi saat terima dari posisi sumber ditambah umur sampel yang masuk akal dikali laju. Buat anchor monoton baru |
-| Playing tanpa event baru | Posisi = anchor + waktu monoton sejak anchor × laju. Batasi pada rentang sah |
-| Pause atau Stop | Bekukan posisi atau reset sesuai status host. Batalkan timer perpindahan baris |
-| Seek, perubahan laju, resume atau sleep | Buat anchor baru. Setelah seek langsung cari baris yang sesuai, tanpa menggulir semua baris terlewat |
-| Timeline hilang, terlalu lama atau tidak valid | Tampilkan teks biasa jika tersedia. Sembunyikan sorotan dan seek ketika tidak dapat dipercaya |
-| LRC offset dan koreksi pengguna | Normalisasi tanda offset sumber sekali. Definisikan koreksi pengguna positif sebagai menunda sorotan. Pilih baris terakhir dengan waktu efektif ≤ posisi |
-| Batas timestamp | Sebelum baris pertama tidak ada sorotan. Baris kosong menghapus sorotan. Kelompokkan baris serentak secara stabil |
+| Playing sample received | Estimate the position at receipt from the source position plus a plausible sample age times the rate. Create a new monotonic anchor |
+| Playing without a new event | Position = anchor + monotonic time since the anchor × rate. Clamp to the valid range |
+| Pause or Stop | Freeze the position or reset it according to the host status. Cancel the line change timer |
+| Seek, rate change, resume or sleep | Create a new anchor. After a seek, find the matching line directly, without scrolling through every skipped line |
+| Timeline missing, too old or invalid | Show plain text if available. Hide the highlight and seek when they cannot be trusted |
+| LRC offset and user correction | Normalize the sign of the source offset once. Define a positive user correction as delaying the highlight. Choose the last line with an effective time ≤ position |
+| Timestamp boundaries | There is no highlight before the first line. An empty line clears the highlight. Group simultaneous lines in a stable way |
 
-Contoh uji sintetis, posisi 2,0 detik dilaporkan 0,2 detik lalu dengan kecepatan 1,5×. Estimasi saat diterima ialah 2,3 detik. Setelah 0,6 detik tambahan, posisi menjadi 3,2 detik. Baris pada detik 3 aktif. Dengan koreksi +0,5 detik baris itu baru aktif pada 3,5 detik. Saat pause posisi tidak berubah.
+In a synthetic test example, position 2.0 seconds was reported 0.2 seconds ago at a speed of 1.5×. The estimate at receipt is 2.3 seconds. After an additional 0.6 seconds, the position becomes 3.2 seconds. The line at second 3 is active. With a correction of +0.5 seconds, that line becomes active only at 3.5 seconds. During a pause the position does not change.
 
-### Presentasi
+### Presentation
 
-Pilih tiga atau tujuh baris di **Settings › Music**. Pilihan tetap berlaku saat lagu berubah. Atur **Default offset (ms)** di halaman yang sama: nilai negatif memajukan sorotan, nilai positif menundanya. Koreksi per rekaman yang sudah tersimpan tetap berlaku. Baris tersinkron bergerak dan memudar saat berganti; awal sorotan tetap mengikuti timestamp tanpa menunggu animasi. Klik baris hanya meminta seek jika pemutar mendukung dan posisi valid. Teks tanpa timestamp tidak punya waktu acuan, jadi tidak dapat disorot atau disinkronkan.
+Choose three or seven lines in **Settings › Music**. The choice stays in effect when the song changes. Set **Default offset (ms)** on the same page: a negative value moves the highlight earlier, a positive value delays it. Per-recording corrections that are already saved still apply. Synced lines move and fade when they change; the start of the highlight still follows the timestamp without waiting for the animation. Clicking a line requests a seek only if the player supports it and the position is valid. Text without timestamps has no time reference, so it cannot be highlighted or synced.
 
-### Perbandingan aplikasi notch · 29 Desember 2026
+### Comparison of notch apps · 29 December 2026
 
-Dibaca dari dokumentasi masing-masing, tanpa memasang aplikasinya dan tanpa mengambil lirik.
+Read from each app's documentation, without installing the apps and without retrieving lyrics.
 
-| Aplikasi | Sumber lirik | Tampilan |
+| App | Lyrics source | Display |
 | --- | --- | --- |
-| [Nusa](https://nusalabs.app/help/) | LRCLIB, untuk semua pemutar di overlay media Windows termasuk Spotify | Tidak dirinci di halaman bantuan |
-| [boring.notch](https://github.com/TheBoredTeam/boring.notch) (macOS) | Apple Music, lalu LRCLIB | Baris aktif di panel; [tampilan lirik terpisah](https://github.com/TheBoredTeam/boring.notch/pull/1730) pernah diusulkan |
-| [yata](https://github.com/akaneni/yata) | LRCLIB, hanya artis, judul dan durasi yang dikirim, disimpan lokal, dapat dimatikan | Tiga baris di panel, klik baris untuk pindah, satu baris di notch tertutup |
-| [Isola](https://github.com/Scriptily/isola-notch) | LRCLIB, hanya bila lagu cocok persis | Baris saat hover, sorot per kata |
-| [lyric-notch](https://github.com/Shahmeerdv/lyric-notch) | LRCLIB dari sesi media Windows, khusus Spotify | Baris aktif di notch, tiga baris saat hover |
+| [Nusa](https://nusalabs.app/help/) | LRCLIB, for all players in the Windows media overlay including Spotify | Not detailed on the help page |
+| [boring.notch](https://github.com/TheBoredTeam/boring.notch) (macOS) | Apple Music, then LRCLIB | Active line in the panel; a [separate lyrics view](https://github.com/TheBoredTeam/boring.notch/pull/1730) was once proposed |
+| [yata](https://github.com/akaneni/yata) | LRCLIB, only artist, title and duration are sent, stored locally, can be turned off | Three lines in the panel, click a line to jump, one line in the closed notch |
+| [Isola](https://github.com/Scriptily/isola-notch) | LRCLIB, only if the song matches exactly | Lines on hover, word-by-word highlight |
+| [lyric-notch](https://github.com/Shahmeerdv/lyric-notch) | LRCLIB from the Windows media session, Spotify only | Active line in the notch, three lines on hover |
 
-Pola yang sama: judul, artis dan durasi dibaca dari sesi media Windows tanpa login pemutar, dicocokkan ke LRCLIB, lalu baris LRC mengikuti posisi lagu. LRCLIB meminta `User-Agent` yang menyebut aplikasi, mematuhi `Retry-After`, dan mencocokkan durasi dalam ±2 detik. Aplikasi lain memakai pola ini juga untuk Spotify; itu bukan bukti bahwa ketentuannya mengizinkan.
+The shared pattern: title, artist and duration are read from the Windows media session without a player login, matched against LRCLIB, then the LRC lines follow the song position. LRCLIB asks for a `User-Agent` that names the app, for `Retry-After` to be respected, and matches duration within ±2 seconds. Other apps use this pattern for Spotify too; that is not proof that its terms allow it.
 
-## 5. Uji tanpa data pribadi
+## 5. Testing without personal data
 
-Uji desktop Spotify dan dua tab browser, pergantian A → B → C dengan cover B tiba terakhir, dua lagu satu album, iklan, podcast, offline, pause, seek mundur, kecepatan 1,5×, sleep dan dua monitor berbeda DPI. Pastikan tidak ada permintaan lirik untuk Spotify atau sumber ambigu. Ukur waktu perubahan metadata dan sampul secara terpisah. Target awal judul < 1 detik dan fallback < 2 detik setelah sumber hilang. Catat keterlambatan publikasi oleh pemain. Untuk lirik yang berizin, target selisih sorotan ≤ 200 ms pada sampel yang memiliki acuan valid.
+Test Spotify desktop and two browser tabs, an A → B → C change with cover B arriving last, two songs from one album, ads, podcasts, offline, pause, seeking backward, 1.5× speed, sleep and two monitors with different DPI. Make sure there are no lyrics requests for Spotify or ambiguous sources. Measure the time of metadata and cover changes separately. The initial targets are title < 1 second and fallback < 2 seconds after the source disappears. Record publication delays by the player. For permitted lyrics, the target highlight deviation is ≤ 200 ms on samples that have a valid reference.
 
-## Pratinjau 1.6
+## 1.6 preview
 
-Layar [Music](../design/frames/05-music.svg) menunjukkan artwork orisinal sintetis seolah thumbnail tersedia. [Lirik lokal](../design/frames/06-lyrics.svg) menunjukkan sumber media yang berbeda. Di [prototipe](../design/Zenlid-Prototype-v1.6.html), pilih sumber lalu ikon lirik untuk membandingkan alternatif. Tidak ada integrasi pemutar atau pengambilan konten.
+The [Music](../design/frames/05-music.svg) screen shows original synthetic artwork as if a thumbnail were available. [Local lyrics](../design/frames/06-lyrics.svg) shows a different media source. In the [prototype](../design/Zenlid-Prototype-v1.6.html), choose a source and then the lyrics icon to compare the alternatives. There is no player integration or content retrieval.
