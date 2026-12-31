@@ -114,3 +114,4 @@ Record decision changes with the date, choice, rationale, impact, evidence and t
 | K73 | Owner's direction | `v0.1.0-beta.4` is published on GitHub as a prerelease. The open points of K53 still stand |
 | K74 | Owner's direction | The installer lets people choose the folder at the first installation. Zenlid gets a folder of its own inside the chosen one, which has to be new or empty. An installed Zenlid is updated where it is, because the hooks of the agents name its folder; to move it, remove it first |
 | K75 | Owner's direction | Settings asks its questions in a panel of its own instead of the box of Windows: before it connects the agents, before it removes the hooks, and when it closes with a value that cannot be saved. The buttons say what they do. With high contrast or a screen reader, the box of Windows stays |
+| K76 | Owner's direction | `v0.1.0-beta.5` is published on GitHub as a prerelease. The open points of K53 still stand |
