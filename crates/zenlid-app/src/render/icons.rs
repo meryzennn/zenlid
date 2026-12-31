@@ -2,11 +2,14 @@
 
 use super::*;
 use Step::{Arc, Close, Cubic, Line, Move};
+use std::cell::RefCell;
 pub(super) use zenlid_core::icons::Icon;
 use zenlid_core::icons::{ALL, Step};
 
 pub(super) struct Icons {
     shapes: Vec<ID2D1PathGeometry>,
+    /// The area and the line of each icon, cut into triangles for the graphics card.
+    ready: RefCell<Vec<[Option<ID2D1GeometryRealization>; 2]>>,
     round: ID2D1StrokeStyle,
     notch: ID2D1StrokeStyle,
     dashed: ID2D1StrokeStyle,
@@ -212,6 +215,7 @@ impl Icons {
                 &stops,
             )?;
             Ok(Self {
+                ready: RefCell::new(vec![[const { None }; 2]; shapes.len()]),
                 shapes,
                 round,
                 notch,
@@ -302,6 +306,33 @@ impl Renderer {
         self.outlined(icon, at, size, ink, alpha, [true, false]);
     }
 
+    /// The area (0) or the line (1) of an icon, prepared once for all sizes.
+    fn ready(
+        &self,
+        icon: Icon,
+        part: usize,
+    ) -> Option<(ID2D1DeviceContext1, ID2D1GeometryRealization)> {
+        /// Fine enough for the largest cloud on a screen at 250%.
+        const TOLERANCE: f32 = 0.008;
+        let context: ID2D1DeviceContext1 = self.target.cast().ok()?;
+        let mut ready = self.icons.ready.borrow_mut();
+        let slot = &mut ready[icon as usize][part];
+        if slot.is_none() {
+            let shape = &self.icons.shapes[icon as usize];
+            // SAFETY: The geometry and the context share one factory.
+            *slot = unsafe {
+                if part == 0 {
+                    context.CreateFilledGeometryRealization(shape, TOLERANCE)
+                } else {
+                    let round = &self.icons.round;
+                    context.CreateStrokedGeometryRealization(shape, TOLERANCE, 1.9, round)
+                }
+            }
+            .ok();
+        }
+        slot.clone().map(|ready| (context, ready))
+    }
+
     fn outlined(
         &self,
         icon: Icon,
@@ -328,12 +359,18 @@ impl Renderer {
             transform.M32 += x * previous.M12 + y * previous.M22;
             self.target.SetTransform(&transform);
             self.brush.SetColor(&self.paint(ink, alpha));
-            if fill {
-                self.target.FillGeometry(shape, &self.brush, None);
-            }
-            if line {
-                self.target
-                    .DrawGeometry(shape, &self.brush, 1.9, &self.icons.round);
+            for (part, wanted) in [fill, line].into_iter().enumerate() {
+                if !wanted {
+                    continue;
+                }
+                if let Some((context, ready)) = self.ready(icon, part) {
+                    context.DrawGeometryRealization(&ready, &self.brush);
+                } else if part == 0 {
+                    self.target.FillGeometry(shape, &self.brush, None);
+                } else {
+                    self.target
+                        .DrawGeometry(shape, &self.brush, 1.9, &self.icons.round);
+                }
             }
             self.target.SetTransform(&previous);
         }

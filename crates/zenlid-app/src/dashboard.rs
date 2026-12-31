@@ -229,6 +229,8 @@ pub const TODO_ROW: f32 = 36.0;
 pub const TODO_ROWS: usize = 5;
 pub const TODO_CLEAR: [f32; 4] = [395.0, 238.0, 511.0, 264.0];
 const GLIDE: f32 = 0.38;
+/// How long the pictures of a page may take to come in.
+const SCENE_OPENING: Duration = Duration::from_secs(2);
 /// A finished task shows its line before it moves down.
 const LINGER: Duration = Duration::from_millis(520);
 
@@ -477,11 +479,17 @@ pub struct Fit {
     pub center: f32,
     /// Where the side of the agent starts.
     pub split: f32,
+    /// What stands in the middle of the screen: the clock, or the middle without one.
+    pub pivot: f32,
 }
 
 impl Fit {
-    fn places(self) -> [f32; 3] {
-        [f32::from(self.width), self.center, self.split]
+    fn places(self) -> [f32; 4] {
+        [f32::from(self.width), self.center, self.split, self.pivot]
+    }
+
+    fn lean(self) -> i16 {
+        (f32::from(self.width) / 2.0 - self.pivot).round() as i16
     }
 }
 
@@ -492,6 +500,7 @@ impl Default for Fit {
             width: 264,
             center: 138.0,
             split: 188.0,
+            pivot: 138.0,
         }
     }
 }
@@ -500,7 +509,7 @@ impl Default for Fit {
 pub struct Dashboard {
     pub fit: Fit,
     /// Where everything in the closed notch was before it started to move.
-    unfit: [f32; 3],
+    unfit: [f32; 4],
     pub runtime: Option<Runtime>,
     pub config: Config,
     pub links: Links,
@@ -830,10 +839,14 @@ impl Dashboard {
     }
     /// Frames per second for the picture of the open page and the mascot in its header.
     pub fn scene_fps(&self) -> Option<u32> {
-        let (page, _) = self.scene?;
+        let (page, start) = self.scene?;
+        let recent = |since: Instant| since.elapsed() < SCENE_OPENING;
         Some(match page {
             _ if self.tour.is_some() => 60,
-            Page::System | Page::Weather | Page::Prayer | Page::Tasks => 60,
+            // Things slide into place. What goes on after that is slow, and a frame costs the
+            // same however little changes in it.
+            _ if recent(start) || self.flow.since.is_some_and(recent) => 60,
+            Page::System | Page::Weather | Page::Prayer | Page::Tasks => 30,
             _ if Mood::of(self, unix_now()).moves() => 30,
             // Enough for a blink.
             _ => 10,
@@ -1158,8 +1171,9 @@ impl Dashboard {
             self.fx.fit = self.fx.begin(now).filter(|_| glide);
         }
     }
-    /// The width of the closed notch, its clock and its second side at this moment.
-    pub fn placed(&self, now: Instant) -> [f32; 3] {
+    /// The width of the closed notch, its clock, its second side and what stands in the middle
+    /// of the screen, at this moment.
+    pub fn placed(&self, now: Instant) -> [f32; 4] {
         let t = eased(self.fx.fit, FIT, now);
         let mut places = self.fit.places();
         for (place, old) in places.iter_mut().zip(self.unfit) {
@@ -1172,7 +1186,7 @@ impl Dashboard {
         if small && (self.paused.is_some() || self.left().is_none()) {
             NotchMode::CompactMinimal
         } else {
-            NotchMode::Fitted(self.fit.width)
+            NotchMode::Fitted(self.fit.width, self.fit.lean())
         }
     }
 
@@ -3082,13 +3096,14 @@ mod tests {
             width,
             center: 120.0,
             split: 170.0,
+            pivot: 120.0,
         };
         d.fx.enabled = true;
         d.refit(fit(240), now, true);
-        assert_eq!(d.compact_mode(), NotchMode::Fitted(240));
+        assert_eq!(d.compact_mode(), NotchMode::Fitted(240, 0));
         // The content starts from its old place and arrives together with the edges.
         assert_eq!(d.placed(now)[0], 264.0);
-        assert_eq!(d.placed(now + FIT), [240.0, 120.0, 170.0]);
+        assert_eq!(d.placed(now + FIT), [240.0, 120.0, 170.0, 120.0]);
         assert!(matches!(
             d.target(d.compact_mode(), Page::Agents, 210.0, 16.0),
             Some(Action::Open(None))
@@ -3099,7 +3114,7 @@ mod tests {
             Some(Action::Page(Page::Music))
         ));
         d.config.display.minimal = true;
-        assert_eq!(d.compact_mode(), NotchMode::Fitted(240));
+        assert_eq!(d.compact_mode(), NotchMode::Fitted(240, 0));
         d.paused = Some(now + Duration::from_secs(1));
         assert_eq!(d.compact_mode(), NotchMode::CompactMinimal);
     }
@@ -3181,7 +3196,7 @@ mod tests {
         assert_eq!(d.left(), None);
         d.timer_control(TimerControl::Toggle);
         assert_eq!(d.left(), Some(Page::Timer));
-        assert_eq!(d.compact_mode(), NotchMode::Fitted(264));
+        assert_eq!(d.compact_mode(), NotchMode::Fitted(264, -6));
         assert_eq!(d.idle_after(), None);
         assert!(matches!(at(&d), Some(Action::Page(Page::Timer))));
         d.audio.app = "Player".into();

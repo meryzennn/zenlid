@@ -366,9 +366,7 @@ impl Renderer {
                 [x, 268.0 - 13.0 * part]
             })
             .collect();
-        for pair in points.windows(2) {
-            self.curve(pair[0], pair[1], self.ink(SUN));
-        }
+        let _ = self.curve(&points, self.ink(SUN));
         for (index, (hour, &[x, y])) in hours.iter().zip(&points).enumerate() {
             let time = clock::hour(hour.at + f.offset);
             let (icon, tone) = picture(hour.code, hour.day);
@@ -387,15 +385,39 @@ impl Renderer {
         }
     }
 
-    /// A soft line between two points, level at both ends.
-    fn curve(&self, [x0, y0]: [f32; 2], [x1, y1]: [f32; 2], ink: u32) {
-        let mut from = [x0, y0];
-        for step in 1..=10 {
-            let t = step as f32 / 10.0;
-            let to = [x0 + (x1 - x0) * t, y0 + (y1 - y0) * t * t * (3.0 - 2.0 * t)];
-            self.streak(from, to, 2.0, ink, 1.0);
-            from = to;
+    /// A soft line through all points, level at each of them.
+    fn curve(&self, points: &[[f32; 2]], ink: u32) -> Result<()> {
+        let Some((first, rest)) = points.split_first() else {
+            return Ok(());
+        };
+        let point = |[x, y]: [f32; 2]| {
+            let mut point = D2D1_ELLIPSE::default().point;
+            (point.X, point.Y) = (x, y);
+            point
+        };
+        // SAFETY: The factory of this context owns the path, whose sink gets one figure and is
+        // closed before the path is drawn in the active batch.
+        unsafe {
+            let path = self.target.GetFactory()?.CreatePathGeometry()?;
+            let sink = path.Open()?;
+            sink.BeginFigure(point(*first), D2D1_FIGURE_BEGIN_HOLLOW);
+            let mut from = *first;
+            for &to in rest {
+                let third = (to[0] - from[0]) / 3.0;
+                sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                    point1: point([from[0] + third, from[1]]),
+                    point2: point([to[0] - third, to[1]]),
+                    point3: point(to),
+                });
+                from = to;
+            }
+            sink.EndFigure(D2D1_FIGURE_END_OPEN);
+            sink.Close()?;
+            self.brush.SetColor(&with_alpha(ink, 1.0));
+            self.target
+                .DrawGeometry(&path, &self.brush, 2.0, self.icons.round());
         }
+        Ok(())
     }
 
     fn week(&self, d: &Dashboard, f: &Forecast, now: i64) {

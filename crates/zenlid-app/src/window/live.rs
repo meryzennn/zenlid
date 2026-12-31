@@ -179,8 +179,8 @@ impl Notch {
             .as_ref()
             .is_some_and(|d| d.borrow().working());
         let id = match (self.preview, self.mode.get(), active, ring) {
-            (Preview::BenchmarkIdle, NotchMode::Fitted(_), false, false) => 1,
-            (Preview::BenchmarkWorking, NotchMode::Fitted(_), true, true) => 2,
+            (Preview::BenchmarkIdle, NotchMode::Fitted(..), false, false) => 1,
+            (Preview::BenchmarkWorking, NotchMode::Fitted(..), true, true) => 2,
             (Preview::BenchmarkPanel, NotchMode::Panel(_), _, _) => 3,
             _ => 0,
         };

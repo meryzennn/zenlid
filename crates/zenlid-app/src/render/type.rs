@@ -14,6 +14,19 @@ pub(super) enum Anchor {
 
 type Key = (f32, u16, Anchor);
 
+/// Pages with a moving picture write the same words in every frame. More than this many
+/// different ones are older than what shows now.
+const MOST_LINES: usize = 300;
+
+/// One line that DirectWrite has already set, and what it was made for.
+struct Line {
+    text: Box<str>,
+    key: Key,
+    mono: bool,
+    room: f32,
+    layout: IDWriteTextLayout,
+}
+
 /// Geist sets words. JetBrains Mono sets numbers, which then keep their width as they change.
 static GEIST: &[u8] = include_bytes!("../../../../assets/fonts/Geist.ttf");
 static MONO: &[u8] = include_bytes!("../../../../assets/fonts/JetBrainsMono.ttf");
@@ -33,6 +46,7 @@ pub(super) struct Type {
     loader: IDWriteInMemoryFontFileLoader,
     pub(super) fonts: IDWriteFontCollection2,
     formats: std::cell::RefCell<Vec<(Key, bool, IDWriteTextFormat)>>,
+    lines: std::cell::RefCell<Vec<Line>>,
 }
 
 impl Drop for Type {
@@ -71,6 +85,7 @@ impl Type {
                 loader,
                 fonts,
                 formats: Default::default(),
+                lines: Default::default(),
             })
         }
     }
@@ -133,17 +148,41 @@ impl Type {
     }
 
     pub(super) fn measure_in(&self, text: &str, size: f32, weight: u16, mono: bool) -> f32 {
-        let wide: Vec<_> = text.encode_utf16().collect();
         let mut metrics = DWRITE_TEXT_METRICS::default();
-        // SAFETY: The layout copies the text, and the metrics buffer is writable.
         let measured = self
-            .format((size, weight, Anchor::Start), mono)
-            .and_then(|f| unsafe {
-                self.factory
-                    .CreateTextLayout(&wide, &f, 10_000.0, 100.0)?
-                    .GetMetrics(&mut metrics)
-            });
+            .line(text, (size, weight, Anchor::Start), mono, 10_000.0)
+            // SAFETY: The metrics buffer is writable.
+            .and_then(|line| unsafe { line.GetMetrics(&mut metrics) });
         measured.map_or(0.0, |()| metrics.widthIncludingTrailingWhitespace)
+    }
+
+    /// One line of text, trimmed to `room`. Setting it costs far more than drawing it.
+    fn line(&self, text: &str, key: Key, mono: bool, room: f32) -> Result<IDWriteTextLayout> {
+        let mut lines = self.lines.borrow_mut();
+        let known = |line: &Line| {
+            line.room == room && line.key == key && line.mono == mono && &*line.text == text
+        };
+        if let Some(line) = lines.iter().find(|line| known(line)) {
+            return Ok(line.layout.clone());
+        }
+        let format = self.format(key, mono)?;
+        let wide: Vec<_> = text.encode_utf16().collect();
+        // SAFETY: The layout copies the text and keeps the format.
+        let layout = unsafe {
+            self.factory
+                .CreateTextLayout(&wide, &format, room, key.0 * 1.5)?
+        };
+        if lines.len() >= MOST_LINES {
+            lines.clear();
+        }
+        lines.push(Line {
+            text: text.into(),
+            key,
+            mono,
+            room,
+            layout: layout.clone(),
+        });
+        Ok(layout)
     }
 }
 
@@ -162,7 +201,7 @@ impl Renderer {
         anchor: Anchor,
         mono: bool,
     ) {
-        let Ok(format) = self.fonts.format((size, weight, anchor), mono) else {
+        let Ok(line) = self.fonts.line(text, (size, weight, anchor), mono, width) else {
             return;
         };
         let left = match anchor {
@@ -170,14 +209,15 @@ impl Renderer {
             Anchor::Middle => x - width / 2.0,
             Anchor::End => x - width,
         };
-        let top = baseline - size * 1.1;
-        self.draw_text_with_format(
-            [left, top, left + width, top + size * 1.5],
-            text,
-            self.ink(color),
-            &format,
-            1.0,
-        );
+        let mut place = D2D1_ELLIPSE::default().point;
+        (place.X, place.Y) = (left, baseline - size * 1.1);
+        // SAFETY: The current batch and brush belong to this context, and the line is live.
+        unsafe {
+            self.brush
+                .SetColor(&with_alpha(self.tone(self.ink(color)), 1.0));
+            self.target
+                .DrawTextLayout(place, &line, &self.brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        }
     }
 
     /// Scales the opacity of everything drawn by `paint`.

@@ -16,18 +16,24 @@ const REST_SPEED: f64 = 0.5;
 /// Shape motion in DIP. The caller supplies elapsed monotonic time.
 #[derive(Clone, Copy)]
 pub struct NotchMotion {
-    position: [f64; 3],
-    velocity: [f64; 3],
-    target: [f64; 3],
+    /// Width, height, radius, and the distance from the middle of the screen.
+    position: [f64; 4],
+    velocity: [f64; 4],
+    target: [f64; 4],
     spring: [f64; 2],
+}
+
+fn whole(mode: NotchMode) -> [f64; 4] {
+    let [width, height, radius] = mode.shape();
+    [width, height, radius, f64::from(mode.lean())]
 }
 
 impl NotchMotion {
     pub fn new(mode: NotchMode) -> Self {
-        let position = mode.shape();
+        let position = whole(mode);
         Self {
             position,
-            velocity: [0.0; 3],
+            velocity: [0.0; 4],
             target: position,
             spring: GROW,
         }
@@ -36,17 +42,17 @@ impl NotchMotion {
     /// Starts at the edge of the screen, where `tuck` ends, and grows into the mode.
     pub fn emerge(mode: NotchMode) -> Self {
         let mut motion = Self::new(mode);
-        let [width, _, radius] = motion.position;
-        motion.position = [width * TUCKED_WIDTH, TUCKED_HEIGHT, radius];
+        let [width, _, radius, lean] = motion.position;
+        motion.position = [width * TUCKED_WIDTH, TUCKED_HEIGHT, radius, lean];
         motion
     }
 
     pub fn retarget(&mut self, mode: NotchMode) {
-        self.aim(mode.shape());
+        self.aim(whole(mode));
     }
 
     pub fn swell(&mut self, mode: NotchMode) {
-        let mut shape = mode.shape();
+        let mut shape = whole(mode);
         for (size, more) in shape.iter_mut().zip(SWELL) {
             *size += more;
         }
@@ -55,8 +61,8 @@ impl NotchMotion {
 
     /// Slide into the screen edge, as the last step before the notch hides.
     pub fn tuck(&mut self) {
-        let [width, _, radius] = self.position;
-        self.aim([width * TUCKED_WIDTH, TUCKED_HEIGHT, radius]);
+        let [width, _, radius, lean] = self.position;
+        self.aim([width * TUCKED_WIDTH, TUCKED_HEIGHT, radius, lean]);
     }
 
     pub fn tucking(&self) -> bool {
@@ -68,22 +74,24 @@ impl NotchMotion {
         self.tucking() && self.position[1] < TUCKED_HEIGHT + 1.0
     }
 
-    fn aim(&mut self, target: [f64; 3]) {
+    fn aim(&mut self, target: [f64; 4]) {
         let grows = target[0] * target[1] >= self.position[0] * self.position[1];
         self.spring = if grows { GROW } else { SHRINK };
         self.target = target;
     }
 
     pub fn moving(&self) -> bool {
-        self.position != self.target || self.velocity != [0.0; 3]
+        self.position != self.target || self.velocity != [0.0; 4]
     }
 
     pub fn dimensions(&self, dpi: u32) -> (i32, i32, i32) {
-        shape_pixels(self.position, dpi)
+        let [width, height, radius, _] = self.position;
+        shape_pixels([width, height, radius], dpi)
     }
 
-    /// Returns the current width, height and corner radius before pixel rounding.
-    pub fn dimensions_dip(&self) -> [f64; 3] {
+    /// Returns the current width, height, corner radius and distance from the middle of the
+    /// screen, before pixel rounding.
+    pub fn dimensions_dip(&self) -> [f64; 4] {
         self.position
     }
 
@@ -123,7 +131,7 @@ impl NotchMotion {
                 .all(|velocity| velocity.abs() < REST_SPEED)
         {
             self.position = self.target;
-            self.velocity = [0.0; 3];
+            self.velocity = [0.0; 4];
         }
     }
 }
@@ -169,11 +177,24 @@ mod tests {
             .dimensions_dip()
             .into_iter()
             .zip(rest.dimensions_dip())
+            .take(3)
         {
             assert!(
                 animated > still,
                 "the contour did not advance: {animated} <= {still}"
             );
+        }
+    }
+
+    #[test]
+    fn a_longer_side_leaves_the_other_edge_where_it_is() {
+        // The left side grows by 80, so the middle moves by half of that to the left.
+        let mut motion = NotchMotion::new(NotchMode::Fitted(300, 10));
+        motion.retarget(NotchMode::Fitted(380, -30));
+        for _ in 0..60 {
+            motion.advance(Duration::from_millis(9));
+            let [width, .., lean] = motion.dimensions_dip();
+            assert!((lean + width / 2.0 - 160.0).abs() < 0.2, "{width} {lean}");
         }
     }
 
@@ -201,7 +222,7 @@ mod tests {
 
         for _ in 0..40 {
             motion.advance(Duration::from_millis(8));
-            assert!(motion.dimensions_dip().into_iter().all(|size| size > 0.0));
+            assert!(motion.dimensions_dip()[..3].iter().all(|size| *size > 0.0));
         }
         assert!(motion.tucked(), "gone within 400 ms");
     }

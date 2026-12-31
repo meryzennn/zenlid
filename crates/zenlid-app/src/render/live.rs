@@ -39,7 +39,6 @@ const CRITICAL: u32 = 0xff5a4f;
 const MARK: u32 = 0x24252a;
 const DOT: u32 = 0x4b4b50;
 /// Beyond this width long titles are cut.
-const COMPACT_MOST: f32 = 600.0;
 const COMPACT_MARGIN: f32 = 16.0;
 /// Between a side of the closed notch and the clock or the other side.
 const COMPACT_GAP: f32 = 11.0;
@@ -339,8 +338,8 @@ fn weather_first(d: &Dashboard) -> bool {
         && (closed_label(d).is_some() || (d.config.display.show_agents && d.selected().is_some()))
 }
 
-/// Measures what the closed notch shows now. Each side is only as wide as its content, so the
-/// clock stands between them and not in the middle of the screen.
+/// Measures what the closed notch shows now. The clock stands in the middle of the screen, and
+/// each side reaches only as far as its own content.
 fn fit(fonts: &super::r#type::Type, d: &Dashboard, clock: &Clock) -> Fit {
     let measure = |text: &str, size, weight| fonts.measure(text, size, weight).ceil();
     let mut weather = weather::compact_width(fonts, d);
@@ -449,10 +448,17 @@ fn fit(fonts: &super::r#type::Type, d: &Dashboard, clock: &Clock) -> Fit {
     };
     // Even widths keep both edges on whole pixels while the notch stays centered.
     let width = ((split + COMPACT_GAP + right) / 4.0).ceil() * 4.0;
+    let side = f32::from(LONGEST_SIDE);
+    let width = if shows_clock {
+        width.min(center + side)
+    } else {
+        width.min(2.0 * side)
+    };
     Fit {
-        width: width.min(COMPACT_MOST) as u16,
+        width: width as u16,
         center,
         split,
+        pivot: if shows_clock { center } else { width / 2.0 },
     }
 }
 
@@ -483,10 +489,10 @@ impl Renderer {
                 self.live_minimal(v, d);
                 self.nudge(0.0, -COMPACT_LOWER);
             }
-            NotchMode::Compact | NotchMode::Fitted(_) | NotchMode::CompactIdle => {
+            NotchMode::Compact | NotchMode::Fitted(..) | NotchMode::CompactIdle => {
                 // Everything glides to its new place while the edges move.
-                let [width, center, split] = d.placed(v.now);
-                let shift = (f32::from(d.fit.width) - width) / 2.0;
+                let [width, center, split, pivot] = d.placed(v.now);
+                let shift = d.fit.pivot - pivot;
                 self.nudge(shift, COMPACT_LOWER);
                 self.live_compact(v, d, [width, center, split]);
                 self.nudge(-shift, -COMPACT_LOWER);
@@ -1887,8 +1893,9 @@ fn closed_notch_is_as_wide_as_its_content() {
         (d.audio.title, d.audio.artist) = (title.into(), artist.into());
         d.config.display.title_width = most;
         let fit = fit(&fonts, &d, &clock);
-        // The clock stands between both sides, and the right one fits exactly.
+        // The clock keeps the middle of the screen, and the right side fits exactly.
         assert!(SONG_LEFT < fit.center && fit.center < fit.split);
+        assert_eq!(fit.pivot, fit.center);
         let right = f32::from(fit.width) - fit.split - COMPACT_GAP - COMPACT_MARGIN;
         assert!((0.0..30.0).contains(&right), "{right}");
         fit.width

@@ -700,7 +700,7 @@ impl Notch {
             && self.mode.get() != mode
             && matches!(
                 (self.mode.get(), mode),
-                (NotchMode::Fitted(_), NotchMode::Fitted(_))
+                (NotchMode::Fitted(..), NotchMode::Fitted(..))
             )
         {
             self.mode.set(mode);
@@ -775,8 +775,10 @@ impl Notch {
 
     /// Content is laid out for the target shape and never follows the moving edges.
     fn content_left(&self) -> i32 {
-        let (width, ..) = notch_dimensions(self.mode.get(), self.dpi.get());
-        (canvas_size(self.dpi.get()).0 - width) / 2
+        let (mode, dpi) = (self.mode.get(), self.dpi.get());
+        let (width, ..) = notch_dimensions(mode, dpi);
+        let lean = (f64::from(mode.lean()) * f64::from(dpi) / 96.0).round() as i32;
+        (canvas_size(dpi).0 - width) / 2 + lean
     }
 
     fn content_point(&self, x: i32, y: i32) -> (f32, f32) {
