@@ -45,6 +45,20 @@ use zenlid_core::{
     theme::Theme,
 };
 
+mod question;
+pub use question::{Question, ask};
+
+/// The marks of the agents, in the order of `Host::ALL`.
+const AGENT_ICONS: [Icon; 7] = [
+    Icon::Claude,
+    Icon::Codex,
+    Icon::Antigravity,
+    Icon::Omp,
+    Icon::OpenCode,
+    Icon::Cursor,
+    Icon::Pi,
+];
+
 pub fn style() -> WINDOW_STYLE {
     WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN
 }
@@ -489,20 +503,12 @@ pub fn background(dc: HDC) {
         canvas.logo(scaled([228, 92, 48, 48]));
     }
     if page == form::MORE {
-        for (icon, y) in [
-            (Icon::Claude, 90),
-            (Icon::Codex, 120),
-            (Icon::Antigravity, 150),
-            (Icon::Omp, 180),
-            (Icon::OpenCode, 210),
-            (Icon::Cursor, 240),
-            (Icon::Pi, 270),
-        ] {
+        for (icon, y) in AGENT_ICONS.into_iter().zip((90..).step_by(30)) {
             let [x, y, size, _] = scaled([228, y, 16, 16]);
             if SYSTEM.get() {
                 canvas.icon(icon, [x, y], size, color(ACCENT, COLOR_WINDOWTEXT));
             } else {
-                canvas.brand_icon(icon, [x, y], size, color(ACCENT, COLOR_WINDOWTEXT));
+                canvas.brand_icon(icon, [x, y], size, color(TEXT, COLOR_WINDOWTEXT));
             }
         }
     }

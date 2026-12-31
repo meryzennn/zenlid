@@ -35,13 +35,14 @@ use windows::{
     core::{Error, HSTRING, PCWSTR, PWSTR, Result, w},
 };
 use zenlid_core::{
+    agents::Host,
     chime::Tone,
     config::{Config, General},
     weather::{Place, SEARCH_HOST, places, search_path},
 };
 use zenlid_hook::{
     http,
-    links::{Setup, SetupState},
+    links::{Setup, SetupState, SetupStates},
     sound,
     update::Release,
 };
@@ -83,6 +84,8 @@ struct Settings {
     held: Option<i32>,
     current: Option<Box<Config>>,
     startup: Option<bool>,
+    /// What the last look at the agents found.
+    links: Option<SetupStates>,
     pending: Option<Receiver<io::Result<Outcome>>>,
     /// A save runs beside everything else, so the controls stay usable.
     saving: Option<Receiver<io::Result<Outcome>>>,
@@ -321,7 +324,15 @@ impl Settings {
         let startup_change = self.form.startup_change(self.startup);
         match self.form.draft(&original, self.startup) {
             Err((_, reason)) => {
-                let question = format!("{reason}\n\nClose without saving this value?");
+                let question = skin::Question {
+                    title: "Close without saving?",
+                    text: &reason,
+                    agents: Vec::new(),
+                    points: &[],
+                    yes: "Close anyway",
+                    no: "Go back",
+                    danger: true,
+                };
                 if self.closing && self.confirm(&question) {
                     return self.finish();
                 }
@@ -503,11 +514,13 @@ impl Settings {
             }
             Outcome::Agents(states) => {
                 self.form.links(states);
+                self.links = Some(states);
                 self.form.set(form::MESSAGE, "Agent status checked.");
             }
             Outcome::SetupChanged(cfg, states, mode) => {
                 self.form.setup(&cfg);
                 self.form.links(states);
+                self.links = Some(states);
                 self.current = Some(cfg);
                 let message = if states.contains(&SetupState::Failed) {
                     "Some hooks couldn’t be updated. Check the agent rows."
@@ -593,16 +606,46 @@ impl Settings {
         self.show_places(answer.unwrap_or_default());
     }
 
-    fn confirm(&self, question: &str) -> bool {
-        // SAFETY: This owner and both strings remain valid for the synchronous dialog.
-        unsafe {
-            MessageBoxW(
-                Some(self.hwnd),
-                &HSTRING::from(question),
-                TITLE,
-                MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION,
-            ) == IDYES
-        }
+    fn confirm(&self, question: &skin::Question<'_>) -> bool {
+        let fonts = [form::HEADING, form::SETUP_AGENTS, form::MESSAGE];
+        skin::ask(self.hwnd, fonts.map(|id| self.form.handle(id)), question)
+    }
+
+    fn may_connect(&self) -> bool {
+        let found = |state| matches!(state, SetupState::Detected | SetupState::Installed);
+        let agents = Host::ALL.into_iter().zip(self.links.into_iter().flatten());
+        self.confirm(&skin::Question {
+            title: "Connect your agents?",
+            text: "",
+            agents: agents
+                .filter_map(|(host, state)| found(state).then_some(host))
+                .collect(),
+            points: &[
+                "See what they do and when they need you",
+                "Limits come from each agent’s own command",
+                "Zenlid adds its hooks and keeps yours",
+                "Prompts and permission decisions stay in the agent",
+            ],
+            yes: "Connect",
+            no: "Not now",
+            danger: false,
+        })
+    }
+
+    fn may_disconnect(&self) -> bool {
+        self.confirm(&skin::Question {
+            title: "Remove Zenlid’s hooks?",
+            text: "",
+            agents: Vec::new(),
+            points: &[
+                "The notch no longer shows your agents",
+                "Automatic setup turns off",
+                "Hooks that are not from Zenlid stay",
+            ],
+            yes: "Remove hooks",
+            no: "Keep them",
+            danger: true,
+        })
     }
 
     fn command(&mut self, id: i32) {
@@ -653,13 +696,22 @@ impl Settings {
                     return;
                 };
                 if id == form::REMOVE_AGENT_HOOKS {
-                    if self.confirm("Turn off automatic setup and remove Zenlid’s hooks from supported agent profiles?\n\nOther hooks are kept.") {
-                        self.start(Action::Setup(cfg.clone(), Setup::Remove), "Removing Zenlid hooks…");
+                    if self.may_disconnect() {
+                        self.start(
+                            Action::Setup(cfg.clone(), Setup::Remove),
+                            "Removing Zenlid hooks…",
+                        );
                     }
                 } else if !cfg.agents.enabled {
-                    self.form.set(form::MESSAGE, "Enable Agents and save before setting up hooks.");
-                } else if cfg.agents.auto_setup || self.confirm("Let Zenlid install and refresh passive hooks in supported local agent profiles?\n\nOther hooks are kept. Zenlid shows session activity and may query usage through the agent’s CLI. Prompts and permission decisions stay in the agent.") {
-                    self.start(Action::Setup(cfg.clone(), Setup::Enable), "Setting up agents…");
+                    self.form.set(
+                        form::MESSAGE,
+                        "Enable Agents and save before setting up hooks.",
+                    );
+                } else if cfg.agents.auto_setup || self.may_connect() {
+                    self.start(
+                        Action::Setup(cfg.clone(), Setup::Enable),
+                        "Setting up agents…",
+                    );
                 }
             }
             form::SOUND_CHOOSE => self.choose_sound(),
@@ -891,6 +943,7 @@ pub fn run() -> Result<()> {
             page: form::GENERAL,
             current: None,
             startup: None,
+            links: None,
             pending: None,
             saving: None,
             unsaved: false,

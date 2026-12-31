@@ -282,7 +282,8 @@ impl Canvas {
                             return;
                         }
                         Icon::Codex | Icon::OpenCode | Icon::Cursor | Icon::Pi => {
-                            self.fill(path, COLORREF(0x00ff_ffff));
+                            // These marks are white, or dark where the page is light.
+                            self.fill(path, color);
                             return;
                         }
                         Icon::Omp => {
