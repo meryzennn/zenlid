@@ -106,7 +106,7 @@ Every change saves by itself.
 
 You need **Windows 11** on a 64-bit PC (x64) and about 5 MB of space. There is nothing else to install and no account to make. Zenlid was tested on version 23H2 so far. It was not made for Windows 10, and nobody has tried it on a PC with an ARM processor.
 
-1. Download **[Zenlid-Setup.exe](https://github.com/meryzennn/zenlid/releases/download/v0.1.0-beta.9/Zenlid-Setup.exe)**, or pick a version from [Releases](https://github.com/meryzennn/zenlid/releases). `Zenlid-Portable.zip` runs without installing.
+1. Download **[Zenlid-Setup.exe](https://github.com/meryzennn/zenlid/releases/download/v0.1.0-beta.10/Zenlid-Setup.exe)**, or pick a version from [Releases](https://github.com/meryzennn/zenlid/releases). `Zenlid-Portable.zip` runs without installing.
 2. Run it and choose **Install Zenlid**, or **Choose another folder** first. It installs for your user only and needs no administrator.
 3. Look at the top center of your screen. The tray icon opens **Settings**.
 
