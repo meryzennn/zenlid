@@ -1418,7 +1418,7 @@ impl Renderer {
             [own.or(week), None, None, tokens.and_then(|t| t.today)]
         };
         let cost = |t: &Totals| {
-            if d.config.claude.show_cost {
+            if d.config.claude.show_cost && t.tokens() > 0 {
                 t.cost_label().replace('≈', "≈ ")
             } else {
                 String::new()
@@ -1441,6 +1441,10 @@ impl Renderer {
                         WHITE,
                         MUTED,
                     ),
+                    // Codex counts on its own servers, and tells a day hours later.
+                    None if host == Host::Codex && tokens.is_some() => {
+                        ("—".into(), "Not reported yet".into(), WHITE, MUTED)
+                    }
                     None => ("—".into(), "No data".into(), WHITE, MUTED),
                 }
             } else {

@@ -56,6 +56,8 @@ pub enum Command {
     Media(u64, MediaCommand),
     Lyrics(Track),
     ShowLyrics(bool),
+    /// Whether only a click opens the notch.
+    Lock(bool),
     /// The length of a focus session.
     FocusMinutes(u32),
     Diagnostics(Diagnostics),
@@ -523,6 +525,10 @@ fn run(rx: Receiver<Command>, out: Publisher) {
             }
             Command::ShowLyrics(on) => {
                 change(|cfg| cfg.audio.online_lyrics = on);
+                reload = true;
+            }
+            Command::Lock(on) => {
+                change(|cfg| cfg.general.locked = on);
                 reload = true;
             }
             Command::FocusMinutes(minutes) => {

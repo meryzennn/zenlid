@@ -518,6 +518,12 @@ impl Notch {
             return Ok(());
         };
         let paused = cell.borrow().paused.is_some();
+        let locked = self.locked();
+        let lock = if locked {
+            ("Unlock", Icon::Unlock)
+        } else {
+            ("Lock", Icon::Lock)
+        };
         let pause = if paused {
             ("Resume", Icon::Play)
         } else {
@@ -525,6 +531,7 @@ impl Notch {
         };
         let items = [
             ("Settings", Icon::Settings),
+            lock,
             ("Show the tour", Icon::Zenlid),
             pause,
             ("Quit", Icon::Power),
@@ -536,14 +543,19 @@ impl Notch {
         };
         match self.popup(hwnd, &items.map(entry))? {
             1 => self.send(Command::Settings),
-            2 => return self.guide(hwnd),
-            3 => {
+            2 => {
+                let mut d = cell.borrow_mut();
+                d.config.general.locked = !locked;
+                d.send(Command::Lock(!locked));
+            }
+            3 => return self.guide(hwnd),
+            4 => {
                 let mut d = cell.borrow_mut();
                 d.paused = (!paused).then(|| Instant::now() + Duration::from_secs(3600));
                 d.cancel_motion();
             }
             // SAFETY: This menu belongs to the window on this thread; state borrows ended above.
-            4 => return unsafe { DestroyWindow(hwnd) },
+            5 => return unsafe { DestroyWindow(hwnd) },
             _ => {}
         }
         self.refresh_hover(hwnd, pointer_inside(hwnd));

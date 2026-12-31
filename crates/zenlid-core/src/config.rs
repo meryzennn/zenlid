@@ -101,6 +101,8 @@ section!(General {
     alert_sound: String = "zenlid".into(),
     /// The audio file for `alert_sound`. It stays here while another sound is chosen.
     sound_file: Option<String> = None,
+    /// Only a click opens the notch, never the pointer alone.
+    locked: bool = false,
     language: String = "en".into(),
     /// Looks for a new version on GitHub once a day and installs it.
     auto_update: bool = true,

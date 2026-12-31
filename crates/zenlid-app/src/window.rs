@@ -81,8 +81,10 @@ enum HoverAction {
 }
 
 impl HoverAction {
-    fn at(mode: NotchMode, inside: bool) -> Option<Self> {
+    /// A locked notch opens with a click only.
+    fn at(mode: NotchMode, inside: bool, locked: bool) -> Option<Self> {
         match (mode, inside) {
+            (_, true) if locked => None,
             // A notice may wait for minutes, and must not lock the notch.
             (NotchMode::Notice, true) => Some(Self::Open),
             (mode, true) if mode.is_compact() => Some(Self::Open),
@@ -705,8 +707,9 @@ impl Notch {
         {
             self.mode.set(mode);
             if self.animate.get() {
+                let near = self.tracking_mouse.get() && !self.locked();
                 self.steer(|motion| {
-                    if self.tracking_mouse.get() {
+                    if near {
                         motion.swell(mode);
                     } else {
                         motion.retarget(mode);
@@ -1106,10 +1109,18 @@ impl Notch {
         }
     }
 
+    /// Whether only a click opens the notch.
+    fn locked(&self) -> bool {
+        self.dashboard
+            .as_ref()
+            .is_some_and(|cell| cell.borrow().config.general.locked)
+    }
+
     /// Answer the pointer at once. The panel itself opens after a short stay.
     fn swell(&self, over: bool) {
         let mode = self.mode.get();
-        if !self.animate.get() || self.hidden.get() || !mode.is_compact() {
+        let still = !self.animate.get() || self.hidden.get() || (over && self.locked());
+        if still || !mode.is_compact() {
             return;
         }
         self.steer(|motion| {
@@ -1134,7 +1145,8 @@ impl Notch {
         self.cancel_timer(hwnd);
         // A notch that came out on its own watches the pointer itself to go back.
         let returns = action == HoverAction::Close && self.peek.get().showing();
-        if returns || self.menu_open.get() || self.dragging.get() {
+        let locked = action == HoverAction::Open && self.locked();
+        if returns || locked || self.menu_open.get() || self.dragging.get() {
             return;
         }
         let id = self.next_timer.get();
@@ -1156,7 +1168,7 @@ impl Notch {
             if self.hidden.get() || self.preview.fixed() || self.seeking() || self.dragging.get() {
                 None
             } else {
-                HoverAction::at(self.mode.get(), inside)
+                HoverAction::at(self.mode.get(), inside, self.locked())
             };
         if self
             .timer
@@ -1177,7 +1189,7 @@ impl Notch {
         let Some(timer) = self.timer.get().filter(|timer| timer.id == id) else {
             return Ok(());
         };
-        if HoverAction::at(self.mode.get(), inside) != Some(timer.action) {
+        if HoverAction::at(self.mode.get(), inside, self.locked()) != Some(timer.action) {
             self.cancel_timer(hwnd);
             return Ok(());
         }
@@ -2937,6 +2949,16 @@ fn test_shapes(hwnd: HWND, state: &Notch) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_locked_notch_ignores_the_pointer_but_still_closes() {
+        for mode in [NotchMode::Compact, NotchMode::Notice] {
+            assert!(HoverAction::at(mode, true, false) == Some(HoverAction::Open));
+            assert!(HoverAction::at(mode, true, true).is_none());
+        }
+        let open = NotchMode::Expanded;
+        assert!(HoverAction::at(open, false, true) == Some(HoverAction::Close));
+    }
 
     #[test]
     fn region_clears_fractional_contours_without_filling_transparent_corners() -> Result<()> {

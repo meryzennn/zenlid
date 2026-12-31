@@ -149,7 +149,7 @@ Did you skip the tour? Right-click the tray icon and choose **Show the tour**, o
 
 ## Good to know
 
-Hover over the notch to open it. Click the left side for music and the right side for agents. Scroll or use the dots to change pages. Right-click for a short menu: Settings, the tour, a break of one hour, and Quit.
+Hover over the notch to open it. Click the left side for music and the right side for agents. Scroll or use the dots to change pages. Right-click for a short menu: Settings, Lock, the tour, a break of one hour, and Quit. **Lock** keeps the notch closed when the pointer passes over it, so that only a click opens it. If it is hidden, unlock it from the tray icon.
 
 <details>
 <summary><b>Connect your agents</b></summary>

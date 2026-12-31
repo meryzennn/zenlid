@@ -118,6 +118,9 @@ impl Notch {
                 || self.dragging.get()
                 || self.typing()
                 || self.holding());
+        // A locked notch neither comes out nor stays for the pointer, unless a click opened it.
+        let open = !self.hidden.get() && self.mode.get().is_panel();
+        let inside = inside && (open || !self.locked());
         self.advance_peek(hwnd, inside || occupied, Instant::now())
     }
 

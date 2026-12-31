@@ -57,10 +57,12 @@ pub enum Icon {
     Copy,
     Path,
     Trash,
+    Lock,
+    Unlock,
 }
 
 /// Every icon, in the order of its discriminant.
-pub const ALL: [Icon; 51] = [
+pub const ALL: [Icon; 53] = [
     Icon::Agents,
     Icon::Music,
     Icon::Settings,
@@ -112,6 +114,8 @@ pub const ALL: [Icon; 51] = [
     Icon::Copy,
     Icon::Path,
     Icon::Trash,
+    Icon::Lock,
+    Icon::Unlock,
 ];
 
 #[derive(Clone, Copy)]
@@ -123,6 +127,20 @@ pub enum Step {
     Arc(f32, f32, f32, f32, bool),
     Close,
 }
+
+/// The body of a lock, open or not.
+const LOCK: &[Step] = &[
+    Move(7.0, 11.0),
+    Line(17.0, 11.0),
+    Arc(19.0, 13.0, 2.0, 2.0, false),
+    Line(19.0, 18.5),
+    Arc(17.0, 20.5, 2.0, 2.0, false),
+    Line(7.0, 20.5),
+    Arc(5.0, 18.5, 2.0, 2.0, false),
+    Line(5.0, 13.0),
+    Arc(7.0, 11.0, 2.0, 2.0, false),
+    Close,
+];
 
 impl Icon {
     #[must_use]
@@ -265,6 +283,23 @@ impl Icon {
                 Move(19.8, 18.9),
                 Line(20.0, 19.0),
             ]],
+            Self::Lock => &[
+                LOCK,
+                &[
+                    Move(8.0, 11.0),
+                    Line(8.0, 7.5),
+                    Arc(16.0, 7.5, 4.0, 4.0, false),
+                    Line(16.0, 11.0),
+                ],
+            ],
+            Self::Unlock => &[
+                LOCK,
+                &[
+                    Move(8.0, 11.0),
+                    Line(8.0, 7.5),
+                    Arc(15.7, 6.0, 4.0, 4.0, false),
+                ],
+            ],
             Self::Trash => &[&[
                 Move(4.0, 6.5),
                 Line(20.0, 6.5),

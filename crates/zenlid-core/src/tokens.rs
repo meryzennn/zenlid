@@ -291,6 +291,9 @@ pub fn aggregate<'a>(
         .map(|end| end - FIVE_HOURS);
     let mut result = UsageSnapshot {
         session_id: session.map(str::to_owned),
+        // Every message is known here, so none in a period means zero and not unknown.
+        today: local_midnight.map(|_| Totals::default()),
+        week: Some(Totals::default()),
         ..UsageSnapshot::default()
     };
     for (owner, sample) in latest.into_values() {
@@ -409,11 +412,12 @@ mod tests {
         assert_eq!(initial.five_hour, initial.today);
         assert_eq!(view(at, at - 3600, reset).today.unwrap().tokens(), 43);
         let resumed = view(reset, at + 3600, reset);
-        assert_eq!(resumed.today, None);
+        assert_eq!(resumed.today, Some(Totals::default()));
         assert_eq!(resumed.five_hour, None);
         assert_eq!(resumed.session, initial.session);
         assert_eq!(resumed.week, initial.session);
-        assert_eq!(view(at + 8 * 24 * 3600, at, reset).week, None);
+        let later = view(at + 8 * 24 * 3600, at, reset);
+        assert_eq!(later.week, Some(Totals::default()));
         assert_eq!(view(at, at, reset + 1).five_hour, None);
     }
 
