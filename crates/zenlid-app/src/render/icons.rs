@@ -318,11 +318,14 @@ impl Renderer {
         unsafe {
             self.target.GetTransform(&mut previous);
             let scale = size / 24.0;
+            let [x, y] = [x - size / 2.0, y - size / 2.0];
             let mut transform = previous;
             transform.M11 *= scale;
+            transform.M12 *= scale;
+            transform.M21 *= scale;
             transform.M22 *= scale;
-            transform.M31 += x - size / 2.0;
-            transform.M32 += y - size / 2.0;
+            transform.M31 += x * previous.M11 + y * previous.M21;
+            transform.M32 += x * previous.M12 + y * previous.M22;
             self.target.SetTransform(&transform);
             self.brush.SetColor(&self.paint(ink, alpha));
             if fill {

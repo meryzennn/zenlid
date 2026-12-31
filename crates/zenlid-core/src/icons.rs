@@ -51,10 +51,16 @@ pub enum Icon {
     /// The closed eyes of the app's mark.
     Zenlid,
     Fasting,
+    Power,
+    Open,
+    Folder,
+    Copy,
+    Path,
+    Trash,
 }
 
 /// Every icon, in the order of its discriminant.
-pub const ALL: [Icon; 45] = [
+pub const ALL: [Icon; 51] = [
     Icon::Agents,
     Icon::Music,
     Icon::Settings,
@@ -100,6 +106,12 @@ pub const ALL: [Icon; 45] = [
     Icon::Bolt,
     Icon::Zenlid,
     Icon::Fasting,
+    Icon::Power,
+    Icon::Open,
+    Icon::Folder,
+    Icon::Copy,
+    Icon::Path,
+    Icon::Trash,
 ];
 
 #[derive(Clone, Copy)]
@@ -204,6 +216,70 @@ impl Icon {
                 Line(17.7, 6.3),
                 Move(6.3, 17.7),
                 Line(4.9, 19.1),
+            ]],
+            Self::Power => &[&[
+                Move(12.0, 3.0),
+                Line(12.0, 11.5),
+                Move(17.2, 6.4),
+                Arc(6.8, 6.4, 8.2, 8.2, true),
+            ]],
+            Self::Open => &[&[
+                Move(18.5, 13.5),
+                Line(18.5, 20.0),
+                Line(4.0, 20.0),
+                Line(4.0, 5.5),
+                Line(10.5, 5.5),
+                Move(14.5, 4.0),
+                Line(20.0, 4.0),
+                Line(20.0, 9.5),
+                Move(20.0, 4.0),
+                Line(11.5, 12.5),
+            ]],
+            Self::Folder => &[&[
+                Move(3.0, 19.0),
+                Line(3.0, 5.0),
+                Line(9.0, 5.0),
+                Line(11.5, 8.0),
+                Line(21.0, 8.0),
+                Line(21.0, 19.0),
+                Close,
+            ]],
+            Self::Copy => &[&[
+                Move(9.0, 8.5),
+                Line(20.0, 8.5),
+                Line(20.0, 20.5),
+                Line(9.0, 20.5),
+                Close,
+                Move(5.5, 15.5),
+                Line(4.0, 15.5),
+                Line(4.0, 3.5),
+                Line(15.0, 3.5),
+                Line(15.0, 5.0),
+            ]],
+            // A path of slashes.
+            Self::Path => &[&[
+                Move(4.0, 19.0),
+                Line(9.5, 5.0),
+                Move(12.0, 19.0),
+                Line(17.5, 5.0),
+                Move(19.8, 18.9),
+                Line(20.0, 19.0),
+            ]],
+            Self::Trash => &[&[
+                Move(4.0, 6.5),
+                Line(20.0, 6.5),
+                Move(9.0, 6.5),
+                Line(9.0, 3.5),
+                Line(15.0, 3.5),
+                Line(15.0, 6.5),
+                Move(6.0, 6.5),
+                Line(7.0, 20.5),
+                Line(17.0, 20.5),
+                Line(18.0, 6.5),
+                Move(10.3, 10.5),
+                Line(10.3, 16.5),
+                Move(13.7, 10.5),
+                Line(13.7, 16.5),
             ]],
             // A bowl under a crescent.
             Self::Fasting => &[

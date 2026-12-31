@@ -8,7 +8,7 @@ use super::*;
 use std::{cell::Cell, ffi::c_void, ptr::null_mut};
 use windows::{
     Graphics::{IGeometrySource2D, IGeometrySource2D_Vtbl},
-    System::DispatcherQueueController,
+    System::{DispatcherQueue, DispatcherQueueController},
     UI::{
         Composition::{
             CompositionGeometricClip, CompositionPath, Compositor, Desktop::DesktopWindowTarget,
@@ -50,7 +50,7 @@ pub(super) struct Glass {
     pub(super) sheen: ID2D1LinearGradientBrush,
     pub(super) edge: ID2D1LinearGradientBrush,
     /// Last, because the compositor needs it until it is closed.
-    _queue: DispatcherQueueController,
+    _queue: Option<DispatcherQueueController>,
 }
 
 impl Glass {
@@ -190,14 +190,20 @@ impl Drop for Glass {
 
 /// The compositor publishes its changes through the queue of its thread, which our message
 /// loop already runs.
-fn dispatcher_queue() -> Result<DispatcherQueueController> {
+///
+/// A thread has one queue. The menu above a notch of glass uses the one of the notch, which
+/// outlives it.
+fn dispatcher_queue() -> Result<Option<DispatcherQueueController>> {
+    if DispatcherQueue::GetForCurrentThread().is_ok() {
+        return Ok(None);
+    }
     let options = DispatcherQueueOptions {
         dwSize: size_of::<DispatcherQueueOptions>() as u32,
         threadType: DQTYPE_THREAD_CURRENT,
         apartmentType: DQTAT_COM_NONE,
     };
-    // SAFETY: The options are complete, and only the live `Glass` gives this thread a queue.
-    unsafe { CreateDispatcherQueueController(options) }
+    // SAFETY: The options are complete, and this thread has no queue yet.
+    unsafe { CreateDispatcherQueueController(options) }.map(Some)
 }
 
 /// White from top to bottom with the strengths of `stops`. `place` sets the lower end.

@@ -4,6 +4,7 @@
 //! has no reason to delete anything, and only a drag with Shift held can relocate a file.
 
 use super::*;
+use crate::render::menu::Entry;
 use std::{cell::RefCell, ffi::c_void};
 use windows::{
     Win32::{
@@ -34,6 +35,7 @@ use windows::{
     },
     core::{GUID, HRESULT, HSTRING, IUnknown, IUnknown_Vtbl, Interface},
 };
+use zenlid_core::icons::Icon;
 
 thread_local! {
     /// The window that takes drops on this thread.
@@ -422,12 +424,17 @@ impl Notch {
         let choice = self.popup(
             hwnd,
             &[
-                (w!("Open"), present),
-                (w!("Show in folder"), present),
-                (w!("Copy"), present),
-                (w!("Copy path"), true),
-                (w!("Remove from shelf"), true),
-            ],
+                ("Open", Icon::Open, present),
+                ("Show in folder", Icon::Folder, present),
+                ("Copy", Icon::Copy, present),
+                ("Copy path", Icon::Path, true),
+                ("Remove from shelf", Icon::Trash, true),
+            ]
+            .map(|(label, icon, enabled)| Entry {
+                label,
+                icon,
+                enabled,
+            }),
         )?;
         let path = cell.borrow().shelf.get(id).map(|item| item.path.clone());
         match (choice, path) {

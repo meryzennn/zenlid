@@ -23,7 +23,7 @@ It is written in Rust straight on Win32, Direct2D and DirectComposition. There i
 
 ## What it does
 
-<img src="docs/images/pages.png" alt="The six pages of Zenlid: agents, limits, music, timer, system and weather" width="100%">
+<img src="docs/images/pages.png" alt="Agents, music, timer, system, weather, prayer times and to-do, and the menu of a right click" width="100%">
 
 | Page | In short |
 | --- | --- |
@@ -90,6 +90,7 @@ Open a game or a full-screen video and Zenlid dozes off, then slides out of the 
 - A **notch** at the edge or a **floating pill**
 - As much **room for song titles** as you like
 - What the closed notch shows: music, clock, weather, agent
+- Your own **fasts**, imsak and Hijri date
 - Pages in any **order**, and off when you do not need them
 - Your own **alert sound** and volume
 - **Frames per second**, and power saving for a laptop
@@ -101,16 +102,32 @@ Every change saves by itself.
 
 ## Install
 
-1. Download **[Zenlid-Setup.exe](https://github.com/meryzennn/zenlid/releases/download/v0.1.0-beta.3/Zenlid-Setup.exe)**, or pick a version from [Releases](https://github.com/meryzennn/zenlid/releases). `Zenlid-Portable.zip` runs without installing.
+1. Download **[Zenlid-Setup.exe](https://github.com/meryzennn/zenlid/releases/download/v0.1.0-beta.4/Zenlid-Setup.exe)**, or pick a version from [Releases](https://github.com/meryzennn/zenlid/releases). `Zenlid-Portable.zip` runs without installing.
 2. Run it and choose **Install Zenlid**. It installs for your user only and needs no administrator.
 3. Look at the top center of your screen. The tray icon opens **Settings**.
 
-> [!NOTE]
-> Zenlid is not code-signed yet, so Windows SmartScreen may say *Windows protected your PC*. Compare the file with `SHA256SUMS.txt`, then choose **More info › Run anyway**.
-
-**Updates.** Zenlid looks for a new version once a day and installs it in a quiet moment, when nothing plays and no agent works. Turn that off in **Settings › General**, or check by hand in **Settings › About**.
-
 **Remove it** under **Windows Settings › Apps › Installed apps**. That also takes its hooks out of your agents.
+
+### Windows says "Windows protected your PC"
+
+That is SmartScreen. It warns about programs that are new and have no digital signature, which costs money. It means that Windows does not know the file yet, not that it found something. Microsoft Defender finds no threats in Zenlid. Your browser may say that the file is not commonly downloaded, for the same reason.
+
+1. Download only from [Releases](https://github.com/meryzennn/zenlid/releases) on this page.
+2. Compare the file with `SHA256SUMS.txt` from the same release. In PowerShell:
+
+   ```powershell
+   Get-FileHash .\Zenlid-Setup.exe
+   ```
+
+3. If the two match, choose **More info › Run anyway**.
+
+If your browser holds the download back, open its download list and choose to keep the file. On a PC with **Smart App Control**, Windows blocks unsigned programs that it does not know, and offers no way around it.
+
+Do you want to be sure? All of the source is here, and you can [build it yourself](#build-it-yourself). If an antivirus names a threat in Zenlid, please [tell us](https://github.com/meryzennn/zenlid/issues) which one and what it says.
+
+### Updates
+
+Zenlid looks for a new version once a day and installs it in a quiet moment, when nothing plays and no agent works. Turn that off in **Settings › General**, or check by hand in **Settings › About**.
 
 ## First steps
 
@@ -128,7 +145,7 @@ Did you skip the tour? Right-click the tray icon and choose **Show the tour**, o
 
 ## Good to know
 
-Hover over the notch to open it. Click the left side for music and the right side for agents. Scroll or use the dots to change pages.
+Hover over the notch to open it. Click the left side for music and the right side for agents. Scroll or use the dots to change pages. Right-click for a short menu: Settings, the tour, a break of one hour, and Quit.
 
 <details>
 <summary><b>Connect your agents</b></summary>

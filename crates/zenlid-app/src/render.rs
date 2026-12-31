@@ -32,6 +32,7 @@ mod glass;
 mod icons;
 mod live;
 mod mascot;
+pub(crate) mod menu;
 mod prayer;
 mod shelf;
 mod spin;
@@ -205,6 +206,11 @@ fn only_greys_turn_into_washes_and_brighter_text() {
 fn colorref_preserves_the_channels_of_system_colors() {
     assert_eq!(rgb_from_colorref(0x00563412), 0x123456);
     assert_eq!(rgb_from_colorref(0), 0);
+}
+
+/// Whether Windows shows its high-contrast colors.
+pub(crate) fn high_contrast() -> bool {
+    Contrast::read().is_some()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -736,14 +742,77 @@ impl Renderer {
         }
     }
 
-    pub fn draw(&mut self, view: View<'_>) -> Result<()> {
-        let scale = 96.0 / view.dpi as f32;
+    /// Fills the silhouette with the color or the glass of the theme.
+    fn body_of(&self, shape: NotchShape, dashboard: Option<&crate::dashboard::Dashboard>) {
         let NotchShape {
             left,
             right,
             height,
             radius,
             shoulder,
+        } = shape;
+        if let Some(glass) = &self.glass {
+            let darkness = dashboard.map_or(100, |d| d.config.display.glass.clamp(20, 90));
+            // SAFETY: Drawing is active and the brush is owned by the same target.
+            unsafe {
+                let glass = |theme| {
+                    if theme == Theme::Glass {
+                        darkness as f32 / 100.0
+                    } else {
+                        1.0
+                    }
+                };
+                let (old, part) = self.old_theme;
+                let alpha = glass(old) + (glass(self.theme) - glass(old)) * part;
+                self.brush.SetColor(&with_alpha(self.tone(0), alpha));
+            }
+            self.fill_notch(shape, &self.brush);
+            self.fill_notch(shape, &glass.sheen);
+        } else {
+            self.fill_card(
+                [left, 0.0, right, height],
+                radius,
+                self.contrast.map_or(0, |c| c.background),
+                1.0,
+            );
+            if shoulder > 0.0 {
+                // SAFETY: Drawing is active and the brush is owned by the same target.
+                unsafe {
+                    self.target
+                        .FillRectangle(&rect([left, 0.0, right, radius]), &self.brush);
+                }
+                self.shoulder(left - shoulder, shoulder, shoulder);
+                self.shoulder(right + shoulder, -shoulder, shoulder);
+            }
+        }
+    }
+
+    fn edge_of(&self, shape: NotchShape, dashboard: Option<&crate::dashboard::Dashboard>) {
+        if self.contrast.is_some()
+            || dashboard.is_none_or(|dashboard| dashboard.config.display.outline)
+        {
+            let ink = match (self.contrast, &self.glass) {
+                (Some(c), _) => color(c.text),
+                (None, Some(_)) => with_alpha(WHITE, 0.16),
+                (None, None) => color(self.tone(NOTCH_OUTLINE)),
+            };
+            // SAFETY: Drawing is active and the brush is owned by the same target.
+            unsafe { self.brush.SetColor(&ink) };
+            self.outline_notch(shape, &self.brush);
+            if let Some(glass) = &self.glass {
+                self.outline_notch(shape, &glass.edge);
+            }
+        }
+    }
+
+    pub fn draw(&mut self, view: View<'_>) -> Result<()> {
+        let scale = 96.0 / view.dpi as f32;
+        let NotchShape {
+            left,
+            right,
+            height,
+            shoulder,
+            ..
         } = view.shape;
         let settled = !view.moving
             && view
@@ -791,42 +860,7 @@ impl Renderer {
             self.target.BeginDraw();
             self.target.Clear(None);
         }
-        if let Some(glass) = &self.glass {
-            let darkness = view
-                .dashboard
-                .map_or(100, |d| d.config.display.glass.clamp(20, 90));
-            // SAFETY: Drawing is active and the brush is owned by the same target.
-            unsafe {
-                let glass = |theme| {
-                    if theme == Theme::Glass {
-                        darkness as f32 / 100.0
-                    } else {
-                        1.0
-                    }
-                };
-                let (old, part) = self.old_theme;
-                let alpha = glass(old) + (glass(self.theme) - glass(old)) * part;
-                self.brush.SetColor(&with_alpha(self.tone(0), alpha));
-            }
-            self.fill_notch(view.shape, &self.brush);
-            self.fill_notch(view.shape, &glass.sheen);
-        } else {
-            self.fill_card(
-                [left, 0.0, right, height],
-                radius,
-                self.contrast.map_or(0, |c| c.background),
-                1.0,
-            );
-            if shoulder > 0.0 {
-                // SAFETY: Drawing is active and the brush is owned by the same target.
-                unsafe {
-                    self.target
-                        .FillRectangle(&rect([left, 0.0, right, radius]), &self.brush);
-                }
-                self.shoulder(left - shoulder, shoulder, shoulder);
-                self.shoulder(right + shoulder, -shoulder, shoulder);
-            }
-        }
+        self.body_of(view.shape, view.dashboard);
         // SAFETY: Clip only the content; the anti-aliased contour extends past these bounds.
         unsafe {
             self.target.PushAxisAlignedClip(
@@ -918,23 +952,7 @@ impl Renderer {
         self.shift_content(0.0);
         // SAFETY: Match the content clip in this draw batch before stroking the contour.
         unsafe { self.target.PopAxisAlignedClip() };
-        if self.contrast.is_some()
-            || view
-                .dashboard
-                .is_none_or(|dashboard| dashboard.config.display.outline)
-        {
-            let ink = match (self.contrast, &self.glass) {
-                (Some(c), _) => color(c.text),
-                (None, Some(_)) => with_alpha(WHITE, 0.16),
-                (None, None) => color(self.tone(NOTCH_OUTLINE)),
-            };
-            // SAFETY: Drawing is active and the brush is owned by the same target.
-            unsafe { self.brush.SetColor(&ink) };
-            self.outline_notch(view.shape, &self.brush);
-            if let Some(glass) = &self.glass {
-                self.outline_notch(view.shape, &glass.edge);
-            }
-        }
+        self.edge_of(view.shape, view.dashboard);
         // SAFETY: Finish this thread's draw batch before presenting its buffer.
         unsafe { self.target.EndDraw(None, None)? };
         // Sprites and painted copies share one phase. Overlap them for a moment rather than

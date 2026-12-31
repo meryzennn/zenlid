@@ -1,4 +1,5 @@
 use super::*;
+use crate::render::menu::Entry;
 use crate::{
     dashboard::{
         DRAFT, SLIDE, TILES, TIMELINE, TODO_ROW, TODO_ROWS, TODO_TOP, TimerControl, TodoAction,
@@ -8,6 +9,7 @@ use crate::{
     render::STOPS,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
+use zenlid_core::icons::Icon;
 use zenlid_core::timer::Mode;
 
 const BENCHMARK: PCWSTR = w!("Zenlid.Benchmark");
@@ -510,42 +512,6 @@ impl Notch {
         self.send(Command::Settings);
         Ok(())
     }
-    /// Shows a menu at the pointer and returns the chosen position, counting from 1.
-    pub(super) fn popup(&self, hwnd: HWND, items: &[(PCWSTR, bool)]) -> Result<i32> {
-        self.cancel_timer(hwnd);
-        let mut point = POINT::default();
-        // SAFETY: All labels are static. TrackPopupMenu returns an integer command; the
-        // menu remains owned here until the modal operation has ended.
-        unsafe {
-            GetCursorPos(&mut point)?;
-            let menu = CreatePopupMenu()?;
-            let selected = (|| -> Result<i32> {
-                for (id, &(label, enabled)) in (1..).zip(items) {
-                    let flags = if enabled {
-                        MF_STRING
-                    } else {
-                        MF_STRING | MF_GRAYED
-                    };
-                    AppendMenuW(menu, flags, id, label)?;
-                }
-                self.menu_open.set(true);
-                let choice = TrackPopupMenu(
-                    menu,
-                    TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
-                    point.x,
-                    point.y,
-                    None,
-                    hwnd,
-                    None,
-                )
-                .0;
-                self.menu_open.set(false);
-                Ok(choice)
-            })();
-            let _ = DestroyMenu(menu);
-            selected
-        }
-    }
     /// Opens the tour, wherever the notch is now.
     pub(super) fn guide(&self, hwnd: HWND) -> Result<()> {
         let Some(cell) = &self.dashboard else {
@@ -567,17 +533,22 @@ impl Notch {
         };
         let paused = cell.borrow().paused.is_some();
         let pause = if paused {
-            w!("Resume")
+            ("Resume", Icon::Play)
         } else {
-            w!("Pause for 1 hour")
+            ("Pause for 1 hour", Icon::Pause)
         };
         let items = [
-            (w!("Settings"), true),
-            (w!("Show the tour"), true),
-            (pause, true),
-            (w!("Quit"), true),
+            ("Settings", Icon::Settings),
+            ("Show the tour", Icon::Zenlid),
+            pause,
+            ("Quit", Icon::Power),
         ];
-        match self.popup(hwnd, &items)? {
+        let entry = |(label, icon)| Entry {
+            label,
+            icon,
+            enabled: true,
+        };
+        match self.popup(hwnd, &items.map(entry))? {
             1 => self.send(Command::Settings),
             2 => return self.guide(hwnd),
             3 => {

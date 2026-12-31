@@ -40,6 +40,7 @@ use zenlid_core::{
 };
 use zenlid_hook::pipe::{Listener, Update};
 mod live;
+mod menu;
 mod peek;
 mod shelf;
 mod tray;
