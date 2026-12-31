@@ -11,7 +11,7 @@
 ![License](https://img.shields.io/badge/license-MIT-5fd38a?style=flat-square)
 ![Status](https://img.shields.io/badge/status-beta-a78bfa?style=flat-square)
 
-[Install](#install) · [First steps](#first-steps) · [What it does](#what-it-does) · [Make it yours](#make-it-yours) · [Privacy](#privacy) · [Build it](#build-it-yourself)
+**[Try it in your browser](https://zenlid.0x5zen.dev)** · [Install](#install) · [First steps](#first-steps) · [What it does](#what-it-does) · [Make it yours](#make-it-yours) · [Privacy](#privacy) · [Build it](#build-it-yourself)
 
 </div>
 
