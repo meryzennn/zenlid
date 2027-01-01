@@ -24,7 +24,11 @@ use std::{
 };
 use windows::Win32::{
     Foundation::{HWND, LPARAM, WPARAM},
-    System::{Memory::SetProcessWorkingSetSizeEx, Threading::GetCurrentProcess},
+    System::{
+        Memory::{HeapOptimizeResources, HeapSetInformation, SetProcessWorkingSetSizeEx},
+        ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX2},
+        Threading::GetCurrentProcess,
+    },
     UI::WindowsAndMessaging::{PostMessageW, WM_APP},
 };
 use zenlid_core::{
@@ -232,17 +236,40 @@ fn change(edit: impl FnOnce(&mut Config)) {
     });
 }
 
-/// How long the notch has to be closed before it gives memory back.
+/// How long the notch has to be closed before its memory is looked at.
 const REST: Duration = Duration::from_secs(20);
+/// Pages that are in use come back within seconds, so do not take them away all the time.
+const REST_AGAIN: Duration = Duration::from_secs(180);
+/// What a closed notch may hold, in bytes. Task Manager shows the same number.
+const AT_REST: usize = 10 << 20;
 
-/// Gives the memory back that only the start or an open panel needed. Most of it belongs to the
-/// graphics driver. What is used again comes back by itself.
-fn release_memory() {
-    // SAFETY: The handle stands for this process. Both sizes together ask for exactly this.
+/// Gives memory back that only the start, an open panel or a new song needed, and returns when
+/// to look again. Windows leaves it with the program otherwise, also once it is free.
+fn tidy_memory() -> Duration {
+    let mut held = PROCESS_MEMORY_COUNTERS_EX2 {
+        cb: size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32,
+        ..Default::default()
+    };
+    // The version of this request, and no flags.
+    let optimize = [1u32, 0];
+    // SAFETY: The handle stands for this process. Both structures outlive their calls, which get
+    // their sizes. Without a heap, the request goes to all of them.
     unsafe {
+        let process = GetCurrentProcess();
+        let known = K32GetProcessMemoryInfo(process, (&raw mut held).cast(), held.cb).as_bool();
+        if !known || held.PrivateWorkingSetSize <= AT_REST {
+            return REST;
+        }
+        let _ = HeapSetInformation(
+            None,
+            HeapOptimizeResources,
+            Some(optimize.as_ptr().cast()),
+            size_of_val(&optimize),
+        );
         let all = usize::MAX;
-        let _ = SetProcessWorkingSetSizeEx(GetCurrentProcess(), all, all, Default::default());
+        let _ = SetProcessWorkingSetSizeEx(process, all, all, Default::default());
     }
+    REST_AGAIN
 }
 
 fn run(rx: Receiver<Command>, out: Publisher) {
@@ -287,6 +314,7 @@ fn run(rx: Receiver<Command>, out: Publisher) {
     let mut modified = None;
     let mut check = Instant::now();
     let mut reload = true;
+    // Nothing while the panel is open.
     let mut rest = Some(Instant::now() + REST);
     loop {
         if reload || Instant::now() >= check {
@@ -296,8 +324,8 @@ fn run(rx: Receiver<Command>, out: Publisher) {
             if let Some(gone) = presence.exited() {
                 out.post(Change::Exited(gone));
             }
-            if rest.take_if(|at| Instant::now() >= *at).is_some() {
-                release_memory();
+            if rest.is_some_and(|at| Instant::now() >= at) {
+                rest = Some(Instant::now() + tidy_memory());
             }
             check = Instant::now() + Duration::from_secs(3);
         }
