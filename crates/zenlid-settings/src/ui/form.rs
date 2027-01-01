@@ -129,7 +129,6 @@ const SHAPE: i32 = 220;
 const ROOM: i32 = 225;
 const MASCOT: i32 = 230;
 const MOODS: i32 = 233;
-const PRIVACY: i32 = 234;
 const HUD: i32 = 235;
 const CLIPS: i32 = 236;
 pub const WEBSITE: i32 = 237;
@@ -525,8 +524,6 @@ const CONTROLS: &[Spec] = &[
     (SYSTEM, PART + 4, Toggle, row(306, 36), "Network"),
     (SYSTEM, PART + 5, Toggle, row(342, 36), "Time since Windows started"),
     (SYSTEM, PART + 6, Toggle, row(378, 48), "Temperature\nWhere Windows can read it. That is rarely the CPU"),
-    (SYSTEM, SECTION, Label, section(440), "Privacy"),
-    (SYSTEM, PRIVACY, Toggle, row(458, 48), "Microphone and camera in use\nA dot: orange for the microphone, green for the camera"),
 
     (WEATHER, SECTION, Label, section(64), "Forecast"),
     (WEATHER, SHOW_WEATHER, Toggle, row(82, 48), "Show Weather\nSends the area below to Open-Meteo.com twice an hour"),
@@ -659,7 +656,6 @@ const GROUPS: &[Group] = &[
     (FASTING, 428, 540, &[476]),
     (SYSTEM, 82, 130, &[]),
     (SYSTEM, 162, 426, &[198, 234, 270, 306, 342, 378]),
-    (SYSTEM, 458, 506, &[]),
     (ABOUT, 82, 243, &[149, 193]),
     (WEATHER, 82, 170, &[130]),
     (WEATHER, 200, 330, &[248, 288]),
@@ -1244,7 +1240,6 @@ impl Form {
             (AUTO_UPDATE, cfg.general.auto_update),
             (MASCOT, cfg.display.mascot),
             (MOODS, cfg.display.moods),
-            (PRIVACY, cfg.display.privacy_dot),
             (HUD, cfg.display.hud),
             (CLIPS, cfg.shelf.clipboard),
             (PART, cfg.system.cpu),
@@ -1557,7 +1552,6 @@ impl Form {
         cfg.display.outline = self.checked(OUTLINE);
         cfg.display.mascot = self.checked(MASCOT);
         cfg.display.moods = self.checked(MOODS);
-        cfg.display.privacy_dot = self.checked(PRIVACY);
         cfg.display.hud = self.checked(HUD);
         cfg.shelf.clipboard = self.checked(CLIPS);
         cfg.general.auto_update = self.checked(AUTO_UPDATE);

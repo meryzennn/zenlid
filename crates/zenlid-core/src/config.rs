@@ -120,8 +120,6 @@ section!(Display {
     clock: bool = true,
     show_music: bool = true,
     show_agents: bool = true,
-    /// Marks that a program uses the microphone or the camera.
-    privacy_dot: bool = true,
     /// Shows the volume and Caps Lock for a moment when they change.
     hud: bool = true,
     /// How the time is drawn: one of `CLOCKS`.

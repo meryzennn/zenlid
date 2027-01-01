@@ -7,7 +7,6 @@ use crate::{
     quota::{QuotaCommand, QuotaUpdate},
     render::{Mood, Page, STOPS, tour_label},
     runtime::{Change, Command, Diagnostics, Runtime, unix_ms, unix_now},
-    sensors::InUse,
     transcripts::UsageSnapshot,
     weather::Report,
 };
@@ -606,8 +605,6 @@ pub struct Dashboard {
     /// Limits of the other agents.
     pub accounts: Vec<Gauges>,
     pub audio: MediaSnapshot,
-    /// Whether a program uses the microphone or the camera.
-    pub sensors: InUse,
     pub hud: Option<Hud>,
     pub seek: Option<f64>,
     pub volume_drag: Option<(u64, f32)>,
@@ -2347,7 +2344,6 @@ impl Dashboard {
                     self.system.push(sample);
                     self.sampled = Some(Instant::now());
                 }
-                Change::Sensors(used) => self.sensors = used,
                 Change::Hud(level) if visible && self.config.display.hud => {
                     self.show_hud(level, Instant::now());
                 }

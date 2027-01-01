@@ -8,7 +8,6 @@ use crate::{
     media::{Media, MediaCommand, MediaSnapshot},
     presence::Presence,
     quota::{Quota, QuotaCommand, QuotaUpdate},
-    sensors::{self, InUse},
     system,
     transcripts::{Transcripts, UsageSnapshot},
     weather::{self, Report},
@@ -136,7 +135,6 @@ pub enum Change {
     Hud(Level),
     Look(u64, Look),
     System(Sample),
-    Sensors(InUse),
     Weather(Source, Report),
     /// The installer of a new version is ready.
     Update(PathBuf),
@@ -264,7 +262,6 @@ fn run(rx: Receiver<Command>, out: Publisher) {
     let mut forecasts = None;
     let mut updates = None;
     let mut words = None;
-    let mut sensors = None;
     let mut hud = None;
     let mut copies = None;
     let mut presence = Presence::default();
@@ -476,12 +473,6 @@ fn run(rx: Receiver<Command>, out: Publisher) {
                 words = Some(lyrics::start(move |track, found| {
                     p.post(Change::Lyrics(track, found));
                 }));
-            }
-            if !cfg.display.privacy_dot {
-                sensors = None;
-            } else if sensors.is_none() {
-                let p = out.clone();
-                sensors = sensors::watch(move |used| p.post(Change::Sensors(used))).ok();
             }
             if !cfg.display.hud {
                 hud = None;

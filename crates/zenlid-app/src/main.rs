@@ -27,8 +27,6 @@ mod render;
 #[cfg(windows)]
 mod runtime;
 #[cfg(windows)]
-mod sensors;
-#[cfg(windows)]
 mod sqlite;
 #[cfg(windows)]
 mod system;

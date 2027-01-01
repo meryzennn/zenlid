@@ -2,11 +2,14 @@
 //!
 //! Windows calls back for the volume. Nothing reports Caps Lock without also telling which
 //! other keys are pressed, so its state is read after there was some input, and nothing else.
-use crate::{
-    sensors::Watch,
-    transcripts::{event, handle},
+use crate::transcripts::{event, handle};
+use std::{
+    ffi::c_void,
+    io,
+    os::windows::io::OwnedHandle,
+    sync::{Arc, OnceLock},
+    thread,
 };
-use std::{ffi::c_void, io, os::windows::io::OwnedHandle, sync::OnceLock, thread};
 use windows::{
     Win32::{
         Foundation::{E_NOINTERFACE, PROPERTYKEY, S_OK, WAIT_OBJECT_0, WAIT_TIMEOUT},
@@ -51,6 +54,39 @@ pub enum Level {
     /// Before and after the change.
     Volume(Loudness, Loudness),
     CapsLock(bool),
+}
+
+/// A worker that waits for events of Windows. Dropping it ends the watch.
+pub struct Watch {
+    stop: Arc<OwnedHandle>,
+    worker: Option<thread::JoinHandle<()>>,
+}
+
+impl Watch {
+    /// The work has to return once the event is set.
+    pub fn start(name: &str, work: impl FnOnce(&OwnedHandle) + Send + 'static) -> io::Result<Self> {
+        let stop = Arc::new(event(true)?);
+        let stopped = Arc::clone(&stop);
+        let worker = thread::Builder::new()
+            .name(name.into())
+            .spawn(move || work(&stopped))?;
+        Ok(Self {
+            stop,
+            worker: Some(worker),
+        })
+    }
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        // SAFETY: The event lives until the worker has been joined.
+        unsafe {
+            let _ = SetEvent(handle(&*self.stop));
+        }
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
 }
 
 /// Reports changes only, never what it finds first.

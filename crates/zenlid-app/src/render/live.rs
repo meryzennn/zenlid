@@ -488,7 +488,6 @@ impl Renderer {
             NotchMode::CompactMinimal => {
                 self.nudge(0.0, COMPACT_LOWER);
                 self.live_minimal(v, d);
-                self.sensors(d, [133.0, 14.0]);
                 self.nudge(0.0, -COMPACT_LOWER);
             }
             NotchMode::Compact | NotchMode::Fitted(_) | NotchMode::CompactIdle => {
@@ -497,38 +496,21 @@ impl Renderer {
                 let shift = (f32::from(d.fit.width) - width) / 2.0;
                 self.nudge(shift, COMPACT_LOWER);
                 self.live_compact(v, d, [width, center, split]);
-                self.sensors(d, [width - 7.0, 16.0]);
                 self.nudge(-shift, -COMPACT_LOWER);
             }
             NotchMode::Mascot => self.mascot(v),
             NotchMode::Hud => {
                 self.hud(v, d);
-                self.sensors(d, [277.0, 26.0]);
             }
             NotchMode::Notice => {
                 self.live_notice(v, d);
-                self.sensors(d, [471.0, 36.0]);
             }
             _ => {
                 self.live_panel(v, d);
-                self.sensors(d, [530.0, 24.0]);
             }
         }
         // SAFETY: The brush is shared with the rest of the frame, which is always opaque.
         unsafe { self.brush.SetOpacity(1.0) };
-    }
-    /// A green dot for the camera above an orange one for the microphone, while in use.
-    fn sensors(&self, d: &Dashboard, [x, y]: [f32; 2]) {
-        if !d.config.display.privacy_dot {
-            return;
-        }
-        let (camera, microphone) = (d.sensors.camera, d.sensors.microphone);
-        let apart = if camera && microphone { 4.0 } else { 0.0 };
-        for (on, color, y) in [(camera, GOOD, y - apart), (microphone, WARN, y + apart)] {
-            if on {
-                self.card([x - 2.5, y - 2.5, x + 2.5, y + 2.5], 2.5, color);
-            }
-        }
     }
     /// Move everything that follows down. The horizontal offset stays with `shift_content`.
     fn lower_content(&self, y: f32) {

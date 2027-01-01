@@ -187,8 +187,6 @@ Drag an item out of the shelf to copy it, or hold Shift to move it. Double-click
 
 The notch shows the volume of your PC and Caps Lock for a moment when they change. Windows still shows its own volume bar as well. Turn this off in **Settings › Alerts**.
 
-A small dot at the right edge of the notch tells you that a program uses your microphone (orange) or your camera (green). It follows the records that Windows keeps for its own privacy page, so no dot is no proof that nobody listens. VoiceMeeter holds the microphone all day and is left out. Turn the dot off in **Settings › System**.
-
 System shows CPU, memory, GPU, disk, network and how long the PC has been on. It measures only while its page is open. **Settings › System** decides which parts you see. The GPU tells its temperature. Most processors need a driver for that, so theirs only appears if the PC or a running HWiNFO shares it. Click a card with the switch icon to see another GPU or drive.
 
 Weather needs a city, coordinates or Windows location from Settings. It then asks [Open-Meteo.com](https://open-meteo.com/) for the forecast twice an hour, with the position rounded to about 1 km. The city search uses the same service. Weather data is licensed under CC BY 4.0, and the free service is for non-commercial use.
