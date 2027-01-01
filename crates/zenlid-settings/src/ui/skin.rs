@@ -311,21 +311,15 @@ fn brush(dc: HDC, fill: COLORREF) -> HBRUSH {
 
 /// The page decides which cards the background draws.
 pub fn show_page(child: HWND, page: i32, show: impl FnOnce()) {
-    // SAFETY: The child belongs to a live settings window on this thread. Its painting is off
-    // while controls appear and disappear, and one repaint then covers all of them.
+    PAGE.set(page);
+    show();
+    // One repaint covers every control that came or went. `WM_SETREDRAW` is no help here: on a
+    // window of its own it takes the whole window off the screen for a frame.
+    // SAFETY: The child belongs to a live settings window on this thread.
     unsafe {
         let parent = GetParent(child).unwrap_or_default();
-        let visible = IsWindowVisible(parent).as_bool();
-        if visible {
-            SendMessageW(parent, WM_SETREDRAW, Some(WPARAM(0)), None);
-        }
-        PAGE.set(page);
-        show();
-        if visible {
-            SendMessageW(parent, WM_SETREDRAW, Some(WPARAM(1)), None);
-            let all = RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN;
-            let _ = RedrawWindow(Some(parent), None, None, all);
-        }
+        let all = RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN;
+        let _ = RedrawWindow(Some(parent), None, None, all);
     }
 }
 

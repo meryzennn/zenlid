@@ -725,6 +725,7 @@ impl Settings {
             }
             form::LOGS => self.start(Action::OpenLogs, "Opening logs…"),
             form::RELEASES => self.start(Action::Releases, "Opening GitHub…"),
+            form::WEBSITE => self.start(Action::Website, "Opening the website…"),
             form::UPDATE => match self.release.take() {
                 Some(release) => self.start(Action::Install(release), "Downloading the update…"),
                 None => self.start(Action::Check, "Looking for a new version…"),
@@ -978,7 +979,10 @@ pub fn run() -> Result<()> {
         loop {
             match GetMessageW(&mut msg, None, 0, 0).0 {
                 -1 => return Err(Error::from_thread()),
-                0 => break,
+                0 => {
+                    stage::close();
+                    break;
+                }
                 _ => {}
             }
             if msg.message == WM_KEYDOWN && msg.wParam.0 == VK_RETURN.0 as usize {
@@ -997,6 +1001,7 @@ pub fn run() -> Result<()> {
                             | form::GUIDE
                             | form::LOGS
                             | form::RELEASES
+                            | form::WEBSITE
                             | form::UPDATE
                             | form::TOUR
                             | form::SCALE_RESET

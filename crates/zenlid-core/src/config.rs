@@ -122,6 +122,8 @@ section!(Display {
     show_agents: bool = true,
     /// Marks that a program uses the microphone or the camera.
     privacy_dot: bool = true,
+    /// Shows the volume and Caps Lock for a moment when they change.
+    hud: bool = true,
     /// How the time is drawn: one of `CLOCKS`.
     clock_style: String = "mono".into(),
     /// `auto` follows Windows. `12` and `24` do not.
@@ -245,6 +247,8 @@ section!(Shelf {
     enabled: bool = false,
     max_items: u32 = 30,
     remove_after_drag: bool = false,
+    /// Keeps the last copies beside the files. It waits for a yes, because people copy secrets.
+    clipboard: bool = false,
 });
 
 section!(System {
@@ -364,6 +368,13 @@ fn invalid(reason: &'static str) -> io::Error {
 }
 
 impl Config {
+    /// The history of copies has its place on the Shelf page, and ends without it.
+    #[must_use]
+    pub fn keeps_clips(&self) -> bool {
+        let hidden = self.tabs.hidden.iter().any(|id| id == "shelf");
+        self.shelf.enabled && self.shelf.clipboard && !hidden
+    }
+
     /// Read without writing a migration back. Newer schemas are opaque to this build.
     pub fn from_json(bytes: &[u8]) -> io::Result<Self> {
         let mut value: Value = serde_json::from_slice(bytes)?;

@@ -2,7 +2,7 @@ use super::*;
 use crate::render::menu::Entry;
 use crate::{
     dashboard::{
-        DRAFT, SLIDE, TILES, TIMELINE, TODO_ROW, TODO_ROWS, TODO_TOP, TimerControl, TodoAction,
+        ClipAction, DRAFT, SLIDE, TIMELINE, TODO_ROW, TODO_ROWS, TODO_TOP, TimerControl, TodoAction,
     },
     media::MediaCommand,
     render::STOPS,
@@ -82,6 +82,10 @@ impl Notch {
             self.peek_notice(hwnd, id, Instant::now())?;
         } else {
             self.auto_notice.set(None);
+            let hud = cell.borrow().hud_until();
+            if let Some(until) = hud {
+                self.peek_hud(hwnd, until)?;
+            }
         }
         if let Some(renderer) = self.renderer.borrow().as_ref() {
             let fit = renderer.fit(&cell.borrow(), &self.clock.borrow());
@@ -267,6 +271,8 @@ impl Notch {
             Action::Gauge(part) => cell.borrow_mut().system.switch(part),
             Action::Shelf(ShelfAction::Item(id)) => self.click_item(id),
             Action::Shelf(action) => cell.borrow_mut().shelf_control(action),
+            Action::Clip(ClipAction::Copy(id)) => self.take_clip(hwnd, id),
+            Action::Clip(action) => cell.borrow_mut().clip_control(action, Instant::now()),
             Action::Usage(host, index) => {
                 cell.borrow_mut().show_usage(host, index, Instant::now());
             }
@@ -421,10 +427,7 @@ impl Notch {
             && (90.0..200.0).contains(&(y - cell.borrow().top()))
         {
             WheelTarget::Timer
-        } else if mode.is_panel()
-            && self.page.get() == Page::Shelf
-            && (51.0..177.0).contains(&(y - cell.borrow().top()))
-            && cell.borrow().shelf.items().len() > TILES
+        } else if mode.is_panel() && self.page.get() == Page::Shelf && cell.borrow().shelf_wheels(y)
         {
             WheelTarget::Shelf
         } else if mode.is_panel()
@@ -472,7 +475,7 @@ impl Notch {
             WheelTarget::ClaudePages => cell.borrow_mut().list_step(steps),
             WheelTarget::Timer => cell.borrow_mut().timer_control(TimerControl::Step(-steps)),
             WheelTarget::Words => cell.borrow_mut().words_scroll(steps.saturating_neg(), now),
-            WheelTarget::Shelf => cell.borrow_mut().shelf_scroll(steps),
+            WheelTarget::Shelf => cell.borrow_mut().shelf_wheel(steps, now),
             WheelTarget::Tasks => cell.borrow_mut().todo_wheel(steps, now),
             WheelTarget::Sessions => cell.borrow_mut().step(steps, now, false),
             WheelTarget::Tabs => {

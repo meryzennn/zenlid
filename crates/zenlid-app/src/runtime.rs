@@ -1,12 +1,14 @@
 //! The window never waits for files, child processes, COM or named pipes.
 use crate::{
     accounts::{Accounts, Check, Gauges},
+    clipboard::{self, Clipboard},
     files::{self, Inspect, Look},
+    hud::{self, Level},
     lyrics,
     media::{Media, MediaCommand, MediaSnapshot},
     presence::Presence,
     quota::{Quota, QuotaCommand, QuotaUpdate},
-    sensors::{InUse, Sensors},
+    sensors::{self, InUse},
     system,
     transcripts::{Transcripts, UsageSnapshot},
     weather::{self, Report},
@@ -14,17 +16,22 @@ use crate::{
 use std::{
     fs,
     path::PathBuf,
-    sync::mpsc::{self, Receiver, SyncSender},
+    sync::{
+        Arc,
+        mpsc::{self, Receiver, SyncSender},
+    },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use windows::Win32::{
     Foundation::{HWND, LPARAM, WPARAM},
+    System::{Memory::SetProcessWorkingSetSizeEx, Threading::GetCurrentProcess},
     UI::WindowsAndMessaging::{PostMessageW, WM_APP},
 };
 use zenlid_core::{
     agents::Links,
     chime::Tone,
+    clips::Copied,
     config::Config,
     lyrics::{Lyrics, Track},
     system::Sample,
@@ -51,6 +58,8 @@ pub enum Command {
     Toured,
     Sound(Tone),
     Visible(bool),
+    /// The panel opened or closed.
+    Panel(bool),
     Artwork(u32),
     Select(Option<String>, Option<i64>),
     Quota(QuotaCommand),
@@ -65,6 +74,9 @@ pub enum Command {
     SaveTimer(Timer),
     SaveShelf(Vec<String>),
     SaveTodo(Todo),
+    SaveClips(Vec<Arc<Copied>>),
+    /// Whether copies are kept.
+    KeepClips(bool),
     Inspect(Vec<Inspect>),
     Open(String),
     Reveal(String),
@@ -117,6 +129,11 @@ pub enum Change {
     Timer(Timer),
     Shelf(Vec<String>),
     Todo(Todo),
+    /// Something was copied just now.
+    Copied(Copied),
+    /// What was copied before Zenlid started.
+    Clips(Vec<Copied>),
+    Hud(Level),
     Look(u64, Look),
     System(Sample),
     Sensors(InUse),
@@ -183,6 +200,8 @@ impl Runtime {
 
 /// Marks that the tour has been shown. Settings that exist do the same.
 const TOURED: &str = "tour.json";
+/// The history of copies, encrypted.
+const CLIPS: &str = "clipboard.dat";
 
 fn settings(page: &str) -> std::io::Result<()> {
     let exe = std::env::current_exe()?.with_file_name("zenlid-settings.exe");
@@ -194,10 +213,14 @@ fn settings(page: &str) -> std::io::Result<()> {
 /// Replaces a small state file in one step, so a crash never leaves half of it.
 fn store(dir: &std::path::Path, name: &str, value: &impl serde::Serialize) {
     if let Ok(bytes) = serde_json::to_vec(value) {
-        let tmp = dir.join(format!("{name}.tmp"));
-        if fs::create_dir_all(dir).is_ok() && fs::write(&tmp, bytes).is_ok() {
-            let _ = fs::rename(tmp, dir.join(name));
-        }
+        replace(dir, name, &bytes);
+    }
+}
+
+fn replace(dir: &std::path::Path, name: &str, bytes: &[u8]) {
+    let tmp = dir.join(format!("{name}.tmp"));
+    if fs::create_dir_all(dir).is_ok() && fs::write(&tmp, bytes).is_ok() {
+        let _ = fs::rename(tmp, dir.join(name));
     }
 }
 
@@ -209,6 +232,19 @@ fn change(edit: impl FnOnce(&mut Config)) {
         edit(&mut new);
         config::save_if_unchanged(&old, &new)
     });
+}
+
+/// How long the notch has to be closed before it gives memory back.
+const REST: Duration = Duration::from_secs(20);
+
+/// Gives the memory back that only the start or an open panel needed. Most of it belongs to the
+/// graphics driver. What is used again comes back by itself.
+fn release_memory() {
+    // SAFETY: The handle stands for this process. Both sizes together ask for exactly this.
+    unsafe {
+        let all = usize::MAX;
+        let _ = SetProcessWorkingSetSizeEx(GetCurrentProcess(), all, all, Default::default());
+    }
 }
 
 fn run(rx: Receiver<Command>, out: Publisher) {
@@ -229,6 +265,8 @@ fn run(rx: Receiver<Command>, out: Publisher) {
     let mut updates = None;
     let mut words = None;
     let mut sensors = None;
+    let mut hud = None;
+    let mut copies = None;
     let mut presence = Presence::default();
     let mut active = false;
     let mut selection = (None::<String>, None);
@@ -252,6 +290,7 @@ fn run(rx: Receiver<Command>, out: Publisher) {
     let mut modified = None;
     let mut check = Instant::now();
     let mut reload = true;
+    let mut rest = Some(Instant::now() + REST);
     loop {
         if reload || Instant::now() >= check {
             let next = stamp();
@@ -259,6 +298,9 @@ fn run(rx: Receiver<Command>, out: Publisher) {
             modified = Some(next);
             if let Some(gone) = presence.exited() {
                 out.post(Change::Exited(gone));
+            }
+            if rest.take_if(|at| Instant::now() >= *at).is_some() {
+                release_memory();
             }
             check = Instant::now() + Duration::from_secs(3);
         }
@@ -439,7 +481,31 @@ fn run(rx: Receiver<Command>, out: Publisher) {
                 sensors = None;
             } else if sensors.is_none() {
                 let p = out.clone();
-                sensors = Sensors::start(move |used| p.post(Change::Sensors(used))).ok();
+                sensors = sensors::watch(move |used| p.post(Change::Sensors(used))).ok();
+            }
+            if !cfg.display.hud {
+                hud = None;
+            } else if hud.is_none() {
+                let p = out.clone();
+                hud = hud::watch(move |level| p.post(Change::Hud(level))).ok();
+            }
+            if cfg.keeps_clips() {
+                if copies.is_none() {
+                    let known = saved(CLIPS).and_then(|bytes| clipboard::unseal(&bytes));
+                    if let Some(known) = known.and_then(|b| serde_json::from_slice(&b).ok()) {
+                        out.post(Change::Clips(known));
+                    }
+                    let p = out.clone();
+                    copies = Clipboard::start(move |copied| p.post(Change::Copied(copied))).ok();
+                }
+            } else {
+                copies = None;
+                // Settings that cannot be read are no wish to forget everything.
+                if status.is_empty()
+                    && let Some(dir) = &local
+                {
+                    let _ = fs::remove_file(dir.join(CLIPS));
+                }
             }
             if cfg.audio.enabled && media.is_none() {
                 let p = out.clone();
@@ -521,6 +587,7 @@ fn run(rx: Receiver<Command>, out: Publisher) {
                     m.send(MediaCommand::Visible(v));
                 }
             }
+            Command::Panel(open) => rest = (!open).then(|| Instant::now() + REST),
             Command::Artwork(edge) => {
                 art = edge;
                 if let Some(m) = &media {
@@ -587,6 +654,24 @@ fn run(rx: Receiver<Command>, out: Publisher) {
                 if let Some(dir) = &local {
                     store(dir, "todo.json", &todo);
                 }
+            }
+            Command::SaveClips(clips) => {
+                // The history can have been turned off in the meantime.
+                if copies.is_some()
+                    && let Some(dir) = &local
+                {
+                    let clips: Vec<&Copied> = clips.iter().map(AsRef::as_ref).collect();
+                    let sealed = serde_json::to_vec(&clips)
+                        .ok()
+                        .and_then(|bytes| clipboard::seal(&bytes));
+                    if let Some(sealed) = sealed {
+                        replace(dir, CLIPS, &sealed);
+                    }
+                }
+            }
+            Command::KeepClips(on) => {
+                change(|cfg| cfg.shelf.clipboard = on);
+                reload = true;
             }
             Command::SaveShelf(paths) => {
                 if let Some(dir) = &local {

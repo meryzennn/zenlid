@@ -36,7 +36,7 @@ It is written in Rust straight on Win32, Direct2D and DirectComposition. There i
 | **Weather** | Now, tomorrow and 7 days, with a sky that moves |
 | **Prayer times** | A sky that follows the sun of your city, a countdown to the next prayer or to iftar, and a reminder |
 | **To-do** | Type a task, tick it off, and watch it go |
-| **Shelf** | Drop files on the notch and drag them out somewhere else |
+| **Shelf** | Drop files on the notch and drag them out somewhere else, and keep the last 20 things you copied |
 
 Agents, Music, Timer and System are on from the start. Turn the others on in **Settings › Tabs**.
 
@@ -179,9 +179,13 @@ Pick 15, 25, 45 or 60 minutes for **Focus**, or any length in Settings. The arro
 </details>
 
 <details>
-<summary><b>Shelf, System and Weather</b></summary>
+<summary><b>Shelf, clipboard, volume, System and Weather</b></summary>
 
 Drag an item out of the shelf to copy it, or hold Shift to move it. Double-click opens it and right-click shows more actions. The shelf only remembers where files are, so removing an item never deletes the file.
+
+**Clipboard** in the header of the Shelf shows your last 20 copied texts and file lists. Click one to copy it again. It is off until you select **Turn on**, because people copy secrets. The list is encrypted for your Windows account and stays on your PC. Copies that an app marks as private, as many password managers do, are never kept. Pictures and texts over 100,000 characters are left out. Turning it off in **Settings › Shelf** deletes the list, and so does turning off the Shelf.
+
+The notch shows the volume of your PC and Caps Lock for a moment when they change. Windows still shows its own volume bar as well. Turn this off in **Settings › Alerts**.
 
 A small dot at the right edge of the notch tells you that a program uses your microphone (orange) or your camera (green). It follows the records that Windows keeps for its own privacy page, so no dot is no proof that nobody listens. VoiceMeeter holds the microphone all day and is left out. Turn the dot off in **Settings › System**.
 

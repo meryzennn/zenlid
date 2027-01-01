@@ -31,26 +31,31 @@ pub struct InUse {
     pub camera: bool,
 }
 
-/// Dropping it ends the watch.
-pub struct Sensors {
+/// Reports what is in use now and after every change.
+pub fn watch(publish: impl Fn(InUse) + Send + 'static) -> io::Result<Watch> {
+    watch_at(RECORDS.into(), publish)
+}
+
+fn watch_at(records: HSTRING, publish: impl Fn(InUse) + Send + 'static) -> io::Result<Watch> {
+    Watch::start("zenlid-sensors", move |stop| {
+        let _ = run(&records, stop, publish);
+    })
+}
+
+/// A worker that waits for events of Windows. Dropping it ends the watch.
+pub struct Watch {
     stop: Arc<OwnedHandle>,
     worker: Option<thread::JoinHandle<()>>,
 }
 
-impl Sensors {
-    /// Reports what is in use now and after every change.
-    pub fn start(publish: impl Fn(InUse) + Send + 'static) -> io::Result<Self> {
-        Self::start_at(RECORDS.into(), publish)
-    }
-
-    fn start_at(records: HSTRING, publish: impl Fn(InUse) + Send + 'static) -> io::Result<Self> {
+impl Watch {
+    /// The work has to return once the event is set.
+    pub fn start(name: &str, work: impl FnOnce(&OwnedHandle) + Send + 'static) -> io::Result<Self> {
         let stop = Arc::new(event(true)?);
         let stopped = Arc::clone(&stop);
         let worker = thread::Builder::new()
-            .name("zenlid-sensors".into())
-            .spawn(move || {
-                let _ = run(&records, &stopped, publish);
-            })?;
+            .name(name.into())
+            .spawn(move || work(&stopped))?;
         Ok(Self {
             stop,
             worker: Some(worker),
@@ -58,7 +63,7 @@ impl Sensors {
     }
 }
 
-impl Drop for Sensors {
+impl Drop for Watch {
     fn drop(&mut self) {
         // SAFETY: The event lives until the worker has been joined.
         unsafe {
@@ -232,7 +237,7 @@ mod tests {
         set(mixer, ended, 0);
 
         let (tx, rx) = mpsc::channel();
-        let sensors = Sensors::start_at(root.clone(), move |used| {
+        let sensors = watch_at(root.clone(), move |used| {
             let _ = tx.send(used);
         })
         .unwrap();

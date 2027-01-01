@@ -8,7 +8,7 @@ use super::{
 use crate::dashboard::{Action, Dashboard, ShelfAction, TILES, tile};
 use std::sync::Arc;
 
-pub(super) const SHELF: u32 = 0xffc24b;
+pub(super) const SHELF: u32 = 0xc3e04d;
 const CRITICAL: u32 = 0xff5a4f;
 const PICTURE: f32 = 52.0;
 

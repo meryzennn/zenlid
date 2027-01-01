@@ -7,6 +7,7 @@ pub mod agents;
 pub mod chime;
 mod claude;
 pub mod claude_settings;
+pub mod clips;
 pub mod config;
 mod demo_event;
 mod demo_sessions;
@@ -56,6 +57,8 @@ pub enum NotchMode {
     /// Only a clock, for people who want the notch out of sight.
     CompactMinimal,
     Notice,
+    /// The volume or Caps Lock, for a moment after a change.
+    Hud,
     /// The face that says goodbye before the notch hides.
     Mascot,
     Expanded,
@@ -110,6 +113,7 @@ impl NotchMode {
             Self::CompactIdle => [276.0, 38.0, 16.0],
             Self::CompactMinimal => [140.0, 34.0, 14.0],
             Self::Notice => [480.0, 72.0, 22.0],
+            Self::Hud => [288.0, 50.0, 20.0],
             Self::Mascot => [128.0, 58.0, 20.0],
             Self::Expanded => [540.0, 304.0, 22.0],
             Self::ExpandedEmpty => [540.0, 234.0, 22.0],

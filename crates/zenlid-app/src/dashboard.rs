@@ -2,6 +2,7 @@ use crate::{
     accounts::Gauges,
     clock,
     files::{Inspect, Look},
+    hud::{Level, Loudness},
     media::{MediaCommand, MediaSnapshot},
     quota::{QuotaCommand, QuotaUpdate},
     render::{Mood, Page, STOPS, tour_label},
@@ -25,6 +26,7 @@ use zenlid_core::{
     agents::{Host, Links},
     card_frame,
     chime::Tone,
+    clips::{Clip, Clips, Copied},
     config::{self, Config, LYRICS_OFFSET_LIMIT_MS},
     hijri::{self, Crescent, Fast, Hijri},
     lyrics::{self, Lyrics, Track},
@@ -67,6 +69,7 @@ pub enum Action {
     Line(u64, usize),
     Timer(TimerControl),
     Shelf(ShelfAction),
+    Clip(ClipAction),
     /// Show another GPU or drive.
     Gauge(Part),
     Span(Span),
@@ -120,6 +123,26 @@ pub enum ShelfAction {
     Scroll(i32),
     Clear,
 }
+/// The other half of the Shelf page: what was copied lately.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ClipAction {
+    /// Show the copies, or the files again.
+    Show(bool),
+    /// Start to keep copies.
+    Keep,
+    Copy(u64),
+    Remove(u64),
+    Clear,
+}
+/// The switch in the header of the Shelf page.
+pub const SHELF_SWITCH: [(bool, [f32; 4]); 2] = [
+    (false, [346.0, 12.0, 396.0, 37.0]),
+    (true, [396.0, 12.0, 474.0, 37.0]),
+];
+pub const CLIP_TOP: f32 = 51.0;
+pub const CLIP_ROW: f32 = 38.0;
+pub const CLIP_ROWS: usize = 5;
+pub const KEEP_CLIPS: [f32; 4] = [220.0, 158.0, 320.0, 188.0];
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum TimerControl {
     /// Choose a length in minutes.
@@ -251,6 +274,29 @@ pub struct Flow {
     pub part: f32,
 }
 
+/// The copies, and how their rows get to their places.
+#[derive(Default)]
+pub struct Copies {
+    pub list: Clips,
+    /// Whether the Shelf page shows them instead of the files.
+    pub shown: bool,
+    pub offset: usize,
+    was: HashMap<u64, f32>,
+    /// The copy that was taken out again, and since when.
+    pub taken: Option<(u64, Instant)>,
+    /// The removed copy, and where it was.
+    pub gone: Option<(Clip, f32)>,
+}
+
+/// The volume or Caps Lock, right after it changed.
+#[derive(Clone, Copy)]
+pub struct Hud {
+    pub level: Level,
+    /// The level and the mute, both from 0 to 1, when this change came.
+    from: [f32; 2],
+    until: Instant,
+}
+
 /// Bounds of a card on the System page.
 pub fn gauge(index: usize, count: usize) -> [f32; 4] {
     let left = 19.0 + 255.0 * (index % 2) as f32;
@@ -296,6 +342,11 @@ const FADE: Duration = Duration::from_millis(180);
 const COLORS: Duration = Duration::from_millis(420);
 const TURN: Duration = Duration::from_millis(CARD_TRANSITION_MS);
 const HOVER: Duration = Duration::from_millis(120);
+const HUD: Duration = Duration::from_millis(1_600);
+const HUD_MOTION: Duration = Duration::from_millis(420);
+const ROWS: Duration = Duration::from_millis(380);
+/// How long a row tells that it was copied. A second click in that time does nothing.
+const TAKEN: Duration = Duration::from_millis(1_400);
 const LINE: Duration = Duration::from_millis(250);
 /// Time between two steps of the color that follows the singing.
 /// Some players name a new song seconds before its length.
@@ -316,6 +367,11 @@ pub struct Effects {
     line: Option<Instant>,
     banner: Option<Instant>,
     fit: Option<Instant>,
+    hud: Option<Instant>,
+    /// The rows with copies change place. They can wait for a moment first.
+    rows: Option<Instant>,
+    /// The mark on a row that was copied.
+    mark: Option<Instant>,
     /// The colors change from one theme to another.
     colors: Option<Instant>,
     hot: Option<Action>,
@@ -326,12 +382,17 @@ pub struct Effects {
     cooling: Option<(Action, Instant)>,
 }
 
-/// Decelerating progress, or 1 when nothing is running.
-fn eased(start: Option<Instant>, length: Duration, now: Instant) -> f32 {
+/// Even progress, or 1 when nothing is running.
+fn part(start: Option<Instant>, length: Duration, now: Instant) -> f32 {
     start.map_or(1.0, |start| {
         let t = now.saturating_duration_since(start).as_secs_f32() / length.as_secs_f32();
-        1.0 - (1.0 - t.min(1.0)).powi(3)
+        t.min(1.0)
     })
+}
+
+/// Decelerating progress, or 1 when nothing is running.
+fn eased(start: Option<Instant>, length: Duration, now: Instant) -> f32 {
+    1.0 - (1.0 - part(start, length, now)).powi(3)
 }
 
 impl Effects {
@@ -356,6 +417,8 @@ impl Effects {
     fn stop(&mut self) {
         *self = Self {
             enabled: self.enabled,
+            // It starts right before the notch takes its shape.
+            hud: self.hud,
             ..Self::default()
         };
     }
@@ -381,6 +444,9 @@ impl Effects {
             self.line,
             self.banner,
             self.fit,
+            self.hud,
+            self.rows,
+            self.mark,
             self.colors,
             self.heating,
             self.near_at,
@@ -398,6 +464,9 @@ impl Effects {
             (&mut self.line, LINE),
             (&mut self.banner, SLIDE),
             (&mut self.fit, FIT),
+            (&mut self.hud, HUD_MOTION),
+            (&mut self.rows, ROWS),
+            (&mut self.mark, HUD_MOTION),
             (&mut self.colors, COLORS),
             (&mut self.heating, HOVER),
             (&mut self.near_at, FADE),
@@ -442,6 +511,16 @@ impl Effects {
     pub fn card(&self, now: Instant) -> Option<(u64, f32)> {
         self.card
             .map(|(id, at)| (id, now.saturating_duration_since(at).as_secs_f32() * 1000.0))
+    }
+    /// From 0 to 1 and not eased, because several things happen one after the other.
+    pub fn hud(&self, now: Instant) -> f32 {
+        part(self.hud, HUD_MOTION, now)
+    }
+    pub fn mark(&self, now: Instant) -> f32 {
+        part(self.mark, HUD_MOTION, now)
+    }
+    pub fn rows(&self, now: Instant) -> f32 {
+        eased(self.rows, ROWS, now)
     }
     pub fn track(&self, now: Instant) -> f32 {
         eased(self.track, FADE, now)
@@ -529,6 +608,7 @@ pub struct Dashboard {
     pub audio: MediaSnapshot,
     /// Whether a program uses the microphone or the camera.
     pub sensors: InUse,
+    pub hud: Option<Hud>,
     pub seek: Option<f64>,
     pub volume_drag: Option<(u64, f32)>,
     pub track: Option<Track>,
@@ -567,6 +647,7 @@ pub struct Dashboard {
     pub typing: Option<Instant>,
     pub flow: Flow,
     pub shelf_offset: usize,
+    pub copies: Copies,
     pub looks: HashMap<u64, Look>,
     /// Items dragged out as a move. They leave the shelf once their file is gone.
     moved: Vec<u64>,
@@ -622,6 +703,24 @@ pub struct LimitRow<'a> {
     pub meters: &'a [Meter],
     /// The page with more about it. An account that only Oh My Pi knows has none.
     pub usage: Option<Action>,
+}
+
+impl Loudness {
+    fn parts(self) -> [f32; 2] {
+        [self.level, f32::from(u8::from(self.muted))]
+    }
+}
+
+impl Hud {
+    /// The level and the mute on their way to the new ones, `t` from 0 to 1.
+    pub fn loudness(&self, t: f32) -> [f32; 2] {
+        let goal = match self.level {
+            Level::Volume(_, new) => new.parts(),
+            Level::CapsLock(on) => [f32::from(u8::from(on)), 0.0],
+        };
+        let t = 1.0 - (1.0 - t).powi(3);
+        [0, 1].map(|i| self.from[i] + (goal[i] - self.from[i]) * t)
+    }
 }
 
 fn enabled(config: &Config, notice: &Notice) -> bool {
@@ -1014,6 +1113,127 @@ impl Dashboard {
         self.shelf_scroll(0);
         self.send(Command::SaveShelf(self.shelf.paths()));
     }
+    /// Shows a change of the volume or Caps Lock for a moment. The next one goes on from there.
+    fn show_hud(&mut self, level: Level, now: Instant) {
+        let from = match (level, &self.hud) {
+            (
+                Level::Volume(..),
+                Some(
+                    hud @ Hud {
+                        level: Level::Volume(..),
+                        ..
+                    },
+                ),
+            ) => hud.loudness(self.fx.hud(now)),
+            (Level::Volume(old, _), _) => old.parts(),
+            (Level::CapsLock(on), _) => [f32::from(u8::from(!on)), 0.0],
+        };
+        self.fx.hud = self.fx.begin(now);
+        self.hud = Some(Hud {
+            level,
+            from,
+            until: now + HUD,
+        });
+    }
+    /// Until when it stays, while there is something to show.
+    pub fn hud_until(&self) -> Option<Instant> {
+        self.hud
+            .filter(|_| self.paused.is_none())
+            .map(|hud| hud.until)
+    }
+    /// Where a row is now, in DIP. It glides after a change.
+    pub fn clip_place(&self, index: usize, id: u64, now: Instant) -> f32 {
+        let goal = CLIP_TOP + CLIP_ROW * (index as f32 - self.copies.offset as f32);
+        let was = self.copies.was.get(&id).copied().unwrap_or(goal);
+        goal + (was - goal) * (1.0 - self.fx.rows(now))
+    }
+    /// Remembers the places before a change that starts to move after `wait`.
+    fn clips_hold(&mut self, now: Instant, wait: Duration) {
+        let rows = self.copies.list.items().iter().enumerate();
+        let was = rows.map(|(index, clip)| (clip.id, self.clip_place(index, clip.id, now)));
+        self.copies.was = was.collect();
+        self.copies.gone = None;
+        self.fx.rows = self.fx.begin(now + wait);
+    }
+    fn clips_changed(&mut self) {
+        self.clips_scroll(0);
+        self.send(Command::SaveClips(self.copies.list.saved()));
+    }
+    fn clips_scroll(&mut self, steps: i32) {
+        let last = self.copies.list.items().len().saturating_sub(CLIP_ROWS);
+        let next = self.copies.offset.saturating_add_signed(steps as isize);
+        self.copies.offset = next.min(last);
+    }
+    fn copied(&mut self, what: Copied, now: Instant) {
+        // A copy from here comes back. Its row shows the mark before it goes to the top.
+        let own = self.taken(now).is_some();
+        self.clips_hold(now, if own { LINGER } else { Duration::ZERO });
+        if self.copies.list.add(Arc::new(what)) {
+            // A new one comes out of the header.
+            let id = self.copies.list.items()[0].id;
+            self.copies.was.entry(id).or_insert(CLIP_TOP - CLIP_ROW);
+            self.copies.offset = 0;
+            self.clips_changed();
+        }
+    }
+    /// The row that was just copied.
+    pub fn taken(&self, now: Instant) -> Option<u64> {
+        let (id, at) = self.copies.taken?;
+        (now.saturating_duration_since(at) < TAKEN).then_some(id)
+    }
+    pub fn take(&mut self, id: u64, now: Instant) {
+        self.copies.taken = Some((id, now));
+        self.fx.mark = self.fx.begin(now);
+    }
+    pub fn clip_control(&mut self, action: ClipAction, now: Instant) {
+        match action {
+            // The window owns the clipboard.
+            ClipAction::Copy(_) => {}
+            ClipAction::Show(on) => {
+                if self.copies.shown != on {
+                    self.copies.shown = on;
+                    self.copies.offset = 0;
+                    self.fx.view = self.fx.begin(now);
+                }
+            }
+            ClipAction::Keep => {
+                self.config.shelf.clipboard = true;
+                self.fx.rows = self.fx.begin(now);
+                self.send(Command::KeepClips(true));
+            }
+            ClipAction::Remove(id) => {
+                self.clips_hold(now, Duration::ZERO);
+                if let Some(clip) = self.copies.list.remove(id) {
+                    let place = self.copies.was.get(&id).copied().unwrap_or(CLIP_TOP);
+                    self.copies.gone = Some((clip, place));
+                    self.clips_changed();
+                }
+            }
+            ClipAction::Clear => {
+                self.copies.list.clear();
+                self.fx.rows = self.fx.begin(now);
+                self.clips_changed();
+            }
+        }
+    }
+    /// Whether the wheel moves something on the Shelf page.
+    pub fn shelf_wheels(&self, y: f32) -> bool {
+        let y = y - self.top();
+        if self.copies.shown {
+            let rows = CLIP_TOP..CLIP_TOP + CLIP_ROW * CLIP_ROWS as f32;
+            rows.contains(&y) && self.copies.list.items().len() > CLIP_ROWS
+        } else {
+            (51.0..177.0).contains(&y) && self.shelf.items().len() > TILES
+        }
+    }
+    pub fn shelf_wheel(&mut self, steps: i32, now: Instant) {
+        if self.copies.shown {
+            self.clips_hold(now, Duration::ZERO);
+            self.clips_scroll(steps);
+        } else {
+            self.shelf_scroll(steps);
+        }
+    }
     pub fn shelf_scroll(&mut self, steps: i32) {
         let last = self.shelf.items().len().saturating_sub(TILES);
         self.shelf_offset = self
@@ -1261,6 +1481,7 @@ impl Dashboard {
             Page::Agents if self.showing_detail() => 304.0,
             Page::Agents => 218.0 + self.visible_rows() as f32 * ROW,
             Page::Weather if self.weather.is_some() => 340.0,
+            Page::Shelf if self.copies.shown && !self.copies.list.items().is_empty() => 326.0,
             Page::Timer | Page::Shelf | Page::Weather => 262.0,
             Page::Prayer => 344.0,
             Page::Tasks => 332.0,
@@ -2019,6 +2240,9 @@ impl Dashboard {
                         self.timer_control(TimerControl::Reset);
                     }
                     self.timer.apply(self.config.timer.plan());
+                    if !self.config.keeps_clips() {
+                        self.copies.list.clear();
+                    }
                     if self.shelf.limit(self.config.shelf.max_items as usize) {
                         self.shelf_changed();
                     }
@@ -2124,6 +2348,17 @@ impl Dashboard {
                     self.sampled = Some(Instant::now());
                 }
                 Change::Sensors(used) => self.sensors = used,
+                Change::Hud(level) if visible && self.config.display.hud => {
+                    self.show_hud(level, Instant::now());
+                }
+                Change::Copied(what) if self.config.keeps_clips() => {
+                    self.copied(what, Instant::now());
+                }
+                Change::Clips(known) if self.copies.list.items().is_empty() => {
+                    for what in known.into_iter().rev() {
+                        self.copies.list.add(Arc::new(what));
+                    }
+                }
                 // An answer for an earlier place can still arrive.
                 Change::Weather(source, report) if self.config.weather.source() == Some(source) => {
                     self.outlook = match report {
@@ -2201,6 +2436,10 @@ impl Dashboard {
         }
         if self.notice_tick.is_some_and(|at| now >= at) {
             self.notice_tick = None;
+        }
+        self.hud.take_if(|hud| now >= hud.until);
+        if self.taken(now).is_none() {
+            self.copies.taken = None;
         }
         if self.heartbeat.is_some_and(|at| now >= at) {
             for row in &self.rows {
@@ -2326,6 +2565,8 @@ impl Dashboard {
         [
             self.paused,
             self.notice_tick,
+            self.hud.map(|hud| hud.until),
+            self.copies.taken.map(|(_, at)| at + TAKEN),
             self.timer_tick,
             self.prayer_tick,
             self.line_tick,
@@ -2412,6 +2653,9 @@ impl Dashboard {
         if mode == NotchMode::Notice {
             return Some(Action::Banner(self.banner_id));
         }
+        if mode == NotchMode::Hud {
+            return Some(Action::Page(self.page(page)));
+        }
         if mode.is_compact() {
             if self.tabs().next().is_none() {
                 return Some(Action::Settings);
@@ -2460,6 +2704,13 @@ impl Dashboard {
             && self.overview()
         {
             return Some(Action::Refresh);
+        }
+        let within = |[l, t, r, b]: [f32; 4], y: f32| (l..r).contains(&x) && (t..b).contains(&y);
+        if page == Page::Shelf && self.page_enabled(page) {
+            let half = SHELF_SWITCH.into_iter().find(|(_, at)| within(*at, y));
+            if let Some((copies, _)) = half {
+                return Some(Action::Clip(ClipAction::Show(copies)));
+            }
         }
         if (46.0..78.0).contains(&y) && self.banner() {
             return Some(Action::Banner(self.banner_id));
@@ -2534,8 +2785,7 @@ impl Dashboard {
                 .filter(|(_, part)| self.system.switchable(*part))
                 .map(|(_, part)| Action::Gauge(part));
         } else if page == Page::Tasks {
-            let within = |[l, t, r, b]: [f32; 4]| (l..r).contains(&x) && (t..b).contains(&y);
-            if within(DRAFT) {
+            if within(DRAFT, y) {
                 // The plus is a button once there is something to add.
                 let ready = x < DRAFT[0] + 34.0 && !self.draft.text().trim().is_empty();
                 let action = if ready {
@@ -2545,7 +2795,7 @@ impl Dashboard {
                 };
                 return Some(Action::Todo(action));
             }
-            if within(TODO_CLEAR) {
+            if within(TODO_CLEAR, y) {
                 let finished = self.todo.open() < self.todo.tasks().len();
                 return finished.then_some(Action::Todo(TodoAction::Clear));
             }
@@ -2558,6 +2808,24 @@ impl Dashboard {
                 TodoAction::Remove(id)
             } else {
                 TodoAction::Toggle(id)
+            }));
+        } else if page == Page::Shelf && self.copies.shown {
+            if !self.config.keeps_clips() {
+                return within(KEEP_CLIPS, y).then_some(Action::Clip(ClipAction::Keep));
+            }
+            let clips = self.copies.list.items();
+            if !clips.is_empty() && x >= 440.0 && (246.0..272.0).contains(&y) {
+                return Some(Action::Clip(ClipAction::Clear));
+            }
+            let row = ((y - CLIP_TOP) / CLIP_ROW).floor();
+            if !(19.0..521.0).contains(&x) || !(0.0..CLIP_ROWS as f32).contains(&row) {
+                return None;
+            }
+            let id = clips.get(self.copies.offset + row as usize)?.id;
+            return Some(Action::Clip(if x >= 489.0 {
+                ClipAction::Remove(id)
+            } else {
+                ClipAction::Copy(id)
             }));
         } else if page == Page::Shelf {
             let items = self.shelf.items();
@@ -3354,6 +3622,71 @@ mod tests {
         assert!(at(&d, 78.0, 100.0) == Some(ShelfAction::Item(ids[1])));
         d.shelf_control(at(&d, 480.0, 195.0).unwrap());
         assert!(d.shelf.items().is_empty() && d.shelf_offset == 0);
+    }
+
+    #[test]
+    fn copies_move_to_the_top_and_each_row_keeps_its_own_button() {
+        let (mut d, now) = (Dashboard::default(), Instant::now());
+        d.config.shelf.enabled = true;
+        let at = |d: &Dashboard, x, y| match d.target(d.panel(Page::Shelf), Page::Shelf, x, y) {
+            Some(Action::Clip(action)) => Some(action),
+            _ => None,
+        };
+        assert!(at(&d, 430.0, 25.0) == Some(ClipAction::Show(true)));
+        d.clip_control(ClipAction::Show(true), now);
+        // Nothing is kept before somebody asks for it.
+        assert!(at(&d, 270.0, 170.0) == Some(ClipAction::Keep) && at(&d, 100.0, 60.0).is_none());
+        d.clip_control(ClipAction::Keep, now);
+        assert!(at(&d, 270.0, 170.0).is_none() && d.config.keeps_clips());
+
+        let text = |n: u32| Copied::Text(n.to_string());
+        (0..7).for_each(|n| d.copied(text(n), now));
+        let ids: Vec<_> = d.copies.list.items().iter().map(|clip| clip.id).collect();
+        assert!(at(&d, 100.0, 60.0) == Some(ClipAction::Copy(ids[0])));
+        assert!(at(&d, 505.0, 60.0 + CLIP_ROW) == Some(ClipAction::Remove(ids[1])));
+        assert!(at(&d, 480.0, 260.0) == Some(ClipAction::Clear));
+        assert!(d.shelf_wheels(100.0) && !d.shelf_wheels(300.0));
+        d.shelf_wheel(99, now);
+        assert!(at(&d, 100.0, 60.0) == Some(ClipAction::Copy(ids[2])));
+        d.clip_control(ClipAction::Remove(ids[6]), now);
+        assert!(at(&d, 100.0, 60.0) == Some(ClipAction::Copy(ids[1])));
+
+        // A copy from here comes back from Windows. Its row stays until its mark was seen.
+        d.fx.enabled = true;
+        d.take(ids[4], now);
+        d.copied(text(2), now);
+        assert!(d.copies.list.items()[0].id == ids[4] && d.copies.offset == 0);
+        let before = d.clip_place(0, ids[4], now);
+        assert!(before > CLIP_TOP && d.clip_place(0, ids[4], now + LINGER) == before);
+        assert_eq!(d.clip_place(0, ids[4], now + LINGER + ROWS), CLIP_TOP);
+        assert!(d.taken(now).is_some() && d.taken(now + TAKEN).is_none());
+        d.clip_control(ClipAction::Clear, now);
+        assert!(at(&d, 100.0, 60.0).is_none());
+    }
+
+    #[test]
+    fn a_held_volume_key_moves_one_bar_that_leaves_after_the_last_change() {
+        let (mut d, now) = (Dashboard::default(), Instant::now());
+        let loud = |level, muted| Loudness { level, muted };
+        d.fx.enabled = true;
+        d.show_hud(Level::Volume(loud(0.2, false), loud(0.4, false)), now);
+        assert_eq!(d.hud.unwrap().loudness(0.0), [0.2, 0.0]);
+        let later = now + HUD_MOTION / 2;
+        let shown = d.hud.unwrap().loudness(d.fx.hud(later));
+        assert!(shown[0] > 0.3 && shown[0] < 0.4);
+        // The next step goes on from what is on the screen, not from the old goal.
+        d.show_hud(Level::Volume(loud(0.4, false), loud(0.6, true)), later);
+        assert_eq!(d.hud.unwrap().loudness(0.0), shown);
+        assert_eq!(d.hud.unwrap().loudness(1.0), [0.6, 1.0]);
+        d.update(now + HUD, NotchMode::Hud, false, true);
+        assert!(d.hud_until() == Some(later + HUD) && d.deadline(false).is_some());
+        d.update(later + HUD, NotchMode::Hud, false, true);
+        assert!(d.hud_until().is_none());
+        // Caps Lock starts at its other end, whatever was shown before.
+        d.show_hud(Level::CapsLock(true), now);
+        assert_eq!(d.hud.unwrap().loudness(0.0), [0.0, 0.0]);
+        d.paused = Some(now + HUD);
+        assert!(d.hud_until().is_none());
     }
 
     #[test]

@@ -35,7 +35,7 @@ use windows::{
     },
     core::{GUID, HRESULT, HSTRING, IUnknown, IUnknown_Vtbl, Interface},
 };
-use zenlid_core::icons::Icon;
+use zenlid_core::{clips::Copied, icons::Icon};
 
 thread_local! {
     /// The window that takes drops on this thread.
@@ -241,13 +241,20 @@ pub(super) fn unregister(hwnd: HWND) {
 }
 
 /// The `CF_HDROP` layout: a 20-byte header, then a list of terminated UTF-16 paths.
-fn drop_list(path: &str) -> Vec<u8> {
+fn drop_list(paths: &[String]) -> Vec<u8> {
     let header = [20u32, 0, 0, 0, 1];
+    let units = paths.iter().flat_map(|path| path.encode_utf16().chain([0]));
     header
         .into_iter()
         .flat_map(u32::to_le_bytes)
-        .chain(path.encode_utf16().chain([0, 0]).flat_map(u16::to_le_bytes))
+        .chain(units.chain([0]).flat_map(u16::to_le_bytes))
         .collect()
+}
+
+fn copy_text(hwnd: HWND, text: &str) -> Result<()> {
+    let units = text.encode_utf16().chain([0]);
+    let bytes: Vec<u8> = units.flat_map(u16::to_le_bytes).collect();
+    copy(hwnd, CF_UNICODETEXT, &bytes)
 }
 
 fn copy(hwnd: HWND, format: CLIPBOARD_FORMAT, bytes: &[u8]) -> Result<()> {
@@ -303,7 +310,11 @@ impl Notch {
             return false;
         }
         self.cancel_timer(hwnd);
-        cell.borrow_mut().dropping = true;
+        {
+            let mut d = cell.borrow_mut();
+            d.dropping = true;
+            d.copies.shown = false;
+        }
         self.navigate(hwnd, Page::Shelf).is_ok()
     }
 
@@ -403,6 +414,31 @@ impl Notch {
         }
     }
 
+    /// Puts an earlier copy back on the clipboard.
+    pub(super) fn take_clip(&self, hwnd: HWND, id: u64) {
+        let Some(cell) = &self.dashboard else { return };
+        let now = Instant::now();
+        let what = {
+            let d = cell.borrow();
+            // The second half of a double-click could hit the row that took this place.
+            let fresh = d.taken(now).is_none();
+            d.copies
+                .list
+                .get(id)
+                .filter(|_| fresh)
+                .map(|clip| clip.what.clone())
+        };
+        let done = match what.as_deref() {
+            Some(Copied::Text(text)) => copy_text(hwnd, text),
+            Some(Copied::Files(paths)) => copy(hwnd, CF_HDROP, &drop_list(paths)),
+            None => return,
+        };
+        // Another program can hold the clipboard. Without the mark, the user can try again.
+        if done.is_ok() {
+            cell.borrow_mut().take(id, now);
+        }
+    }
+
     fn shelf_command(&self, id: u64, command: impl FnOnce(String) -> Command) {
         if let Some(cell) = &self.dashboard {
             let d = cell.borrow();
@@ -442,15 +478,10 @@ impl Notch {
             (2, _) => self.shelf_command(id, Command::Reveal),
             // Another program can hold the clipboard. The user can simply try again.
             (3, Some(path)) => {
-                let _ = copy(hwnd, CF_HDROP, &drop_list(&path));
+                let _ = copy(hwnd, CF_HDROP, &drop_list(&[path]));
             }
             (4, Some(path)) => {
-                let text: Vec<u8> = path
-                    .encode_utf16()
-                    .chain([0])
-                    .flat_map(u16::to_le_bytes)
-                    .collect();
-                let _ = copy(hwnd, CF_UNICODETEXT, &text);
+                let _ = copy_text(hwnd, &path);
             }
             (5, _) => cell.borrow_mut().shelf_control(ShelfAction::Remove(id)),
             _ => {}
@@ -484,11 +515,17 @@ mod tests {
 
     #[test]
     fn copied_files_use_the_wide_drop_list_layout() {
-        let bytes = drop_list("C:\\é");
+        let bytes = drop_list(&["C:\\é".into()]);
         assert_eq!(bytes[..4], 20u32.to_le_bytes());
         assert_eq!(bytes[16..20], 1u32.to_le_bytes());
         assert_eq!(bytes.len(), 20 + 2 * 6);
         assert_eq!(bytes[20 + 6..28], [0xe9, 0]);
         assert_eq!(bytes[28..], [0; 4]);
+        let two = drop_list(&["C:\\a".into(), "D:".into()]);
+        let units: Vec<u16> = two[20..]
+            .chunks(2)
+            .map(|b| u16::from_le_bytes([b[0], b[1]]))
+            .collect();
+        assert_eq!(String::from_utf16(&units).unwrap(), "C:\\a\0D:\0\0");
     }
 }

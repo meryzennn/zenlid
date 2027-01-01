@@ -32,8 +32,10 @@ use zenlid_core::{
 use crate::clock::Clock;
 pub(crate) use mascot::Mood;
 pub(crate) use tour::{STOPS, label as tour_label};
+mod clips;
 mod face;
 mod glass;
+mod hud;
 mod icons;
 mod live;
 mod mascot;
@@ -496,6 +498,7 @@ impl View<'_> {
                 Some(RingPosition::Header)
             }
             NotchMode::Notice
+            | NotchMode::Hud
             | NotchMode::Mascot
             | NotchMode::Fitted(_)
             | NotchMode::CompactIdle

@@ -423,7 +423,14 @@ impl Renderer {
     }
 
     /// Part of an ellipse, clockwise from its right end.
-    fn bend(&self, center: [f32; 2], size: [f32; 2], angles: [f32; 2], width: f32, ink: u32) {
+    pub(super) fn bend(
+        &self,
+        center: [f32; 2],
+        size: [f32; 2],
+        angles: [f32; 2],
+        width: f32,
+        ink: u32,
+    ) {
         const STEPS: usize = 12;
         let point = |step: usize| {
             let part = step as f32 / STEPS as f32;

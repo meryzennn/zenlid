@@ -3,11 +3,15 @@
 #[cfg(windows)]
 mod accounts;
 #[cfg(windows)]
+mod clipboard;
+#[cfg(windows)]
 mod clock;
 #[cfg(windows)]
 mod dashboard;
 #[cfg(windows)]
 mod files;
+#[cfg(windows)]
+mod hud;
 #[cfg(windows)]
 mod instance;
 #[cfg(windows)]

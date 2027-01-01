@@ -501,6 +501,10 @@ impl Renderer {
                 self.nudge(-shift, -COMPACT_LOWER);
             }
             NotchMode::Mascot => self.mascot(v),
+            NotchMode::Hud => {
+                self.hud(v, d);
+                self.sensors(d, [277.0, 26.0]);
+            }
             NotchMode::Notice => {
                 self.live_notice(v, d);
                 self.sensors(d, [471.0, 36.0]);
@@ -681,9 +685,14 @@ impl Renderer {
                 count => format!("To-do  ·  {count}"),
             }
         } else if v.page == Page::Shelf {
-            match d.shelf.items().len() {
-                0 => "Shelf".into(),
-                count => format!("Shelf  ·  {count}"),
+            let (name, count) = if d.copies.shown {
+                ("Clipboard", d.copies.list.items().len())
+            } else {
+                ("Shelf", d.shelf.items().len())
+            };
+            match count {
+                0 => name.into(),
+                count => format!("{name}  ·  {count}"),
             }
         } else if d.overview() {
             "Limits".into()
@@ -728,6 +737,9 @@ impl Renderer {
                 self.glow([left, 9.5, right, 39.5], hot);
                 self.icon(Icon::Restart, center, 16.0, self.ink(SOFT), 1.0);
             }
+        }
+        if v.page == Page::Shelf && d.page_enabled(Page::Shelf) {
+            self.shelf_switch(v, d);
         }
         if d.page_enabled(Page::Music) && !d.audio.app.is_empty() {
             let hot = d.fx.hover(Action::Page(Page::Music), v.now);
@@ -1125,7 +1137,16 @@ impl Renderer {
         } else if page == Page::Timer {
             self.timer(v, d);
         } else if page == Page::Shelf {
-            self.shelf(v, d);
+            // The copies come in from the right, the files return from the left.
+            let shown = d.fx.view(v.now);
+            let dx = (1.0 - shown) * if d.copies.shown { 22.0 } else { -22.0 };
+            self.nudge(dx, 0.0);
+            if d.copies.shown {
+                self.faded(shown, |s| s.clips(v, d));
+            } else {
+                self.shelf(v, d);
+            }
+            self.nudge(-dx, 0.0);
         } else if page == Page::System {
             self.system(v, d);
         } else if page == Page::Weather {

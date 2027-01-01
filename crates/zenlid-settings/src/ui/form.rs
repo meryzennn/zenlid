@@ -130,6 +130,9 @@ const ROOM: i32 = 225;
 const MASCOT: i32 = 230;
 const MOODS: i32 = 233;
 const PRIVACY: i32 = 234;
+const HUD: i32 = 235;
+const CLIPS: i32 = 236;
+pub const WEBSITE: i32 = 237;
 /// The parts of the System page, in the order of `parts`.
 const PART: i32 = 250;
 pub const SCALE_VALUE: i32 = 258;
@@ -440,6 +443,8 @@ const CONTROLS: &[Spec] = &[
     (ALERTS, SOUND_NAME, Value, [228, 477, 256, 20], ""),
     (ALERTS, SOUND_PLAY, Button, [492, 473, 50, 28], "Play"),
     (ALERTS, SOUND_CHOOSE, Button, [546, 473, 72, 28], "Choose…"),
+    (ALERTS, SECTION, Label, section(512), "Keys"),
+    (ALERTS, HUD, Toggle, row(530, 44), "Volume and Caps Lock\nShows each change in the notch for a moment"),
 
     (DISPLAY, SECTION, Label, section(64), "Size and position"),
     (DISPLAY, 0, Label, [228, 90, 110, 20], "Size"),
@@ -507,6 +512,8 @@ const CONTROLS: &[Spec] = &[
     (SHELF, 0, Label, [228, 140, 280, 20], "Items to keep (1–30)"),
     (SHELF, CAPACITY, Edit, [530, 135, 88, 30], ""),
     (SHELF, AFTER_DRAG, Toggle, row(170, 48), "Remove after dragging out\nClears the shelf entry, never the original file"),
+    (SHELF, SECTION, Label, section(230), "Clipboard"),
+    (SHELF, CLIPS, Toggle, row(248, 48), "Keep what I copy\nThe last 20 texts and files, encrypted. Off also deletes them"),
 
     (SYSTEM, SECTION, Label, section(64), "Performance"),
     (SYSTEM, SHOW_SYSTEM, Toggle, row(82, 48), "Show System\nMeasures your PC only while this page is open"),
@@ -591,15 +598,17 @@ const CONTROLS: &[Spec] = &[
     (ABOUT, 0, Label, [290, 95, 170, 20], "Zenlid for Windows"),
     (ABOUT, 0, Value, [460, 95, 158, 20], env!("CARGO_PKG_VERSION")),
     (ABOUT, HINT, Label, [290, 117, 328, 18], "Free and open source under the MIT License"),
-    (ABOUT, UPDATE, Button, [228, 152, 130, 30], "Check for updates"),
-    (ABOUT, RELEASES, Button, [363, 152, 98, 30], "Release notes"),
-    (ABOUT, LOGS, Button, [466, 152, 76, 30], "Open logs"),
-    (ABOUT, TOUR, Button, [547, 152, 71, 30], "Take tour"),
-    (ABOUT, SECTION, Label, section(208), "Data sources"),
-    (ABOUT, 0, Label, [228, 239, 390, 20], "Where the numbers come from"),
-    (ABOUT, HINT, Label, [228, 265, 390, 56], "Claude Code supplies session events and usage limits. Token counts come from local logs. API cost estimates use Anthropic’s published rates."),
-    (ABOUT, HINT, Label, [228, 327, 390, 62], "Windows supplies media controls and artwork. Lyrics by LRCLIB.net. Weather by Open-Meteo.com, licensed under CC BY 4.0. Zenlid does not send diagnostics automatically."),
-    (ABOUT, SECTION, Label, section(409), "Fonts: Geist and JetBrains Mono, under the SIL Open Font License."),
+    (ABOUT, 0, Label, [228, 161, 190, 20], "Made by 0x5zen"),
+    (ABOUT, WEBSITE, Button, [466, 156, 152, 30], "zenlid.0x5zen.dev"),
+    (ABOUT, UPDATE, Button, [228, 200, 130, 30], "Check for updates"),
+    (ABOUT, RELEASES, Button, [363, 200, 98, 30], "Release notes"),
+    (ABOUT, LOGS, Button, [466, 200, 76, 30], "Open logs"),
+    (ABOUT, TOUR, Button, [547, 200, 71, 30], "Take tour"),
+    (ABOUT, SECTION, Label, section(256), "Data sources"),
+    (ABOUT, 0, Label, [228, 287, 390, 20], "Where the numbers come from"),
+    (ABOUT, HINT, Label, [228, 313, 390, 56], "Claude Code supplies session events and usage limits. Token counts come from local logs. API cost estimates use Anthropic’s published rates."),
+    (ABOUT, HINT, Label, [228, 375, 390, 62], "Windows supplies media controls and artwork. Lyrics by LRCLIB.net. Weather by Open-Meteo.com, licensed under CC BY 4.0. Zenlid does not send diagnostics automatically."),
+    (ABOUT, SECTION, Label, section(457), "Fonts: Geist and JetBrains Mono, under the SIL Open Font License."),
 
     (0, MESSAGE, Label, [220, 584, 406, 34], "Loading settings…"),
     (0, CLOSE, Button, [12, 10, 22, 22], "Close"),
@@ -629,6 +638,7 @@ const GROUPS: &[Group] = &[
     (ALERTS, 82, 224, &[124, 156, 192]),
     (ALERTS, 248, 348, &[280, 316]),
     (ALERTS, 372, 504, &[404, 434, 470]),
+    (ALERTS, 530, 574, &[]),
     (DISPLAY, 82, 286, &[140, 198, 242]),
     (DISPLAY, 318, 454, &[352, 386, 420]),
     (DISPLAY, 484, 572, &[528]),
@@ -638,6 +648,7 @@ const GROUPS: &[Group] = &[
     (TIMER, 82, 130, &[]),
     (TIMER, 160, 368, &[200, 240, 280, 320]),
     (SHELF, 82, 218, &[130, 170]),
+    (SHELF, 248, 296, &[]),
     (PRAYER, 82, 128, &[]),
     (PRAYER, 158, 338, &[204]),
     (PRAYER, 366, 412, &[]),
@@ -649,10 +660,10 @@ const GROUPS: &[Group] = &[
     (SYSTEM, 82, 130, &[]),
     (SYSTEM, 162, 426, &[198, 234, 270, 306, 342, 378]),
     (SYSTEM, 458, 506, &[]),
-    (ABOUT, 82, 195, &[]),
+    (ABOUT, 82, 243, &[149, 193]),
     (WEATHER, 82, 170, &[130]),
     (WEATHER, 200, 330, &[248, 288]),
-    (ABOUT, 226, 397, &[]),
+    (ABOUT, 274, 445, &[]),
 ];
 const SEGMENTS: [(i32, [i32; 4]); 12] = [
     (FASTING, [388, 360, 230, 32]),
@@ -892,7 +903,7 @@ impl Form {
             let enabled = match kind {
                 Label | Value | Middle | Readout => continue,
                 Button if (FASTING..=ABOUT).contains(&id) || id == CLOSE => true,
-                Button if matches!(id, LOGS | RELEASES | GUIDE | UPDATE | TOUR) => !busy,
+                Button if matches!(id, LOGS | RELEASES | WEBSITE | GUIDE | UPDATE | TOUR) => !busy,
                 _ => !busy && writable && (id != STARTUP || startup_known),
             };
             // SAFETY: The live controls are owned by the window on this thread.
@@ -1234,6 +1245,8 @@ impl Form {
             (MASCOT, cfg.display.mascot),
             (MOODS, cfg.display.moods),
             (PRIVACY, cfg.display.privacy_dot),
+            (HUD, cfg.display.hud),
+            (CLIPS, cfg.shelf.clipboard),
             (PART, cfg.system.cpu),
             (PART + 1, cfg.system.memory),
             (PART + 2, cfg.system.gpu),
@@ -1545,6 +1558,8 @@ impl Form {
         cfg.display.mascot = self.checked(MASCOT);
         cfg.display.moods = self.checked(MOODS);
         cfg.display.privacy_dot = self.checked(PRIVACY);
+        cfg.display.hud = self.checked(HUD);
+        cfg.shelf.clipboard = self.checked(CLIPS);
         cfg.general.auto_update = self.checked(AUTO_UPDATE);
         // A value from another version has no button, and stays until another one is chosen.
         for (name, id) in Self::looks().filter(|(_, id)| self.checked(*id)) {

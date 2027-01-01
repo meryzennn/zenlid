@@ -2,21 +2,12 @@
 //! gives it back to the program that had it before.
 
 use super::*;
-use crate::dashboard::TodoAction;
-use windows::Win32::{
-    Foundation::HGLOBAL,
-    System::{
-        DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard},
-        Memory::{GlobalLock, GlobalSize, GlobalUnlock},
-    },
-    UI::Input::KeyboardAndMouse::{
-        GetKeyState, SetFocus, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_END, VK_ESCAPE,
-        VK_HOME, VK_LEFT, VK_RETURN, VK_RIGHT, VK_V,
-    },
+use crate::{clipboard::Open, dashboard::TodoAction};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, SetFocus, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_END, VK_ESCAPE, VK_HOME,
+    VK_LEFT, VK_RETURN, VK_RIGHT, VK_V,
 };
-
-/// `CF_UNICODETEXT`
-const TEXT: u32 = 13;
+use zenlid_core::clips::MAX_TEXT;
 
 impl Notch {
     pub(super) fn typing(&self) -> bool {
@@ -96,7 +87,9 @@ impl Notch {
             return self.update_live(hwnd, false);
         }
         let pasted = if key == VK_V && control {
-            clipboard(hwnd)
+            Open::new(hwnd)
+                .and_then(|c| c.text(MAX_TEXT))
+                .unwrap_or_default()
         } else {
             String::new()
         };
@@ -119,28 +112,4 @@ impl Notch {
         }
         self.update_live(hwnd, false)
     }
-}
-
-/// The text on the clipboard, or nothing.
-fn clipboard(hwnd: HWND) -> String {
-    let mut text = String::new();
-    // SAFETY: The clipboard owns the memory and keeps it until it is closed below. The text is
-    // read within the size of its block.
-    unsafe {
-        if OpenClipboard(Some(hwnd)).is_err() {
-            return text;
-        }
-        if let Ok(handle) = GetClipboardData(TEXT) {
-            let block = HGLOBAL(handle.0);
-            let start = GlobalLock(block).cast::<u16>();
-            if !start.is_null() {
-                let units = std::slice::from_raw_parts(start, GlobalSize(block) / 2);
-                let end = units.iter().position(|unit| *unit == 0);
-                text = String::from_utf16_lossy(&units[..end.unwrap_or(units.len())]);
-                let _ = GlobalUnlock(block);
-            }
-        }
-        let _ = CloseClipboard();
-    }
-    text
 }

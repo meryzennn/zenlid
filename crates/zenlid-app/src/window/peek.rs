@@ -187,6 +187,25 @@ impl Notch {
             .map_or(NotchMode::Compact, |cell| cell.borrow().compact_mode())
     }
 
+    /// Brings a hidden notch out to show the volume or Caps Lock.
+    pub(super) fn peek_hud(&self, hwnd: HWND, until: Instant) -> Result<()> {
+        let peek = self.peek.get();
+        let until = match peek {
+            Peek::Auto(notice) => notice.max(until),
+            Peek::AutoClosing(_) | Peek::Leaving(_) => until,
+            Peek::Hidden(_) if self.hidden.get() => until,
+            _ => return Ok(()),
+        };
+        if self.notices_blocked() {
+            return Ok(());
+        }
+        self.peek.set(Peek::Auto(until));
+        if self.hidden.get() {
+            self.reveal(hwnd, self.resting_mode())?;
+        }
+        Ok(())
+    }
+
     pub(super) fn peek_notice(&self, hwnd: HWND, id: u64, now: Instant) -> Result<()> {
         let peek = self.peek.get();
         if self.notices_blocked()

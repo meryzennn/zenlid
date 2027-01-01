@@ -307,7 +307,7 @@ impl Stage {
             self.fade(&leaving, 1.0, 0.0, LEAVE)?;
             // The empty page behind both keeps the controls out of sight.
             let blank = self.blank()?;
-            root.AddVisual(&blank, false, None)?;
+            root.AddVisual(&blank, false, &leaving)?;
             root.AddVisual(&entering, true, &leaving)?;
             self.composition.Commit()?;
         }
@@ -451,4 +451,10 @@ fn play(
 /// Takes the cover away. The same page lies underneath.
 pub fn uncover() {
     COVERED.take();
+}
+
+/// Lets go of the graphics. At the end of the process their driver is already gone.
+pub fn close() {
+    COVERED.take();
+    STAGE.take();
 }

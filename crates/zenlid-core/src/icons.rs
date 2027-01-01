@@ -59,10 +59,15 @@ pub enum Icon {
     Trash,
     Lock,
     Unlock,
+    /// The speaker without its waves.
+    Horn,
+    CapsLock,
+    Text,
+    Link,
 }
 
 /// Every icon, in the order of its discriminant.
-pub const ALL: [Icon; 53] = [
+pub const ALL: [Icon; 57] = [
     Icon::Agents,
     Icon::Music,
     Icon::Settings,
@@ -116,6 +121,10 @@ pub const ALL: [Icon; 53] = [
     Icon::Trash,
     Icon::Lock,
     Icon::Unlock,
+    Icon::Horn,
+    Icon::CapsLock,
+    Icon::Text,
+    Icon::Link,
 ];
 
 #[derive(Clone, Copy)]
@@ -520,6 +529,40 @@ impl Icon {
                 REPEAT,
                 &[Move(10.8, 10.8), Line(12.3, 9.8), Line(12.3, 14.4)],
             ],
+            Self::Horn => &[SPEAKER],
+            Self::CapsLock => &[&[
+                Move(12.0, 4.0),
+                Line(20.0, 12.0),
+                Line(16.0, 12.0),
+                Line(16.0, 16.0),
+                Line(8.0, 16.0),
+                Line(8.0, 12.0),
+                Line(4.0, 12.0),
+                Close,
+                Move(8.0, 20.0),
+                Line(16.0, 20.0),
+            ]],
+            Self::Text => &[&[
+                Move(5.0, 6.5),
+                Line(19.0, 6.5),
+                Move(5.0, 12.0),
+                Line(19.0, 12.0),
+                Move(5.0, 17.5),
+                Line(13.0, 17.5),
+            ]],
+            // Two halves of a chain with a bar between them.
+            Self::Link => &[&[
+                Move(10.0, 16.5),
+                Line(8.0, 16.5),
+                Arc(8.0, 7.5, 4.5, 4.5, false),
+                Line(10.0, 7.5),
+                Move(14.0, 7.5),
+                Line(16.0, 7.5),
+                Arc(16.0, 16.5, 4.5, 4.5, false),
+                Line(14.0, 16.5),
+                Move(8.5, 12.0),
+                Line(15.5, 12.0),
+            ]],
             Self::Speaker => &[
                 SPEAKER,
                 &[

@@ -3,6 +3,7 @@
 use super::{
     icons::Icon,
     live::agent,
+    shelf::SHELF,
     r#type::Anchor::{Middle, Start},
     weather::chance,
     *,
@@ -377,7 +378,7 @@ impl Renderer {
                     (Icon::Moon, 0x8ea2ff),
                     (Icon::Fasting, 0xffb454),
                     (Icon::Tasks, 0x5fd38a),
-                    (Icon::Shelf, 0xffc24b),
+                    (Icon::Shelf, SHELF),
                 ];
                 let turn = (t / 1.1) as usize;
                 let slide = ease(t % 1.1 / 0.45);

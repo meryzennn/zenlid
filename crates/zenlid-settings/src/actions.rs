@@ -46,6 +46,7 @@ pub enum Action {
     OpenLogs,
     InstallGuide,
     Releases,
+    Website,
     Check,
     Install(Release),
 }
@@ -160,6 +161,7 @@ impl Action {
                 Ok(Outcome::Installing)
             }
             Self::Releases => open(w!("https://github.com/meryzennn/zenlid/releases")),
+            Self::Website => open(w!("https://zenlid.0x5zen.dev")),
         }
     }
 }

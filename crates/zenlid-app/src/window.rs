@@ -86,7 +86,7 @@ impl HoverAction {
         match (mode, inside) {
             (_, true) if locked => None,
             // A notice may wait for minutes, and must not lock the notch.
-            (NotchMode::Notice, true) => Some(Self::Open),
+            (NotchMode::Notice | NotchMode::Hud, true) => Some(Self::Open),
             (mode, true) if mode.is_compact() => Some(Self::Open),
             (mode, false) if mode.is_panel() => Some(Self::Close),
             _ => None,
@@ -666,6 +666,8 @@ impl Notch {
             }
             return if d.notice.is_some() && d.paused.is_none() {
                 NotchMode::Notice
+            } else if d.hud_until().is_some() {
+                NotchMode::Hud
             } else {
                 d.compact_mode()
             };
@@ -731,6 +733,9 @@ impl Notch {
             self.claude_page.set(0);
         } else if !self.mode.get().is_panel() {
             self.inspect_shelf();
+        }
+        if self.mode.get().is_panel() != mode.is_panel() {
+            self.send(Command::Panel(mode.is_panel()));
         }
         if self.hidden.get() {
             self.mode.set(mode);
@@ -1718,7 +1723,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 }
             }
             // A notice can also arrive below a pointer that is already there.
-            if state.mode.get() == NotchMode::Notice
+            if matches!(state.mode.get(), NotchMode::Notice | NotchMode::Hud)
                 && !state.hidden.get()
                 && state.timer.get().is_none()
                 && state.pressed.get().is_none()
