@@ -37,7 +37,13 @@ pub enum Coverage {
 
 thread_local! {
     static RECEIVER: Cell<HWND> = const { Cell::new(HWND(ptr::null_mut())) };
+    /// A look was asked for. What changes until `listen_again` is part of the next one.
     static PENDING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Lets the next change of a window ask for a look again.
+pub fn listen_again() {
+    PENDING.set(false);
 }
 
 pub struct Watcher {
@@ -86,7 +92,6 @@ impl Watcher {
     }
 
     pub fn coverage(&self, hwnd: HWND, bounds: RECT) -> Coverage {
-        PENDING.set(false);
         monitor_coverage(hwnd, bounds)
     }
 

@@ -117,9 +117,10 @@ impl Notch {
         let page = self.page.get();
         let moods = cell.borrow().config.display.moods;
         let touring = cell.borrow().tour.is_some();
+        let waves = moods && mode == NotchMode::Notice && !cell.borrow().notice_rests();
         let moves = !self.hidden.get()
             && (moods || touring || matches!(page, Page::Weather | Page::System))
-            && (mode.is_panel() || (moods && mode == NotchMode::Notice));
+            && (mode.is_panel() || waves);
         cell.borrow_mut()
             .play(Instant::now(), moves.then_some(page));
         if !self.hidden.get() {

@@ -256,11 +256,11 @@ pub fn local_day(now: i64, date_at: impl Fn(i64) -> Option<(u16, u16, u16)>) -> 
     ))
 }
 
-fn handle(file: &impl AsRawHandle) -> HANDLE {
+pub fn handle(file: &impl AsRawHandle) -> HANDLE {
     HANDLE(file.as_raw_handle())
 }
 
-fn event(manual: bool) -> io::Result<OwnedHandle> {
+pub fn event(manual: bool) -> io::Result<OwnedHandle> {
     // SAFETY: An unnamed event with default security, returned to a single owner.
     let event = unsafe { CreateEventW(None, manual, false, None)? };
     // SAFETY: CreateEventW succeeded; OwnedHandle closes the handle exactly once.

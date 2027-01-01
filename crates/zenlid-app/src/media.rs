@@ -62,7 +62,6 @@ pub struct MediaSnapshot {
     pub album: String,
     pub playing: bool,
     pub sources: usize,
-    pub peak: f32,
     pub artwork: Option<Arc<Artwork>>,
     pub duration: Option<f64>,
     pub volume: Option<f32>,
@@ -237,6 +236,7 @@ struct Worker {
     /// Take the position as it is, such as after sleep.
     resync: bool,
     probe_at: Instant,
+    scan_at: Instant,
     /// A command was sent, so look more often until its effect is visible.
     hurry: Instant,
     sources: Sources,
@@ -336,6 +336,7 @@ impl Worker {
             again: false,
             resync: false,
             probe_at: Instant::now(),
+            scan_at: Instant::now(),
             hurry: Instant::now(),
             sources: Sources::default(),
             selected: 0,
@@ -370,15 +371,13 @@ impl Worker {
         publish: impl Fn(MediaSnapshot),
     ) {
         let mut last: Option<MediaSnapshot> = None;
-        let mut scan = Instant::now();
-        let mut sample = scan;
         loop {
             let now = Instant::now();
-            if self.visible && now >= scan {
+            if self.visible && now >= self.scan_at {
                 self.scan();
-                scan = Instant::now() + Duration::from_secs(1);
+                self.scan_at = Instant::now() + self.scan_pause();
             }
-            if self.visible && now >= self.probe_at {
+            if self.visible && self.access.is_none() && now >= self.probe_at {
                 self.probe();
             }
             if self.retry.is_some_and(|at| at <= now) {
@@ -390,41 +389,15 @@ impl Worker {
                 self.settle();
                 self.levels();
             }
-            let meter = self.visible && self.sources.streams.iter().any(|s| s.active);
-            if meter && sample <= now {
-                for stream in &mut self.sources.streams {
-                    stream.sample();
-                }
-                if self.selected == 0 {
-                    self.choose();
-                } else {
-                    self.levels();
-                }
-                sample = Instant::now() + Duration::from_millis(80);
-            }
-            if self.visible {
-                // Most meter updates only change one float, not the title or artist.
-                let peak_changed = last.as_mut().is_some_and(|old| {
-                    let changed = old.peak != self.state.peak;
-                    old.peak = self.state.peak;
-                    changed
-                });
-                let changed = last.as_ref() != Some(&self.state);
-                if changed {
-                    last = Some(self.state.clone());
-                }
-                if changed || peak_changed {
-                    publish(self.state.clone());
-                }
+            if self.visible && last.as_ref() != Some(&self.state) {
+                last = Some(self.state.clone());
+                publish(self.state.clone());
             }
             let mut deadline = if self.visible {
-                scan.min(self.probe_at)
+                self.next_look()
             } else {
                 now + Duration::from_secs(3600)
             };
-            if meter {
-                deadline = deadline.min(sample);
-            }
             for at in self.retry.into_iter().chain(self.rested()) {
                 deadline = deadline.min(at);
             }
@@ -484,6 +457,24 @@ impl Worker {
                 _ => {} // Completion of a canceled or superseded request.
             }
         }
+    }
+
+    /// When to look again without an event. An answer that is on its way is one, and `scan`
+    /// gives up on an answer that never comes.
+    fn next_look(&self) -> Instant {
+        if self.access.is_some() {
+            self.scan_at
+        } else {
+            self.scan_at.min(self.probe_at)
+        }
+    }
+
+    /// Players report themselves. Without one, only a program that Windows does not know as a
+    /// player can start to sound, and that can wait.
+    fn scan_pause(&self) -> Duration {
+        let quiet =
+            self.sources.players.is_empty() && !self.sources.streams.iter().any(|s| s.active);
+        Duration::from_secs(if quiet { 5 } else { 1 })
     }
 
     fn scan(&mut self) {
@@ -564,6 +555,8 @@ impl Worker {
         } else if self.catalog.is_none() {
             self.catalog = Some(Catalog::new(manager, &self.tx));
         }
+        // The volume of a new player comes with the next scan.
+        self.scan_at = self.scan_at.min(Instant::now() + self.scan_pause());
         self.choose();
         let resync = std::mem::take(&mut self.resync);
         self.playback(resync);
@@ -705,7 +698,6 @@ impl Worker {
     fn levels(&mut self) {
         let stream = self.sources.stream(self.selected);
         self.binding = stream.map(|s| s.key);
-        self.state.peak = stream.map_or(0.0, |s| s.peak);
         // What is heard comes first when an app has several streams.
         let levels = self
             .sources
@@ -998,6 +990,18 @@ fn text(value: Result<windows::core::HSTRING>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_late_answer_does_not_keep_the_worker_busy() {
+        let (tx, _rx) = mpsc::channel();
+        let mut worker = Worker::new(tx, vec![], true);
+        let now = Instant::now();
+        worker.scan_at = now + worker.scan_pause();
+        worker.probe_at = now;
+        assert_eq!(worker.next_look(), now);
+        worker.access = Some((1, Pending::new(|| Ok(()))));
+        assert_eq!(worker.next_look(), now + Duration::from_secs(5));
+    }
 
     #[test]
     fn repeated_cover_waits_for_one_reread_then_accepts_same_album() {

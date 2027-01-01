@@ -57,7 +57,7 @@ use crate::{
         over_audio_button, over_demo_panel_rows, over_demo_rows, over_notice_banner,
         panel_footer_top,
     },
-    visibility::{Coverage, REFRESH_VISIBILITY, Watcher, display_off},
+    visibility::{self, Coverage, REFRESH_VISIBILITY, Watcher, display_off},
 };
 
 const CLOCK_TIMER: usize = usize::MAX;
@@ -1594,10 +1594,11 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
 
     let outcome = match message {
         REFRESH_VISIBILITY => {
-            // Activation can arrive before the foreground app finishes sizing its window.
+            // Activation can arrive before the foreground app finishes sizing its window. Until
+            // the recheck, a window that is dragged along does not ask for a look at each step.
             // SAFETY: This one-shot recheck posts only to the live notch HWND.
-            unsafe {
-                let _ = SetTimer(Some(hwnd), VISIBILITY_TIMER, VISIBILITY_SETTLE_MS, None);
+            if unsafe { SetTimer(Some(hwnd), VISIBILITY_TIMER, VISIBILITY_SETTLE_MS, None) } == 0 {
+                visibility::listen_again();
             }
             state.update_visibility(hwnd)
         }
@@ -1776,6 +1777,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             unsafe {
                 let _ = KillTimer(Some(hwnd), VISIBILITY_TIMER);
             }
+            visibility::listen_again();
             state.update_visibility(hwnd)
         }
         WM_TIMER if w.0 == RENDER_TIMER => {

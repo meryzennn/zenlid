@@ -120,6 +120,8 @@ section!(Display {
     clock: bool = true,
     show_music: bool = true,
     show_agents: bool = true,
+    /// Marks that a program uses the microphone or the camera.
+    privacy_dot: bool = true,
     /// How the time is drawn: one of `CLOCKS`.
     clock_style: String = "mono".into(),
     /// `auto` follows Windows. `12` and `24` do not.

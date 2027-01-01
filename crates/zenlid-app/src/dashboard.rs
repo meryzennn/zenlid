@@ -6,6 +6,7 @@ use crate::{
     quota::{QuotaCommand, QuotaUpdate},
     render::{Mood, Page, STOPS, tour_label},
     runtime::{Change, Command, Diagnostics, Runtime, unix_ms, unix_now},
+    sensors::InUse,
     transcripts::UsageSnapshot,
     weather::Report,
 };
@@ -19,7 +20,7 @@ use std::{
 };
 use zenlid_core::{
     CARD_TRANSITION_MS, ClaudeRow, ClaudeSessions, ClaudeSnapshot, ClaudeStatus, LimitAlertKind,
-    LimitWindow, Meter, Moment, NotchMode, Notice, NoticeQueue, SessionNotice,
+    LimitWindow, Meter, Moment, NOTICE_LIFETIME, NotchMode, Notice, NoticeQueue, SessionNotice,
     accounts::{Tokens, provider_host, same_account},
     agents::{Host, Links},
     card_frame,
@@ -518,12 +519,16 @@ pub struct Dashboard {
     pub hover: Option<usize>,
     pub notice: Option<Notice>,
     pub banner_id: u64,
+    /// When the mascot in the notice stops to move.
+    notice_tick: Option<Instant>,
     leaving_banner: Option<Notice>,
     pub usage: UsageSnapshot,
     pub limits: QuotaUpdate,
     /// Limits of the other agents.
     pub accounts: Vec<Gauges>,
     pub audio: MediaSnapshot,
+    /// Whether a program uses the microphone or the camera.
+    pub sensors: InUse,
     pub seek: Option<f64>,
     pub volume_drag: Option<(u64, f32)>,
     pub track: Option<Track>,
@@ -973,6 +978,11 @@ impl Dashboard {
     pub fn end_tour(&mut self) {
         self.tour = None;
         self.send(Command::Toured);
+    }
+    /// A request can wait for hours, but the mascot in it only waves as long as other notices
+    /// stay.
+    pub fn notice_rests(&self) -> bool {
+        self.notice_tick.is_none()
     }
     /// Seconds since the page opened. A still picture shows a moment in the middle.
     pub fn scene(&self, now: Instant) -> f32 {
@@ -1630,7 +1640,11 @@ impl Dashboard {
             self.fx.line = None;
             return;
         }
-        let closed = closed && self.config.audio.lyrics_closed && self.audio.playing;
+        let closed = closed
+            && self.config.audio.lyrics_closed
+            && self.audio.playing
+            && self.paused.is_none()
+            && self.left() == Some(Page::Music);
         let Words::Found(Lyrics::Synced(lines)) = &self.words else {
             return;
         };
@@ -1651,7 +1665,7 @@ impl Dashboard {
         let singing = self
             .line
             .is_some_and(|i| !lines[i].text.is_empty() && at < lines[i].end());
-        if singing && self.fx.enabled && self.audio.playing {
+        if singing && self.fx.enabled && !self.saving && self.audio.playing {
             let frame = now + SWEEP;
             self.line_tick = Some(self.line_tick.map_or(frame, |tick| tick.min(frame)));
         }
@@ -1669,7 +1683,7 @@ impl Dashboard {
         };
         let line = lines.get(self.line?)?;
         let text = line.text.get(shown.clone())?;
-        if !self.fx.enabled {
+        if !self.fx.enabled || self.saving {
             return Some((text, text.len(), text.len(), 1.0));
         }
         let at = self.audio.position(now) - f64::from(self.lyric_offset_ms()) / 1000.0;
@@ -2072,8 +2086,6 @@ impl Dashboard {
                 Change::Welcome => self.tour = Some((0, Instant::now())),
                 Change::Usage(u) if self.links.claude => self.usage = u,
                 Change::Audio(m) if self.config.audio.enabled => {
-                    // Loudness alone changes many times a second and is not drawn.
-                    self.audio.peak = m.peak;
                     if self.audio == m {
                         continue;
                     }
@@ -2111,6 +2123,7 @@ impl Dashboard {
                     self.system.push(sample);
                     self.sampled = Some(Instant::now());
                 }
+                Change::Sensors(used) => self.sensors = used,
                 // An answer for an earlier place can still arrive.
                 Change::Weather(source, report) if self.config.weather.source() == Some(source) => {
                     self.outlook = match report {
@@ -2186,6 +2199,9 @@ impl Dashboard {
         if self.paused.is_some_and(|at| now >= at) {
             self.paused = None;
         }
+        if self.notice_tick.is_some_and(|at| now >= at) {
+            self.notice_tick = None;
+        }
         if self.heartbeat.is_some_and(|at| now >= at) {
             for row in &self.rows {
                 let id = self
@@ -2252,6 +2268,7 @@ impl Dashboard {
                 self.leaving_banner = None;
             }
             self.banner_id += 1;
+            self.notice_tick = current.is_some().then(|| now + NOTICE_LIFETIME);
             self.notice = current;
         }
         if self.banner() != banner {
@@ -2308,6 +2325,7 @@ impl Dashboard {
     pub fn deadline(&self, hover: bool) -> Option<Instant> {
         [
             self.paused,
+            self.notice_tick,
             self.timer_tick,
             self.prayer_tick,
             self.line_tick,
@@ -2897,6 +2915,19 @@ mod tests {
         hook(&mut d, now + Duration::from_secs(6), "PostToolUse", "b");
         assert!(d.notice.is_none());
         assert_eq!(d.front, Some(1));
+    }
+
+    #[test]
+    fn the_mascot_rests_while_a_request_keeps_waiting() {
+        let now = Instant::now();
+        let mut d = Dashboard::default();
+        hook(&mut d, now, "PermissionRequest", "a");
+        assert!(d.notice.is_some() && !d.notice_rests());
+        let later = now + NOTICE_LIFETIME;
+        assert!(d.deadline(true).is_some_and(|at| at <= later));
+        d.update(later, NotchMode::Notice, false, true);
+        assert!(d.notice.is_some() && d.notice_rests());
+        assert!(d.deadline(true).is_none_or(|at| at > later));
     }
 
     #[test]
@@ -3795,6 +3826,21 @@ mod tests {
         d.audio.playing = true;
         d.follow(now, false, true);
         assert_eq!(d.sung, Some(0..3));
+        // Words that nobody sees ask for no frames.
+        d.config.display.show_music = false;
+        d.follow(now, false, true);
+        assert!(d.sung.is_none() && d.line_tick.is_none());
+        d.config.display.show_music = true;
+        d.paused = Some(now + PATIENCE);
+        d.follow(now, false, true);
+        assert!(d.sung.is_none() && d.line_tick.is_none());
+        d.paused = None;
+        // Saving power lights up the whole line at once.
+        d.fx.enabled = true;
+        d.saving = true;
+        d.follow(now, false, true);
+        assert!(d.sweep(0..3, now) == Some(("one", 3, 3, 1.0)));
+        (d.fx.enabled, d.saving) = (false, false);
 
         // A temporary timeline loss neither blanks the panel nor pretends to play or seek.
         d.audio.can_seek = true;
