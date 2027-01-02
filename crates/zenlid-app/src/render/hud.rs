@@ -23,12 +23,27 @@ impl Renderer {
         let t = d.fx.hud(v.now);
         let [level, mute] = hud.loudness(t);
         match hud.level {
-            Level::Volume(..) => self.volume(level, mute),
+            Level::Volume(..) => self.volume(d, level, mute),
+            Level::Shot(saved) => self.shot_hud(saved, t),
             Level::CapsLock(on) => self.caps_lock(on, level, t),
         }
     }
 
-    fn volume(&self, level: f32, mute: f32) {
+    /// The camera flashes once.
+    fn shot_hud(&self, saved: bool, t: f32) {
+        let flash = (PI * t.min(1.0)).sin();
+        let (ink, text) = if saved {
+            (ON, "Screenshot saved")
+        } else {
+            (WARN, "Screenshot not saved")
+        };
+        let size = 21.0 * (1.0 + 0.16 * flash);
+        self.icon(Icon::Camera, [34.0, MIDDLE], size, self.ink(ink), 1.0);
+        let style = (14.0, 650, WHITE);
+        self.write([58.0, MIDDLE + 4.9], 216.0, text, style, Start);
+    }
+
+    fn volume(&self, d: &Dashboard, level: f32, mute: f32) {
         let size = 22.0;
         let ink = self.ink(WHITE);
         let at = |x: f32, y: f32| {
@@ -63,7 +78,7 @@ impl Renderer {
         let (text, ink) = if mute > 0.5 {
             ("Muted".into(), MUTED)
         } else {
-            (format!("{}%", (level * 100.0).round()), WHITE)
+            (d.config.sound.number(level), WHITE)
         };
         self.write([266.0, MIDDLE + 4.7], 50.0, &text, (13.0, 650, ink), End);
     }

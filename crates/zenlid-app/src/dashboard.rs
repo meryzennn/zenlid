@@ -1,9 +1,11 @@
 use crate::{
     accounts::Gauges,
+    capture::{Shot, What},
     clock,
     files::{Inspect, Look},
     hud::{Level, Loudness},
     media::{MediaCommand, MediaSnapshot},
+    mixer::{Channel, Mix, Set},
     quota::{QuotaCommand, QuotaUpdate},
     render::{Mood, Page, STOPS, tour_label},
     runtime::{Change, Command, Diagnostics, Runtime, unix_ms, unix_now},
@@ -74,7 +76,41 @@ pub enum Action {
     Span(Span),
     Tour(Tour),
     Todo(TodoAction),
+    Mix(MixAction),
+    /// Take a screenshot.
+    Shot(What),
+    /// Show the last screenshot in its folder.
+    ShowShot,
 }
+/// What the pointer does to a volume on the Sound page.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum MixAction {
+    Level(Channel),
+    Mute(Channel),
+}
+/// The card with the volume of the PC, and its slider.
+pub const MIX_CARD: [f32; 4] = [19.0, 49.0, 521.0, 109.0];
+pub const MIX_TRACK: Range<f32> = 72.0..506.0;
+pub const MIX_LINE: f32 = 90.0;
+const MIX_TOP: f32 = 117.0;
+const MIX_ROW: f32 = 38.0;
+pub const MIX_ROWS: usize = 5;
+/// The slider of an app. Its name is to the left.
+pub const APP_TRACK: Range<f32> = 176.0..412.0;
+/// How far one step of the wheel goes, as on the speaker of the taskbar.
+const MIX_STEP: f32 = 0.02;
+/// Bounds of a row below the card.
+pub fn mix_row(index: usize) -> [f32; 4] {
+    let top = MIX_TOP + MIX_ROW * index as f32;
+    [19.0, top, 521.0, top + MIX_ROW - 3.0]
+}
+/// The buttons of the Screenshots page.
+pub const SHOTS: [(What, [f32; 4]); 3] = [
+    (What::Screen, [19.0, 51.0, 181.0, 143.0]),
+    (What::Area, [189.0, 51.0, 351.0, 143.0]),
+    (What::All, [359.0, 51.0, 521.0, 143.0]),
+];
+pub const SHOW_SHOT: [f32; 4] = [412.0, 154.0, 521.0, 182.0];
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum TodoAction {
     /// Click into the line for a new task.
@@ -654,6 +690,16 @@ pub struct Dashboard {
     /// When the last reading arrived.
     sampled: Option<Instant>,
     watching: bool,
+    /// The volumes, once they were read.
+    pub mix: Option<Mix>,
+    mixing: bool,
+    pub mix_offset: usize,
+    /// The slider that is held and where it is.
+    pub mix_drag: Option<(Channel, f32)>,
+    /// A screenshot is on its way.
+    pub capturing: bool,
+    /// The file of the last screenshot, or why there is none.
+    pub shot: Option<Result<String, String>>,
     pub weather: Option<Forecast>,
     pub outlook: Outlook,
     /// The installer of a new version, until there is a quiet moment for it.
@@ -714,6 +760,7 @@ impl Hud {
         let goal = match self.level {
             Level::Volume(_, new) => new.parts(),
             Level::CapsLock(on) => [f32::from(u8::from(on)), 0.0],
+            Level::Shot(_) => [1.0, 0.0],
         };
         let t = 1.0 - (1.0 - t).powi(3);
         [0, 1].map(|i| self.from[i] + (goal[i] - self.from[i]) * t)
@@ -802,6 +849,8 @@ impl Dashboard {
             Page::Weather => self.config.weather.enabled,
             Page::Prayer => self.config.prayer.enabled,
             Page::Tasks => self.config.tasks.enabled,
+            Page::Sound => self.config.sound.enabled,
+            Page::Capture => self.config.capture.enabled,
         };
         on && !self.config.tabs.hidden.iter().any(|s| s == page.id())
     }
@@ -816,6 +865,8 @@ impl Dashboard {
             Page::Weather,
             Page::Prayer,
             Page::Tasks,
+            Page::Sound,
+            Page::Capture,
         ];
         pages.sort_by_key(|p| {
             order
@@ -1103,6 +1154,151 @@ impl Dashboard {
             self.send(Command::Watch(on));
         }
     }
+    /// The volumes are only read while their page is visible.
+    pub fn listen(&mut self, on: bool) {
+        if self.mixing != on {
+            self.mixing = on;
+            self.send(Command::Mix(on));
+        }
+    }
+    pub fn device(&self) -> Option<&crate::mixer::Device> {
+        self.mix.as_ref()?.device.as_ref()
+    }
+    pub fn apps(&self) -> &[crate::mixer::App] {
+        self.mix.as_ref().map_or(&[], |mix| &mix.apps)
+    }
+    /// The level and the mute of a row. A slider that is held does not wait for Windows.
+    pub fn loudness(&self, channel: Channel) -> Option<(f32, bool)> {
+        let (level, muted) = match channel {
+            Channel::Device(key) => {
+                let device = self.device().filter(|device| device.key == key)?;
+                (device.level, device.muted)
+            }
+            Channel::App(key) => {
+                let app = self.apps().iter().find(|app| app.key == key)?;
+                (app.level, app.muted)
+            }
+        };
+        let held = self.mix_drag.filter(|(held, _)| *held == channel);
+        Some((held.map_or(level, |(_, level)| level), muted))
+    }
+    fn set_loudness(&mut self, channel: Channel, level: Option<f32>, muted: Option<bool>) {
+        // The page shows it at once. The next reading tells what Windows made of it.
+        if let Some(mix) = &mut self.mix {
+            let device = mix.device.iter_mut().map(|device| {
+                let own = Channel::Device(device.key);
+                (own, &mut device.level, &mut device.muted)
+            });
+            let apps = mix.apps.iter_mut().map(|app| {
+                let own = Channel::App(app.key);
+                (own, &mut app.level, &mut app.muted)
+            });
+            for (_, old, was) in device.chain(apps).filter(|row| row.0 == channel) {
+                *old = level.unwrap_or(*old);
+                *was = muted.unwrap_or(*was);
+            }
+        }
+        self.send(Command::SetVolume(Set {
+            channel,
+            level,
+            muted,
+        }));
+    }
+    pub fn mix_control(&mut self, action: MixAction) {
+        if let MixAction::Mute(channel) = action
+            && let Some((_, muted)) = self.loudness(channel)
+        {
+            self.set_loudness(channel, None, Some(!muted));
+        }
+    }
+    /// Moves the slider that is held to the pointer. Moving a muted one makes it heard again.
+    pub fn mix_to(&mut self, channel: Channel, x: f32) {
+        let Some((before, muted)) = self.loudness(channel) else {
+            return;
+        };
+        let track = match channel {
+            Channel::Device(_) => MIX_TRACK,
+            Channel::App(_) => APP_TRACK,
+        };
+        let level = ((x - track.start) / (track.end - track.start)).clamp(0.0, 1.0);
+        // Whole percents, as Windows shows them.
+        let level = (level * 100.0).round() / 100.0;
+        self.mix_drag = Some((channel, level));
+        if level != before {
+            self.set_loudness(channel, Some(level), muted.then_some(false));
+        }
+    }
+    /// The row at a place of the page, and whether that is its name.
+    fn mix_at(&self, x: f32, y: f32) -> Option<(Channel, bool)> {
+        let [left, top, right, bottom] = MIX_CARD;
+        if !(left..right).contains(&x) {
+            return None;
+        }
+        if (top..bottom).contains(&y) {
+            return self.device().map(|d| (Channel::Device(d.key), false));
+        }
+        let row = (0..MIX_ROWS).find(|row| {
+            let [_, top, _, bottom] = mix_row(*row);
+            (top..bottom).contains(&y)
+        })?;
+        let app = self.apps().get(self.mix_offset + row)?;
+        Some((Channel::App(app.key), x < APP_TRACK.start - 8.0))
+    }
+    fn mix_target(&self, x: f32, y: f32) -> Option<MixAction> {
+        let (channel, _) = self.mix_at(x, y)?;
+        let (mute, track) = match channel {
+            Channel::Device(_) => (x < 62.0, MIX_TRACK),
+            Channel::App(_) => (x >= 476.0, APP_TRACK),
+        };
+        let over = (track.start - 8.0..track.end + 8.0).contains(&x);
+        // The name of the device stands above its slider.
+        let line = matches!(channel, Channel::App(_)) || y >= MIX_LINE - 12.0;
+        if mute {
+            Some(MixAction::Mute(channel))
+        } else {
+            (over && line).then_some(MixAction::Level(channel))
+        }
+    }
+    /// Whether the wheel does something at this place of the Sound page.
+    pub fn mix_wheels(&self, page: Page, x: f32, y: f32) -> bool {
+        page == Page::Sound && self.mix_at(x, y - self.top()).is_some()
+    }
+    /// Turns the row below the pointer up or down, or scrolls while the pointer is on a name.
+    pub fn mix_wheel(&mut self, x: f32, y: f32, steps: i32) {
+        let Some((channel, name)) = self.mix_at(x, y - self.top()) else {
+            return;
+        };
+        if name && self.apps().len() > MIX_ROWS {
+            return self.mix_scroll(steps);
+        }
+        if let Some((level, muted)) = self.loudness(channel) {
+            let next = (level - MIX_STEP * steps as f32).clamp(0.0, 1.0);
+            let heard = muted && next > level;
+            self.set_loudness(channel, Some(next), heard.then_some(false));
+        }
+    }
+    fn mix_scroll(&mut self, steps: i32) {
+        let last = self.apps().len().saturating_sub(MIX_ROWS);
+        let next = self.mix_offset.saturating_add_signed(steps as isize);
+        self.mix_offset = next.min(last);
+    }
+    /// Asks for a screenshot, unless one is on its way.
+    pub fn capture(&mut self, what: What) {
+        if !self.capturing {
+            self.capturing = true;
+            self.send(Command::Capture(what));
+        }
+    }
+    fn captured(&mut self, shot: Shot, now: Instant) {
+        self.capturing = false;
+        let result = match shot {
+            Shot::Cancelled => return,
+            Shot::Saved(path) => Ok(path),
+            Shot::Failed(reason) => Err(reason),
+        };
+        self.show_hud(Level::Shot(result.is_ok()), now);
+        self.shot = Some(result);
+    }
     fn shelf_changed(&mut self) {
         let shelf = &self.shelf;
         self.looks.retain(|id, _| shelf.get(*id).is_some());
@@ -1124,14 +1320,22 @@ impl Dashboard {
             ) => hud.loudness(self.fx.hud(now)),
             (Level::Volume(old, _), _) => old.parts(),
             (Level::CapsLock(on), _) => [f32::from(u8::from(!on)), 0.0],
+            (Level::Shot(_), _) => [0.0, 0.0],
+        };
+        // Its words take longer to read than a number.
+        let stay = if matches!(level, Level::Shot(_)) {
+            2 * HUD
+        } else {
+            HUD
         };
         self.fx.hud = self.fx.begin(now);
         self.hud = Some(Hud {
             level,
             from,
-            until: now + HUD,
+            until: now + stay,
         });
     }
+
     /// Until when it stays, while there is something to show.
     pub fn hud_until(&self) -> Option<Instant> {
         self.hud
@@ -1413,6 +1617,7 @@ impl Dashboard {
     fn quiet(&self) -> bool {
         self.paused.is_some()
             || !(self.notice.is_some()
+                || self.capturing
                 || self.snapshot.waiting != 0
                 || (self.page_enabled(Page::Music) && self.audio.playing)
                 || (self.page_enabled(Page::Timer) && self.timer.running())
@@ -1481,6 +1686,12 @@ impl Dashboard {
             Page::Shelf if self.copies.shown && !self.copies.list.items().is_empty() => 326.0,
             Page::Timer | Page::Shelf | Page::Weather => 262.0,
             Page::Prayer => 344.0,
+            Page::Capture => 250.0,
+            Page::Sound if self.device().is_none() && self.apps().is_empty() => 234.0,
+            Page::Sound => {
+                let rows = self.apps().len().clamp(1, MIX_ROWS);
+                mix_row(rows - 1)[3] + 59.0
+            }
             Page::Tasks => 332.0,
             Page::System => self.system_height(),
             Page::Music if self.audio.app.is_empty() => 234.0,
@@ -2246,6 +2457,11 @@ impl Dashboard {
                     self.look_up();
                     self.project(Instant::now());
                 }
+                Change::Mix(mix) => {
+                    self.mix = Some(mix);
+                    self.mix_scroll(0);
+                }
+                Change::Shot(shot) => self.captured(shot, Instant::now()),
                 Change::Hook(LiveEvent::Hook(bytes), at) if self.links.any() => {
                     let prior = self
                         .rows
@@ -2844,6 +3060,14 @@ impl Dashboard {
             } else {
                 ShelfAction::Item(id)
             }));
+        } else if page == Page::Sound {
+            return self.mix_target(x, y).map(Action::Mix);
+        } else if page == Page::Capture {
+            if within(SHOW_SHOT, y) && matches!(self.shot, Some(Ok(_))) {
+                return Some(Action::ShowShot);
+            }
+            let shot = SHOTS.into_iter().find(|(_, at)| within(*at, y))?;
+            return (!self.capturing).then_some(Action::Shot(shot.0));
         } else if page == Page::Timer {
             return self
                 .timer_buttons()
@@ -3779,6 +4003,110 @@ mod tests {
         }
         assert!(at(&d, 180.0, 77.0).is_none());
         assert!(at(&d, 60.0, 99.0).is_none());
+    }
+
+    fn mixed(apps: &[(u64, f32)]) -> Mix {
+        Mix {
+            device: Some(crate::mixer::Device {
+                key: 1,
+                name: "Speakers".into(),
+                level: 0.5,
+                muted: false,
+            }),
+            apps: apps
+                .iter()
+                .map(|(key, level)| crate::mixer::App {
+                    key: *key,
+                    name: format!("App {key}"),
+                    level: *level,
+                    muted: true,
+                    icon: None,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn the_sound_page_sets_what_is_under_the_pointer() {
+        let mut d = Dashboard::default();
+        d.config.sound.enabled = true;
+        assert!(
+            d.target(d.panel(Page::Sound), Page::Sound, 100.0, 90.0)
+                .is_none()
+        );
+        d.mix = Some(mixed(&[(7, 0.2), (8, 0.4)]));
+        let at = |d: &Dashboard, x, y| match d.target(d.panel(Page::Sound), Page::Sound, x, y) {
+            Some(Action::Mix(action)) => Some(action),
+            _ => None,
+        };
+        let (pc, app) = (Channel::Device(1), Channel::App(8));
+        let row = mix_row(1)[1] + 10.0;
+        assert!(at(&d, 40.0, 80.0) == Some(MixAction::Mute(pc)));
+        assert!(at(&d, 300.0, MIX_LINE) == Some(MixAction::Level(pc)));
+        assert!(at(&d, 300.0, 60.0).is_none() && at(&d, 100.0, row).is_none());
+        assert!(at(&d, 300.0, row) == Some(MixAction::Level(app)));
+        assert!(at(&d, 495.0, row) == Some(MixAction::Mute(app)));
+        assert!(at(&d, 300.0, mix_row(2)[1] + 10.0).is_none());
+        // Both ends are reached, and moving the slider makes the app heard.
+        d.mix_to(app, APP_TRACK.end + 50.0);
+        assert_eq!(d.loudness(app), Some((1.0, false)));
+        d.mix_to(app, APP_TRACK.start - 50.0);
+        assert_eq!(d.loudness(app), Some((0.0, false)));
+        // A reading that is a little late does not pull the slider back.
+        d.mix = Some(mixed(&[(8, 0.4), (9, 0.1)]));
+        assert_eq!(d.loudness(app), Some((0.0, true)));
+        d.mix_drag = None;
+        assert_eq!(d.loudness(app), Some((0.4, true)));
+        d.mix_control(MixAction::Mute(app));
+        assert_eq!(d.loudness(app), Some((0.4, false)));
+        // The device went away while its slider was held.
+        d.mix = Some(Mix::default());
+        d.mix_to(pc, 200.0);
+        assert!(d.loudness(pc).is_none() && d.mix_drag.is_none());
+    }
+
+    #[test]
+    fn the_wheel_turns_a_row_or_scrolls_over_the_names() {
+        let mut d = Dashboard::default();
+        d.config.sound.enabled = true;
+        let apps: Vec<_> = (10..17).map(|key| (key, 0.5)).collect();
+        d.mix = Some(mixed(&apps));
+        let row = mix_row(0)[1] + 10.0;
+        d.mix_wheel(300.0, row, -1);
+        let (level, muted) = d.loudness(Channel::App(10)).unwrap();
+        assert!((level - 0.52).abs() < 1e-4 && !muted);
+        d.mix_wheel(300.0, 60.0, 1);
+        assert!((d.loudness(Channel::Device(1)).unwrap().0 - 0.48).abs() < 1e-4);
+        d.mix_wheel(100.0, row, 9);
+        assert_eq!(d.mix_offset, 2);
+        assert!(d.mix_wheels(Page::Sound, 100.0, row) && !d.mix_wheels(Page::Music, 100.0, row));
+        // A page that got shorter shows its rows again.
+        d.mix = Some(mixed(&apps[..3]));
+        d.mix_scroll(0);
+        assert_eq!(d.mix_offset, 0);
+        let NotchMode::Panel(height) = d.panel(Page::Sound) else {
+            panic!("the page has a height of its own");
+        };
+        assert!(f32::from(height) - 50.0 >= mix_row(2)[3]);
+    }
+
+    #[test]
+    fn one_screenshot_is_taken_at_a_time_and_only_a_saved_one_can_be_shown() {
+        let (mut d, now) = (Dashboard::default(), Instant::now());
+        d.config.capture.enabled = true;
+        let at = |d: &Dashboard, x, y| d.target(d.panel(Page::Capture), Page::Capture, x, y);
+        assert!(at(&d, 100.0, 100.0) == Some(Action::Shot(What::Screen)));
+        assert!(at(&d, 270.0, 100.0) == Some(Action::Shot(What::Area)));
+        assert!(at(&d, 440.0, 100.0) == Some(Action::Shot(What::All)));
+        assert!(at(&d, 460.0, 168.0).is_none());
+        d.capture(What::Area);
+        assert!(at(&d, 100.0, 100.0).is_none() && !d.quiet());
+        d.captured(Shot::Cancelled, now);
+        assert!(at(&d, 100.0, 100.0).is_some() && d.shot.is_none() && d.hud.is_none());
+        d.captured(Shot::Failed("The disk is full".into()), now);
+        assert!(at(&d, 460.0, 168.0).is_none() && d.hud.is_some());
+        d.captured(Shot::Saved(r"C:\a.png".into()), now);
+        assert!(at(&d, 460.0, 168.0) == Some(Action::ShowShot));
     }
 
     #[test]

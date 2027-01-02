@@ -18,7 +18,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::{Interface, PWSTR, Result};
 
-pub(super) struct Stream {
+pub(crate) struct Stream {
     pub key: u64,
     pub id: String,
     pub path: PathBuf,
@@ -125,7 +125,7 @@ fn stem(value: &str) -> &str {
 }
 
 /// The name to show for an app that may only be known by its file.
-pub(super) fn label(app: &str) -> String {
+pub(crate) fn label(app: &str) -> String {
     let mut name = stem(app.rsplit(['\\', '/']).next().unwrap_or(app)).to_owned();
     if let Some(first) = name.get_mut(..1) {
         first.make_ascii_uppercase();
@@ -199,7 +199,7 @@ fn identify(control: &IAudioSessionControl2) -> Result<Option<Stream>> {
     }))
 }
 
-pub(super) fn enumerate(
+pub(crate) fn enumerate(
     ignored: &[String],
     is_media: impl Fn(&Stream) -> bool,
 ) -> Result<Vec<Stream>> {

@@ -214,7 +214,11 @@ impl Renderer {
             (Look::Plain, _) => None,
         };
         let ink = if let Some((fill, ink)) = filled {
-            self.fill_card(bounds, radius, fill, 1.0);
+            if self.contrast.is_some() {
+                self.fill_card(bounds, radius, fill, 1.0);
+            } else {
+                self.card(bounds, radius, fill);
+            }
             ink
         } else {
             self.card(bounds, radius, CARD);

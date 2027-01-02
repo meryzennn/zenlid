@@ -226,7 +226,18 @@ unsafe extern "system" fn window_event(
     }
 }
 
-/// Focus on the desktop can land on a captionless `WorkerW` spanning every monitor.
+/// The start of the class of the window that chooses a part of the screen.
+const PICKER: [u16; 11] = {
+    let (name, mut wide, mut at) = (b"Zenlid.Pick", [0; 11], 0);
+    while at < wide.len() {
+        wide[at] = name[at] as u16;
+        at += 1;
+    }
+    wide
+};
+
+/// Focus on the desktop can land on a captionless `WorkerW` spanning every monitor. Choosing a
+/// part of the screen covers all of it as well, but not for long.
 fn is_desktop_worker(window: HWND) -> bool {
     let mut class = [0u16; 16];
     // SAFETY: Windows writes at most the buffer length and tolerates a dead HWND.
@@ -235,6 +246,7 @@ fn is_desktop_worker(window: HWND) -> bool {
         .iter()
         .copied()
         .eq("WorkerW".encode_utf16())
+        || class.starts_with(&PICKER)
 }
 
 fn client_covers_monitor(window: HWND, monitor: RECT) -> bool {

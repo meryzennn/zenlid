@@ -17,7 +17,13 @@ use windows::{
     Win32::{
         Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM},
         Graphics::Gdi::HDC,
-        System::LibraryLoader::GetModuleHandleW,
+        System::{
+            Com::{
+                CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+                CoTaskMemFree, CoUninitialize,
+            },
+            LibraryLoader::GetModuleHandleW,
+        },
         UI::{
             Controls::{
                 DRAWITEMSTRUCT,
@@ -29,6 +35,10 @@ use windows::{
             },
             HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext},
             Input::KeyboardAndMouse::{GetFocus, SetFocus, VK_RETURN},
+            Shell::{
+                FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog,
+                IFileOpenDialog, SIGDN_FILESYSPATH,
+            },
             WindowsAndMessaging::*,
         },
     },
@@ -196,6 +206,30 @@ impl Settings {
             let len = path.iter().position(|unit| *unit == 0).unwrap_or_default();
             String::from_utf16_lossy(&path[..len])
         })
+    }
+
+    fn choose_folder(&self) -> Option<String> {
+        // SAFETY: COM is started for this thread and stopped after the last object is gone. The
+        // path is terminated, and belongs to us until it is freed.
+        unsafe {
+            let ready = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+            let choose = || -> Result<String> {
+                let dialog: IFileOpenDialog =
+                    CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+                dialog.SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)?;
+                dialog.SetTitle(w!("Choose a folder for screenshots"))?;
+                dialog.Show(Some(self.hwnd))?;
+                let path = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+                let text = path.to_string();
+                CoTaskMemFree(Some(path.0.cast()));
+                Ok(text?)
+            };
+            let chosen = choose().ok();
+            if ready {
+                CoUninitialize();
+            }
+            chosen
+        }
     }
 
     fn choose_sound(&self) {
@@ -657,7 +691,7 @@ impl Settings {
             return;
         }
         match id {
-            form::FASTING..=form::ABOUT => {
+            form::FIRST_PAGE..=form::ABOUT => {
                 let leaving = matches!(self.page, form::CLAUDE | form::MORE) && id != self.page;
                 if self.page != id {
                     self.page = id;
@@ -721,6 +755,16 @@ impl Settings {
             form::ADHAN_PLAY => self.try_adhan(),
             form::ADHAN_CLEAR => {
                 self.form.show_adhan(None);
+                self.touch(CLICK_DELAY_MS);
+            }
+            form::SHOTS_CHOOSE => {
+                if let Some(folder) = self.choose_folder() {
+                    self.form.show_folder(Some(&folder));
+                    self.touch(CLICK_DELAY_MS);
+                }
+            }
+            form::SHOTS_RESET => {
+                self.form.show_folder(None);
                 self.touch(CLICK_DELAY_MS);
             }
             form::LOGS => self.start(Action::OpenLogs, "Opening logs…"),
@@ -883,6 +927,7 @@ pub fn run() -> Result<()> {
                 "tabs" => Some(form::TABS),
                 "setup" => Some(form::MORE),
                 "look" => Some(form::LOOK),
+                "capture" => Some(form::CAPTURE),
                 _ => None,
             });
         if let Ok(existing) = FindWindowW(CLASS, TITLE) {
@@ -990,10 +1035,11 @@ pub fn run() -> Result<()> {
                 let id = GetDlgCtrlID(focus);
                 if matches!(
                     id,
-                    form::FASTING
+                    form::FIRST_PAGE
                         ..=form::ABOUT
                             | form::SOUND_PLAY..=form::SOUND_CHOOSE
                             | form::ADHAN_PLAY..=form::ADHAN_CLEAR
+                            | form::SHOTS_CHOOSE..=form::SHOTS_RESET
                             | form::CLOSE
                             | form::SETUP_AGENTS
                             | form::REMOVE_AGENT_HOOKS

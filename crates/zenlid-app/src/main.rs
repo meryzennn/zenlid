@@ -3,6 +3,8 @@
 #[cfg(windows)]
 mod accounts;
 #[cfg(windows)]
+mod capture;
+#[cfg(windows)]
 mod clipboard;
 #[cfg(windows)]
 mod clock;
@@ -18,6 +20,8 @@ mod instance;
 mod lyrics;
 #[cfg(windows)]
 mod media;
+#[cfg(windows)]
+mod mixer;
 #[cfg(windows)]
 mod presence;
 #[cfg(windows)]

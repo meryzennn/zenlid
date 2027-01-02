@@ -2,7 +2,8 @@ use super::*;
 use crate::render::menu::Entry;
 use crate::{
     dashboard::{
-        ClipAction, DRAFT, SLIDE, TIMELINE, TODO_ROW, TODO_ROWS, TODO_TOP, TimerControl, TodoAction,
+        ClipAction, DRAFT, MixAction, SLIDE, TIMELINE, TODO_ROW, TODO_ROWS, TODO_TOP, TimerControl,
+        TodoAction,
     },
     media::MediaCommand,
     render::STOPS,
@@ -34,7 +35,7 @@ impl Notch {
         let Some(cell) = &self.dashboard else {
             return Ok(());
         };
-        let (layout, notice, welcome) = {
+        let (layout, notice, welcome, capturing) = {
             let mut d = cell.borrow_mut();
             let old = (
                 d.config.display.scale,
@@ -72,8 +73,10 @@ impl Notch {
                 ),
                 notice,
                 welcome,
+                d.capturing,
             )
         };
+        self.leave_pictures(hwnd, capturing);
         if welcome {
             // Someone who starts with a maximized window has to see it as well.
             self.update_visibility(hwnd)?;
@@ -216,6 +219,24 @@ impl Notch {
             cell.borrow_mut().watch(
                 !self.hidden.get() && self.mode.get().is_panel() && self.page.get() == Page::System,
             );
+            cell.borrow_mut().listen(
+                !self.hidden.get() && self.mode.get().is_panel() && self.page.get() == Page::Sound,
+            );
+        }
+    }
+    /// Keeps the notch out of a screenshot while one is taken.
+    fn leave_pictures(&self, hwnd: HWND, unseen: bool) {
+        if self.unseen.replace(unseen) != unseen {
+            let affinity = if unseen {
+                WDA_EXCLUDEFROMCAPTURE
+            } else {
+                WDA_NONE
+            };
+            // SAFETY: The live window belongs to this thread. Without this, the notch is in the
+            // picture, which is no reason to give up.
+            unsafe {
+                let _ = SetWindowDisplayAffinity(hwnd, affinity);
+            }
         }
     }
     pub(super) fn navigate(&self, hwnd: HWND, page: Page) -> Result<()> {
@@ -296,7 +317,18 @@ impl Notch {
             Action::Line(g, line) => cell.borrow().sing_from(g, line),
 
             Action::Player(g, c) => cell.borrow().player(g, c),
-            Action::Volume => {}
+            Action::Volume | Action::Mix(MixAction::Level(_)) => {}
+            Action::Mix(action) => cell.borrow_mut().mix_control(action),
+            Action::Shot(what) => {
+                self.leave_pictures(hwnd, true);
+                cell.borrow_mut().capture(what);
+            }
+            Action::ShowShot => {
+                let d = cell.borrow();
+                if let Some(Ok(path)) = &d.shot {
+                    d.send(Command::Reveal(path.clone()));
+                }
+            }
         }
         self.update_live(hwnd, false)
     }
@@ -307,7 +339,13 @@ impl Notch {
         )
     }
     pub(super) fn volume_adjusting(&self) -> bool {
-        matches!(self.pressed.get(), Some((Target::Live(Action::Volume), _)))
+        matches!(
+            self.pressed.get(),
+            Some((
+                Target::Live(Action::Volume | Action::Mix(MixAction::Level(_))),
+                _
+            ))
+        )
     }
     pub(super) fn press_live(&self, hwnd: HWND, l: LPARAM) -> Result<()> {
         if self.seeking() || self.volume_adjusting() {
@@ -348,7 +386,8 @@ impl Notch {
         self.live_pointer(hwnd, l)?;
         self.pressed.set(None);
         if let Some(cell) = &self.dashboard {
-            cell.borrow_mut().volume_drag = None;
+            let mut d = cell.borrow_mut();
+            (d.volume_drag, d.mix_drag) = (None, None);
         }
         // SAFETY: The press has ended and no state is borrowed across capture notifications.
         unsafe {
@@ -391,6 +430,11 @@ impl Notch {
                     * end,
             );
             repaint = true;
+        } else if let Some((Target::Live(Action::Mix(MixAction::Level(channel))), _)) =
+            self.pressed.get()
+        {
+            d.mix_to(channel, x);
+            repaint = true;
         } else if self.volume_adjusting() && d.audio.volume.is_some() {
             d.set_volume_from_x(x);
             repaint = true;
@@ -419,6 +463,8 @@ impl Notch {
             WheelTarget::Tabs
         } else if mode.is_panel() && cell.borrow().over_volume(self.page.get(), x, y) {
             WheelTarget::Volume
+        } else if mode.is_panel() && cell.borrow().mix_wheels(self.page.get(), x, y) {
+            WheelTarget::Mixer
         } else if mode.is_panel() && cell.borrow().over_list(self.page.get(), y) {
             WheelTarget::ClaudePages
         } else if mode.is_panel()
@@ -472,6 +518,7 @@ impl Notch {
                     ));
                 }
             }
+            WheelTarget::Mixer => cell.borrow_mut().mix_wheel(x, y, steps),
             WheelTarget::ClaudePages => cell.borrow_mut().list_step(steps),
             WheelTarget::Timer => cell.borrow_mut().timer_control(TimerControl::Step(-steps)),
             WheelTarget::Words => cell.borrow_mut().words_scroll(steps.saturating_neg(), now),

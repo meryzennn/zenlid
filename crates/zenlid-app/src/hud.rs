@@ -54,6 +54,8 @@ pub enum Level {
     /// Before and after the change.
     Volume(Loudness, Loudness),
     CapsLock(bool),
+    /// A screenshot, and whether it was saved.
+    Shot(bool),
 }
 
 /// A worker that waits for events of Windows. Dropping it ends the watch.

@@ -173,7 +173,7 @@ impl Renderer {
 
     /// Soft lights that wander behind everything, with dust that rises through them.
     fn lights(&self, index: usize, from: Option<usize>, part: f32, t: f32) {
-        if self.contrast.is_some() || self.theme == Theme::Light {
+        if self.contrast.is_some() || self.theme.is_light() {
             return;
         }
         let hue = live::mix(HUES[from.unwrap_or(index)], HUES[index], part) | SOLID;

@@ -26,7 +26,10 @@ use zenlid_core::{
 };
 use zenlid_hook::links::{SetupState, SetupStates};
 
-/// The first page ID. IDs of pages have no gaps.
+/// IDs of pages have no gaps.
+pub const FIRST_PAGE: i32 = CAPTURE;
+pub const CAPTURE: i32 = 3;
+pub const MIXER: i32 = 4;
 pub const FASTING: i32 = 5;
 pub const PRAYER: i32 = 6;
 pub const LOOK: i32 = 7;
@@ -105,7 +108,9 @@ pub const RESULT: i32 = 83;
 pub const LAST_RESULT: i32 = 85;
 /// One row per tab in `PAGES`. Its place on the page follows the chosen order.
 pub const TAB: i32 = 240;
-pub const LAST_TAB: i32 = TAB + 7;
+/// To-do has nothing else to set, so its row is the switch itself.
+const TODO: i32 = TAB + 7;
+pub const LAST_TAB: i32 = TAB + 9;
 const SOUND_NAME: i32 = 92;
 pub const SOUND_PLAY: i32 = 93;
 pub const SOUND_CHOOSE: i32 = 94;
@@ -137,9 +142,9 @@ const PART: i32 = 250;
 pub const SCALE_VALUE: i32 = 258;
 pub const OFFSET_VALUE: i32 = 259;
 pub const THEME: i32 = 260;
-pub const LAST_THEME: i32 = THEME + 6;
-const GLASS: i32 = 268;
-const GLASS_VALUE: i32 = 269;
+pub const LAST_THEME: i32 = THEME + 9;
+const GLASS: i32 = 285;
+const GLASS_VALUE: i32 = 286;
 const SHOW_PRAYER: i32 = 270;
 const FROM_WEATHER: i32 = 271;
 pub const PRAYER_CITY: i32 = 272;
@@ -170,11 +175,18 @@ pub const UPDATE: i32 = 232;
 const MINIMAL: i32 = 112;
 const CLOCK: i32 = 113;
 const OUTLINE: i32 = 114;
+const SHOW_SOUND: i32 = 340;
+/// With a percent sign, and without.
+const NUMBER: i32 = 341;
+const SHOW_CAPTURE: i32 = 345;
+const SHOTS_NAME: i32 = 346;
+pub const SHOTS_CHOOSE: i32 = 347;
+pub const SHOTS_RESET: i32 = 348;
 const EXPANDED_LYRICS: i32 = 115;
 const LYRICS_OFFSET: i32 = 116;
 
 /// Tabs with a page, and the switch that turns each feature on.
-const PAGES: [(&str, &str, i32); 8] = [
+const PAGES: [(&str, &str, i32); 10] = [
     ("agents", "Agents", SHOW_AGENTS),
     ("music", "Music", AUDIO),
     ("timer", "Timer", COUNTDOWN),
@@ -182,8 +194,9 @@ const PAGES: [(&str, &str, i32); 8] = [
     ("system", "System", SHOW_SYSTEM),
     ("weather", "Weather", SHOW_WEATHER),
     ("prayer", "Prayer times", SHOW_PRAYER),
-    // It has nothing else to set, so its row is the switch itself.
-    ("tasks", "To-do", LAST_TAB),
+    ("tasks", "To-do", TODO),
+    ("sound", "Sound", SHOW_SOUND),
+    ("capture", "Screenshots", SHOW_CAPTURE),
 ];
 
 /// The size in the file that the notch calls 100%.
@@ -266,28 +279,31 @@ const fn tab(index: i32) -> [i32; 4] {
     row(82 + TAB_PITCH * index, TAB_PITCH)
 }
 
+/// It ends above the edge that some themes draw around the card below.
 const fn section(y: i32) -> [i32; 4] {
-    [PANE[0] + 6, y, PANE[1] - 12, 17]
+    [PANE[0] + 6, y, PANE[1] - 12, 15]
 }
 
 // Order is also the native tab order. A zero page denotes persistent window chrome.
 #[rustfmt::skip]
 const CONTROLS: &[Spec] = &[
-    (0, GENERAL, Button, [10, 42, 172, 30], "General"),
-    (0, LOOK, Button, [10, 74, 172, 30], "Appearance"),
-    (0, DISPLAY, Button, [10, 106, 172, 30], "Display"),
-    (0, TABS, Button, [10, 138, 172, 30], "Tabs"),
-    (0, AGENTS, Button, [10, 170, 172, 30], "Agents"),
-    (0, CLAUDE, Button, [10, 202, 172, 30], "Claude Code"),
-    (0, MORE, Button, [10, 234, 172, 30], "Agent setup"),
-    (0, ALERTS, Button, [10, 266, 172, 30], "Alerts"),
-    (0, MUSIC, Button, [10, 298, 172, 30], "Music"),
-    (0, TIMER, Button, [10, 330, 172, 30], "Timer"),
-    (0, SHELF, Button, [10, 362, 172, 30], "Shelf"),
-    (0, SYSTEM, Button, [10, 394, 172, 30], "System"),
-    (0, WEATHER, Button, [10, 426, 172, 30], "Weather"),
-    (0, PRAYER, Button, [10, 458, 172, 30], "Prayer times"),
-    (0, FASTING, Button, [10, 490, 172, 30], "Fasting"),
+    (0, GENERAL, Button, [10, 42, 172, 29], "General"),
+    (0, LOOK, Button, [10, 73, 172, 29], "Appearance"),
+    (0, DISPLAY, Button, [10, 104, 172, 29], "Display"),
+    (0, TABS, Button, [10, 135, 172, 29], "Tabs"),
+    (0, AGENTS, Button, [10, 166, 172, 29], "Agents"),
+    (0, CLAUDE, Button, [10, 197, 172, 29], "Claude Code"),
+    (0, MORE, Button, [10, 228, 172, 29], "Agent setup"),
+    (0, ALERTS, Button, [10, 259, 172, 29], "Alerts"),
+    (0, MUSIC, Button, [10, 290, 172, 29], "Music"),
+    (0, TIMER, Button, [10, 321, 172, 29], "Timer"),
+    (0, SHELF, Button, [10, 352, 172, 29], "Shelf"),
+    (0, SYSTEM, Button, [10, 383, 172, 29], "System"),
+    (0, WEATHER, Button, [10, 414, 172, 29], "Weather"),
+    (0, PRAYER, Button, [10, 445, 172, 29], "Prayer times"),
+    (0, FASTING, Button, [10, 476, 172, 29], "Fasting"),
+    (0, MIXER, Button, [10, 507, 172, 29], "Sound"),
+    (0, CAPTURE, Button, [10, 538, 172, 29], "Screenshots"),
     (0, ABOUT, Button, [10, 584, 172, 30], "About"),
     (0, HEADING, Label, [214, 20, 418, 26], "General"),
 
@@ -321,36 +337,38 @@ const CONTROLS: &[Spec] = &[
     (LOOK, HOURS + 1, Segment, [466, 173, 74, 26], "12-hour"),
     (LOOK, HOURS + 2, Segment, [541, 173, 74, 26], "24-hour"),
     (LOOK, SECTION, Label, section(222), "Theme"),
-    (LOOK, THEME, Tile, [226, 250, 52, 52], "Black"),
-    (LOOK, THEME + 1, Tile, [282, 250, 52, 52], "Graphite"),
-    (LOOK, THEME + 2, Tile, [339, 250, 52, 52], "Midnight"),
-    (LOOK, THEME + 3, Tile, [395, 250, 52, 52], "Forest"),
-    (LOOK, THEME + 4, Tile, [452, 250, 52, 52], "Plum"),
-    (LOOK, THEME + 5, Tile, [508, 250, 52, 52], "Light"),
-    (LOOK, THEME + 6, Tile, [565, 250, 52, 52], "Glass"),
-    (LOOK, 0, Label, [228, 319, 110, 20], "Glass tint"),
-    (LOOK, HINT, Label, [350, 321, 40, 16], "Clear"),
-    (LOOK, GLASS, Slider, [390, 317, 150, 24], "Glass tint"),
-    (LOOK, HINT, Value, [540, 321, 36, 16], "Dark"),
-    (LOOK, GLASS_VALUE, Value, [578, 319, 40, 20], ""),
-    (LOOK, SECTION, Label, section(364), "Color and shape"),
-    (LOOK, 0, Label, [228, 386, 200, 18], "Accent color"),
-    (LOOK, HINT, Label, [228, 404, 200, 18], "Rings and highlights"),
-    (LOOK, TINT, Tile, [440, 390, 28, 28], "Orange"),
-    (LOOK, TINT + 1, Tile, [470, 390, 28, 28], "Blue"),
-    (LOOK, TINT + 2, Tile, [500, 390, 28, 28], "Green"),
-    (LOOK, TINT + 3, Tile, [530, 390, 28, 28], "Pink"),
-    (LOOK, TINT + 4, Tile, [560, 390, 28, 28], "Purple"),
-    (LOOK, TINT + 5, Tile, [590, 390, 28, 28], "Silver"),
-    (LOOK, 0, Label, [228, 438, 150, 20], "Shape"),
-    (LOOK, SHAPE, Segment, [391, 434, 112, 26], "Notch"),
-    (LOOK, SHAPE + 1, Segment, [504, 434, 111, 26], "Floating pill"),
-    (LOOK, SECTION, Label, section(482), "Closed notch"),
-    (LOOK, 0, Label, [228, 511, 160, 20], "Room for song titles"),
-    (LOOK, ROOM, Segment, [391, 507, 52, 26], "Short"),
-    (LOOK, ROOM + 1, Segment, [443, 507, 68, 26], "Medium"),
-    (LOOK, ROOM + 2, Segment, [511, 507, 52, 26], "Long"),
-    (LOOK, ROOM + 3, Segment, [563, 507, 52, 26], "Full"),
+    (LOOK, THEME, Tile, [226, 250, 75, 52], "Black"),
+    (LOOK, THEME + 1, Tile, [305, 250, 75, 52], "Graphite"),
+    (LOOK, THEME + 2, Tile, [384, 250, 75, 52], "Midnight"),
+    (LOOK, THEME + 3, Tile, [463, 250, 75, 52], "Forest"),
+    (LOOK, THEME + 4, Tile, [542, 250, 75, 52], "Plum"),
+    (LOOK, THEME + 5, Tile, [226, 306, 75, 52], "Light"),
+    (LOOK, THEME + 6, Tile, [305, 306, 75, 52], "Glass"),
+    (LOOK, THEME + 7, Tile, [384, 306, 75, 52], "Neo brutal"),
+    (LOOK, THEME + 8, Tile, [463, 306, 75, 52], "Terminal"),
+    (LOOK, THEME + 9, Tile, [542, 306, 75, 52], "Retro"),
+    (LOOK, 0, Label, [228, 375, 110, 20], "Glass tint"),
+    (LOOK, HINT, Label, [350, 377, 40, 16], "Clear"),
+    (LOOK, GLASS, Slider, [390, 373, 150, 24], "Glass tint"),
+    (LOOK, HINT, Value, [540, 377, 36, 16], "Dark"),
+    (LOOK, GLASS_VALUE, Value, [578, 375, 40, 20], ""),
+    (LOOK, SECTION, Label, section(420), "Color and shape"),
+    (LOOK, 0, Label, [228, 442, 200, 18], "Accent color"),
+    (LOOK, HINT, Label, [228, 460, 200, 18], "Rings and highlights"),
+    (LOOK, TINT, Tile, [440, 446, 28, 28], "Orange"),
+    (LOOK, TINT + 1, Tile, [470, 446, 28, 28], "Blue"),
+    (LOOK, TINT + 2, Tile, [500, 446, 28, 28], "Green"),
+    (LOOK, TINT + 3, Tile, [530, 446, 28, 28], "Pink"),
+    (LOOK, TINT + 4, Tile, [560, 446, 28, 28], "Purple"),
+    (LOOK, TINT + 5, Tile, [590, 446, 28, 28], "Silver"),
+    (LOOK, 0, Label, [228, 494, 150, 20], "Shape"),
+    (LOOK, SHAPE, Segment, [391, 490, 112, 26], "Notch"),
+    (LOOK, SHAPE + 1, Segment, [504, 490, 111, 26], "Floating pill"),
+    (LOOK, 0, Label, [228, 535, 160, 20], "Room for song titles"),
+    (LOOK, ROOM, Segment, [391, 531, 52, 26], "Short"),
+    (LOOK, ROOM + 1, Segment, [443, 531, 68, 26], "Medium"),
+    (LOOK, ROOM + 2, Segment, [511, 531, 52, 26], "Long"),
+    (LOOK, ROOM + 3, Segment, [563, 531, 52, 26], "Full"),
 
     (TABS, SECTION, Label, section(64), "Order and visibility"),
     (TABS, TAB, Toggle, tab(0), "Agents"),
@@ -360,9 +378,11 @@ const CONTROLS: &[Spec] = &[
     (TABS, TAB + 4, Toggle, tab(4), "System"),
     (TABS, TAB + 5, Toggle, tab(5), "Weather"),
     (TABS, TAB + 6, Toggle, tab(6), "Prayer times"),
-    (TABS, TAB + 7, Toggle, tab(7), "To-do"),
-    (TABS, SECTION, Label, section(444), "Drag a tab to move it, or select it and press Alt+Up or Alt+Down."),
-    (TABS, SECTION, Label, section(464), "Turning a tab off also stops its alerts and background work."),
+    (TABS, TODO, Toggle, tab(7), "To-do"),
+    (TABS, TAB + 8, Toggle, tab(8), "Sound"),
+    (TABS, LAST_TAB, Toggle, tab(9), "Screenshots"),
+    (TABS, SECTION, Label, section(532), "Drag a tab to move it, or select it and press Alt+Up or Alt+Down."),
+    (TABS, SECTION, Label, section(552), "Turning a tab off also stops its alerts and background work."),
 
     (AGENTS, SECTION, Label, section(64), "Visibility"),
     (AGENTS, SHOW_AGENTS, Toggle, row(82, 38), "Show Agents in the notch"),
@@ -591,6 +611,22 @@ const CONTROLS: &[Spec] = &[
     (FASTING, HIJRI + 2, Segment, [540, 439, 75, 26], "+1 day"),
     (FASTING, HINT, Label, [228, 482, 390, 52], "Auto follows the moon by the rule of your place: MABIMS for Indonesia, Malaysia, Singapore and Brunei, Umm al-Qura elsewhere. An official sighting can still differ by a day."),
 
+    (MIXER, SECTION, Label, section(64), "Volume mixer"),
+    (MIXER, SHOW_SOUND, Toggle, row(82, 48), "Show Sound\nThe volume of Windows and of each app, in the notch"),
+    (MIXER, SECTION, Label, section(144), "Numbers"),
+    (MIXER, 0, Label, [228, 173, 150, 20], "Show a volume as"),
+    (MIXER, NUMBER, Segment, [391, 169, 112, 26], "64%"),
+    (MIXER, NUMBER + 1, Segment, [504, 169, 111, 26], "64"),
+    (MIXER, SECTION, Label, section(216), "Alerts has the volume of Zenlid’s own sounds."),
+
+    (CAPTURE, SECTION, Label, section(64), "Screenshots"),
+    (CAPTURE, SHOW_CAPTURE, Toggle, row(82, 48), "Show Screenshots\nOne screen, a part of it, or all screens"),
+    (CAPTURE, SECTION, Label, section(144), "Save in"),
+    (CAPTURE, SHOTS_NAME, Value, [228, 174, 242, 20], ""),
+    (CAPTURE, SHOTS_CHOOSE, Button, [480, 170, 76, 28], "Choose…"),
+    (CAPTURE, SHOTS_RESET, Button, [560, 170, 58, 28], "Reset"),
+    (CAPTURE, SECTION, Label, section(220), "Pictures are saved as PNG on this PC only. The notch is not in them."),
+
     (ABOUT, SECTION, Label, section(64), "Application"),
     (ABOUT, 0, Label, [290, 95, 170, 20], "Zenlid for Windows"),
     (ABOUT, 0, Value, [460, 95, 158, 20], env!("CARGO_PKG_VERSION")),
@@ -620,10 +656,18 @@ const GROUPS: &[Group] = &[
     (GENERAL, 354, 446, &[400]),
     (GENERAL, 476, 524, &[]),
     (LOOK, 82, 208, &[164]),
-    (LOOK, 240, 350, &[308]),
-    (LOOK, 382, 468, &[426]),
-    (LOOK, 500, 540, &[]),
-    (TABS, 82, 434, &[126, 170, 214, 258, 302, 346, 390]),
+    (LOOK, 240, 406, &[364]),
+    (LOOK, 438, 564, &[482, 524]),
+    (
+        TABS,
+        82,
+        522,
+        &[126, 170, 214, 258, 302, 346, 390, 434, 478],
+    ),
+    (MIXER, 82, 130, &[]),
+    (MIXER, 162, 202, &[]),
+    (CAPTURE, 82, 130, &[]),
+    (CAPTURE, 162, 206, &[]),
     (AGENTS, 82, 234, &[120, 158, 196]),
     (AGENTS, 264, 382, &[302, 342]),
     (AGENTS, 412, 476, &[]),
@@ -661,15 +705,16 @@ const GROUPS: &[Group] = &[
     (WEATHER, 200, 330, &[248, 288]),
     (ABOUT, 274, 445, &[]),
 ];
-const SEGMENTS: [(i32, [i32; 4]); 12] = [
+const SEGMENTS: [(i32, [i32; 4]); 13] = [
     (FASTING, [388, 360, 230, 32]),
     (FASTING, [388, 436, 230, 32]),
     (DISPLAY, [388, 490, 230, 32]),
     (DISPLAY, [418, 534, 200, 32]),
     (PRAYER, [388, 491, 230, 32]),
     (LOOK, [388, 170, 230, 32]),
-    (LOOK, [388, 431, 230, 32]),
-    (LOOK, [388, 504, 230, 32]),
+    (LOOK, [388, 487, 230, 32]),
+    (LOOK, [388, 528, 230, 32]),
+    (MIXER, [388, 166, 230, 32]),
     (WEATHER, [388, 134, 230, 32]),
     (ALERTS, [388, 436, 230, 32]),
     (GENERAL, [388, 210, 230, 32]),
@@ -719,6 +764,8 @@ pub struct Form {
     /// The city for the prayer times, when it differs from the weather.
     prayer_place: RefCell<Option<Place>>,
     adhan: RefCell<Option<String>>,
+    /// The folder for screenshots, unless it is the usual one.
+    shots: RefCell<Option<String>>,
 }
 
 pub type Invalid = (i32, String);
@@ -783,6 +830,7 @@ impl Form {
                             | HIJRI
                             | FPS
                             | SAVING
+                            | NUMBER
                     ) {
                         WS_GROUP | WS_TABSTOP
                     } else {
@@ -847,6 +895,7 @@ impl Form {
             sound: RefCell::default(),
             prayer_place: RefCell::default(),
             adhan: RefCell::default(),
+            shots: RefCell::default(),
         })
     }
 
@@ -872,7 +921,7 @@ impl Form {
         for (hwnd, page, id, _, _) in self.widgets() {
             // SAFETY: Each control belongs to this UI thread. USERDATA holds only a selection flag.
             unsafe {
-                if (FASTING..=ABOUT).contains(&id) {
+                if (FIRST_PAGE..=ABOUT).contains(&id) {
                     SetWindowLongPtrW(hwnd, GWLP_USERDATA, isize::from(id == selected));
                     let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(hwnd), None, true);
                 }
@@ -898,7 +947,7 @@ impl Form {
         for (hwnd, _, id, kind, _) in self.widgets() {
             let enabled = match kind {
                 Label | Value | Middle | Readout => continue,
-                Button if (FASTING..=ABOUT).contains(&id) || id == CLOSE => true,
+                Button if (FIRST_PAGE..=ABOUT).contains(&id) || id == CLOSE => true,
                 Button if matches!(id, LOGS | RELEASES | WEBSITE | GUIDE | UPDATE | TOUR) => !busy,
                 _ => !busy && writable && (id != STARTUP || startup_known),
             };
@@ -1250,7 +1299,11 @@ impl Form {
             (PART + 5, cfg.system.uptime),
             (PART + 6, cfg.system.temperature),
             (SHOW_PRAYER, cfg.prayer.enabled && shown("prayer")),
-            (LAST_TAB, cfg.tasks.enabled && shown("tasks")),
+            (TODO, cfg.tasks.enabled && shown("tasks")),
+            (SHOW_SOUND, cfg.sound.enabled && shown("sound")),
+            (NUMBER, cfg.sound.percent_sign),
+            (NUMBER + 1, !cfg.sound.percent_sign),
+            (SHOW_CAPTURE, cfg.capture.enabled && shown("capture")),
             (FROM_WEATHER, cfg.prayer.use_weather_location),
             (HANAFI, cfg.prayer.hanafi),
             (PRAYER_ALERTS, cfg.prayer.alerts),
@@ -1306,6 +1359,7 @@ impl Form {
             self.slide(id, value);
         }
         self.show_sound(&cfg.general);
+        self.show_folder(cfg.capture.folder.as_deref());
         for (id, value) in [
             (DWELL, cfg.agents.dwell_ms),
             (TRANSITION, cfg.agents.transition_ms),
@@ -1453,6 +1507,11 @@ impl Form {
         });
         self.set(ADHAN_NAME, name.as_deref().unwrap_or("Zenlid tone"));
         self.adhan.replace(file.map(str::to_owned));
+    }
+
+    pub fn show_folder(&self, folder: Option<&str>) {
+        self.set(SHOTS_NAME, folder.unwrap_or(r"Pictures\Zenlid"));
+        self.shots.replace(folder.map(str::to_owned));
     }
 
     fn fasting(&self, fasting: &mut Fasting) {
@@ -1684,7 +1743,11 @@ impl Form {
             *part = self.checked(id);
         }
         cfg.prayer.enabled = on("prayer", SHOW_PRAYER, original.prayer.enabled);
-        cfg.tasks.enabled = on("tasks", LAST_TAB, original.tasks.enabled);
+        cfg.tasks.enabled = on("tasks", TODO, original.tasks.enabled);
+        cfg.sound.enabled = on("sound", SHOW_SOUND, original.sound.enabled);
+        cfg.sound.percent_sign = self.checked(NUMBER);
+        cfg.capture.enabled = on("capture", SHOW_CAPTURE, original.capture.enabled);
+        cfg.capture.folder.clone_from(&self.shots.borrow());
         self.prayer(&mut cfg.prayer)?;
         self.fasting(&mut cfg.fasting);
         self.weather(&mut cfg.weather)?;

@@ -1,5 +1,5 @@
 //! A single MTA owns the session catalog, transport controls and render-session meters.
-mod audio;
+pub(crate) mod audio;
 mod images;
 mod player;
 mod slider;
@@ -22,7 +22,7 @@ use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUnini
 use windows::core::{Result, RuntimeType};
 use zenlid_core::lyrics::Track;
 
-pub use images::thumbnail;
+pub use images::{executable, thumbnail};
 use player::Timeline;
 use sources::{Catalog, Selection, Sources};
 

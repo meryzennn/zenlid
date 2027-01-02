@@ -37,6 +37,8 @@ It is written in Rust straight on Win32, Direct2D and DirectComposition. There i
 | **Prayer times** | A sky that follows the sun of your city, a countdown to the next prayer or to iftar, and a reminder |
 | **To-do** | Type a task, tick it off, and watch it go |
 | **Shelf** | Drop files on the notch and drag them out somewhere else, and keep the last 20 things you copied |
+| **Sound** | The volume of Windows and of every app that plays, each with its own slider |
+| **Screenshots** | One screen, a part of it, or all screens, saved where you want |
 
 Agents, Music, Timer and System are on from the start. Turn the others on in **Settings › Tabs**.
 
@@ -45,6 +47,14 @@ Agents, Music, Timer and System are on from the start. Turn the others on in **S
 <img src="docs/images/todo.png" alt="The To-do page while a task is ticked off, and when everything is done" width="100%">
 
 Click the line, type, press Enter. A finished task is crossed out with a little confetti and moves down. When nothing is left, Zenlid celebrates with you. The notch only takes your keyboard after you click that line, and **Esc** gives it back.
+
+### Every app at its own volume
+
+<img src="docs/images/sound.png" alt="The Sound page with the volume of the PC and of each app, and the Screenshots page" width="100%">
+
+Turn a game down and leave your call alone, without looking for the mixer of Windows. Drag a slider, scroll over it, or click a speaker to mute. Zenlid sets the volume in Windows itself, so both always show the same.
+
+**Screenshots** sits beside it: one screen, an area that you draw, or all screens at once. The notch is never in the picture.
 
 ### The sky is alive
 
@@ -82,12 +92,12 @@ Open a game or a full-screen video and Zenlid dozes off, then slides out of the 
 
 <img src="docs/images/clocks.png" alt="Five clock styles: Mono, Clean, Dots, Pixels and Segments" width="100%">
 
-<img src="docs/images/themes.png" alt="Themes of the notch: Black, Graphite, Midnight, Forest, Plum and Light" width="100%">
+<img src="docs/images/themes.png" alt="Themes of the notch: Black, Graphite, Midnight, Forest, Plum, Light, Neo brutalism, Terminal and Retro" width="100%">
 
 <img src="docs/images/settings.png" alt="The Appearance page in Settings" width="52%" align="right">
 
 - Five **clock styles**, in 12 or 24 hours
-- Seven **themes**, from Black and Midnight to Light and Glass
+- Ten **themes**, from Black and Midnight to Glass, Neo brutalism, Terminal and Retro
 - Six **accent colors**
 - A **notch** at the edge or a **floating pill**
 - As much **room for song titles** as you like
@@ -142,7 +152,7 @@ Zenlid shows you around when it starts for the first time. In short:
 1. **Open it.** Move the mouse to the top center of the screen. Move away and it closes.
 2. **Turn the pages.** Scroll over the open notch, or click the dots at the bottom.
 3. **Connect your agents.** Open **Settings › Agent setup**, select **Enable auto setup**, and restart the agents that were open. In Codex, trust the hooks with `/hooks`.
-4. **Pick your pages.** Weather, prayer times, to-do and the shelf are in **Settings › Tabs**. Weather and prayer times need your city, which you type in **Settings › Weather**.
+4. **Pick your pages.** Weather, prayer times, to-do, the shelf, sound and screenshots are in **Settings › Tabs**. Weather and prayer times need your city, which you type in **Settings › Weather**.
 5. **Make it yours.** Theme, clock and accent color are in **Settings › Appearance**, size and position in **Settings › Display**.
 
 Did you skip the tour? Right-click the tray icon and choose **Show the tour**, or use **Take tour** in **Settings › About**. If you cannot see the notch, a maximized window or a full-screen app covers it: touch the top center of the screen, or turn **Hide when maximized or full-screen** off in **Settings › General**.
@@ -194,6 +204,15 @@ Weather needs a city, coordinates or Windows location from Settings. It then ask
 </details>
 
 <details>
+<summary><b>Sound and screenshots</b></summary>
+
+Turn both on in **Settings › Tabs**. **Sound** has the default output of Windows at the top and a row for each app that uses it. An app appears once it has opened a sound, just like in the mixer of Windows. Drag a slider, or scroll over it for steps of 2%. Scroll over the names when there are more apps than fit. **Settings › Sound** shows the volume as 64% or as 64. Zenlid only reads the volumes while the page is open.
+
+**Screenshots** has three buttons. With more than one display, **Screen** lets you click the one you want. **Area** lets you drag a box. **Esc** or a right click cancels both. Pictures are PNG files in `Pictures\Zenlid`, or in another folder from **Settings › Screenshots**, and **Show in folder** takes you to the last one. They stay on your PC. Videos with copy protection come out black, and HDR colors can look different.
+
+</details>
+
+<details>
 <summary><b>Prayer times</b></summary>
 
 Turn them on in **Settings › Prayer times**. Zenlid calculates them on your PC. The place comes from Weather, or from another city that you type, and decides the rules: Kemenag in Indonesia, JAKIM in Malaysia, MUIS in Singapore, Umm al-Qura in Arabia, and so on. The bottom of the page says which. A reminder can come 5, 10 or 15 minutes before. At the time itself you hear a soft tone or your own adhan file, also in a full-screen game. Click the banner to stop the sound.
@@ -213,7 +232,7 @@ The times match the published tables within two minutes. Check them against your
 
 ## Privacy
 
-Zenlid has no account, no server and no telemetry. Prompts and answers are never stored or sent, login files are never opened, and Zenlid cannot answer an agent for you.
+Zenlid has no account, no server and no telemetry. Prompts and answers are never stored or sent, login files are never opened, and Zenlid cannot answer an agent for you. It only takes a picture of your screen when you click for one, and keeps it on your PC.
 
 | It contacts | When | What it sends |
 | --- | --- | --- |

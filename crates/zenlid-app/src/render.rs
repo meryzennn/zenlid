@@ -26,12 +26,14 @@ use windows::core::{Error, Interface, Result, w};
 use zenlid_core::{
     CARD_TRANSITION_MS, ClaudeSnapshot, ClaudeStatus, ClaudeTool, DEMO_SESSIONS, DemoSession,
     DemoSessions, MAX_CLOSED_WIDTH, MAX_PANEL_HEIGHT, NotchMode, SHOULDER, card_frame,
-    notch_dimensions, theme::Theme,
+    notch_dimensions,
+    theme::{Edge, Theme},
 };
 
 use crate::clock::Clock;
 pub(crate) use mascot::Mood;
 pub(crate) use tour::{STOPS, label as tour_label};
+mod capture;
 mod clips;
 mod face;
 mod glass;
@@ -40,6 +42,7 @@ mod icons;
 mod live;
 mod mascot;
 pub(crate) mod menu;
+mod mixer;
 mod prayer;
 mod shelf;
 mod spin;
@@ -63,6 +66,9 @@ const FINAL: u32 = 0x0100_0000;
 const SOLID: u32 = FINAL | 0x0200_0000;
 const CARD: u32 = 0x171719;
 const SURFACE: u32 = 0x2b2b2b;
+/// Corners of cards in themes with an edge, and the size from which a card has one.
+const EDGE_RADIUS: f32 = 2.0;
+const LEAST_EDGE: f32 = 16.0;
 const ACCENT: u32 = 0xff9f45;
 /// Warnings keep this color. One step beside the default accent, so `tone` leaves it alone.
 const WARN: u32 = 0xff9f46;
@@ -160,6 +166,8 @@ pub enum Page {
     Weather,
     Prayer,
     Tasks,
+    Sound,
+    Capture,
 }
 
 impl Page {
@@ -174,6 +182,8 @@ impl Page {
             Self::Weather => "weather",
             Self::Prayer => "prayer",
             Self::Tasks => "tasks",
+            Self::Sound => "sound",
+            Self::Capture => "capture",
         }
     }
 }
@@ -1683,12 +1693,16 @@ impl Renderer {
     }
 
     fn card_alpha(&self, bounds: [f32; 4], radius: f32, fill: u32, alpha: f32) {
+        let card = matches!(
+            fill & 0xff_ffff,
+            CARD | SURFACE | 0x1c1c1e | 0x3e3e41 | 0x58585b | 0x454549 | 0x313134 | 0x24252a
+        );
         let Some(c) = self.contrast else {
-            self.fill_card(bounds, radius, fill, alpha);
+            self.edged_card(bounds, radius, fill, alpha, card);
             return;
         };
         match fill & 0xff_ffff {
-            CARD | SURFACE | 0x1c1c1e | 0x3e3e41 | 0x58585b | 0x454549 | 0x313134 | 0x24252a => {
+            _ if card => {
                 self.fill_card(bounds, radius, c.background, alpha);
                 let outline = D2D1_ROUNDED_RECT {
                     rect: rect(bounds),
@@ -1704,6 +1718,61 @@ impl Renderer {
             }
             0x762544 => self.fill_card(bounds, radius, c.background, alpha),
             _ => self.fill_card(bounds, radius, c.text, alpha),
+        }
+    }
+
+    /// A card with the corners and the edge of the theme. Small parts such as sliders and
+    /// dividers stay as they are, and so do pictures.
+    fn edged_card(&self, bounds: [f32; 4], radius: f32, fill: u32, alpha: f32, card: bool) {
+        let [l, t, r, b] = bounds;
+        let edge = self.theme.edge();
+        if edge == Edge::Soft || r - l < LEAST_EDGE || b - t < LEAST_EDGE {
+            return self.fill_card(bounds, radius, fill, alpha);
+        }
+        if !card {
+            return self.fill_card(bounds, radius.min(EDGE_RADIUS), fill, alpha);
+        }
+        // While the colors change, the edge comes in with the new ones.
+        let shown = alpha * self.old_theme.1;
+        match edge {
+            Edge::Soft => {}
+            Edge::Block => {
+                // The shadow lies within the bounds, so it never covers the next card.
+                let drop = if b - t < 40.0 { 2.0 } else { 3.0 };
+                let shadow = [l + drop, t + drop, r, b];
+                self.fill_card(shadow, EDGE_RADIUS, WHITE, shown);
+                let face = [l, t, r - drop, b - drop];
+                self.fill_card(face, EDGE_RADIUS, WHITE, shown);
+                let inside = [l + 1.5, t + 1.5, r - drop - 1.5, b - drop - 1.5];
+                self.fill_card(inside, EDGE_RADIUS - 1.0, fill, alpha);
+                // Loud colors instead of greys: paper for cards, yellow for what stands out.
+                let loud = if fill & 0xff_ffff == SURFACE {
+                    0xffd84d
+                } else {
+                    0xffffff
+                };
+                self.fill_card(inside, EDGE_RADIUS - 1.0, loud | SOLID, shown);
+            }
+            Edge::Line => {
+                self.fill_card(bounds, 0.0, fill, alpha);
+                self.frame(bounds, 1.0, [WHITE, WHITE], 0.45 * shown);
+            }
+            Edge::Bevel => {
+                self.fill_card(bounds, 0.0, fill, alpha);
+                self.frame(bounds, 1.5, [0xffffff | SOLID, 0x6f6b64 | SOLID], shown);
+            }
+        }
+    }
+
+    /// Four straight lines inside of the bounds: top and left, then bottom and right.
+    fn frame(&self, [l, t, r, b]: [f32; 4], width: f32, inks: [u32; 2], alpha: f32) {
+        for (bounds, ink) in [
+            ([l, t, r, t + width], inks[0]),
+            ([l, t + width, l + width, b - width], inks[0]),
+            ([l, b - width, r, b], inks[1]),
+            ([r - width, t + width, r, b - width], inks[1]),
+        ] {
+            self.fill_card(bounds, 0.0, ink, alpha);
         }
     }
 

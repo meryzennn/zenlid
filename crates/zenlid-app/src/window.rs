@@ -166,6 +166,7 @@ enum WheelTarget {
     Tasks,
     Shelf,
     Words,
+    Mixer,
     Sessions,
     ClaudePages,
     Tabs,
@@ -250,6 +251,8 @@ struct Notch {
     menu_open: Cell<bool>,
     /// A shelf item is on its way to another program.
     dragging: Cell<bool>,
+    /// Screenshots do not see the notch.
+    unseen: Cell<bool>,
     press_at: Cell<POINT>,
     last_click: Cell<Option<(u64, Instant)>>,
     mode: Cell<NotchMode>,
@@ -1694,6 +1697,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 let mut d = d.borrow_mut();
                 d.seek = None;
                 d.volume_drag = None;
+                d.mix_drag = None;
             }
             Ok(())
         }
@@ -1945,6 +1949,7 @@ pub fn run(preview: Preview) -> Result<()> {
         auto_notice: Cell::new(None),
         menu_open: Cell::new(false),
         dragging: Cell::new(false),
+        unseen: Cell::new(false),
         press_at: Cell::new(POINT::default()),
         last_click: Cell::new(None),
         mode: Cell::new(initial_mode),

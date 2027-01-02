@@ -1,6 +1,8 @@
 use super::{
+    capture::CAPTURE,
     face::Face,
     icons::Icon,
+    mixer::SOUND,
     prayer::PRAYER,
     shelf::SHELF,
     system::SYSTEM,
@@ -661,6 +663,10 @@ impl Renderer {
             }
         } else if v.page == Page::Prayer {
             "Prayer times".into()
+        } else if v.page == Page::Sound {
+            "Sound".into()
+        } else if v.page == Page::Capture {
+            "Screenshots".into()
         } else if v.page == Page::Tasks {
             match d.todo.open() {
                 0 => "To-do".into(),
@@ -825,6 +831,8 @@ impl Renderer {
                 Page::Weather => (Icon::CloudSun, WEATHER),
                 Page::Prayer => (Icon::Moon, PRAYER),
                 Page::Tasks => (Icon::Tasks, TASKS),
+                Page::Sound => (Icon::Speaker, SOUND),
+                Page::Capture => (Icon::Camera, CAPTURE),
             };
             let current = page == v.page;
             let size = if current { 20.0 } else { 6.0 };
@@ -1137,6 +1145,10 @@ impl Renderer {
             self.prayer(v, d);
         } else if page == Page::Tasks {
             self.todo(v, d);
+        } else if page == Page::Sound {
+            self.mixer(v, d);
+        } else if page == Page::Capture {
+            self.shots(v, d);
         } else if d.idle() {
             self.buddy([270.0, 85.0], 17.0, Mood::of(d, unix_now()), d.scene(v.now));
             let hint = "Activity appears when an agent with hooks starts work.";

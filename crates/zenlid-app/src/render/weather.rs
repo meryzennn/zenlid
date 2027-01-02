@@ -88,7 +88,7 @@ impl Renderer {
             Some(next) if d.span == Span::Tomorrow => (next.code, true),
             _ => (f.code, f.day),
         };
-        let light = self.theme == Theme::Light;
+        let light = self.theme.is_light();
         // Dark text needs a pale sky.
         let tone = super::live::mix(tint(code, day), WHITE, if light { 0.62 } else { 0.0 });
         // On glass the sky only tints what shines through.

@@ -64,10 +64,11 @@ pub enum Icon {
     CapsLock,
     Text,
     Link,
+    Camera,
 }
 
 /// Every icon, in the order of its discriminant.
-pub const ALL: [Icon; 57] = [
+pub const ALL: [Icon; 58] = [
     Icon::Agents,
     Icon::Music,
     Icon::Settings,
@@ -125,6 +126,7 @@ pub const ALL: [Icon; 57] = [
     Icon::CapsLock,
     Icon::Text,
     Icon::Link,
+    Icon::Camera,
 ];
 
 #[derive(Clone, Copy)]
@@ -967,6 +969,25 @@ impl Icon {
                 Line(20.0, 2.0),
                 Close,
             ]],
+            Self::Camera => &[
+                &[
+                    Move(3.0, 7.5),
+                    Line(7.5, 7.5),
+                    Line(9.5, 4.5),
+                    Line(14.5, 4.5),
+                    Line(16.5, 7.5),
+                    Line(21.0, 7.5),
+                    Line(21.0, 19.5),
+                    Line(3.0, 19.5),
+                    Close,
+                ],
+                &[
+                    Move(12.0, 9.5),
+                    Arc(12.0, 16.5, 3.5, 3.5, false),
+                    Arc(12.0, 9.5, 3.5, 3.5, false),
+                    Close,
+                ],
+            ],
             Self::Restart => &[&[
                 Move(19.5, 12.5),
                 Arc(17.3, 7.2, 7.5, 7.5, true),

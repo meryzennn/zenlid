@@ -6,8 +6,8 @@ use serde_json::{Map, Value};
 use std::io;
 
 pub const VERSION: u64 = 2;
-pub const TABS: [&str; 8] = [
-    "agents", "music", "timer", "shelf", "tasks", "system", "weather", "prayer",
+pub const TABS: [&str; 10] = [
+    "agents", "music", "timer", "shelf", "tasks", "system", "weather", "prayer", "sound", "capture",
 ];
 /// Choices for hiding an idle notch, in minutes. Zero keeps it visible.
 pub const IDLE_MINUTES: [u32; 4] = [0, 1, 5, 10];
@@ -24,8 +24,9 @@ pub const ACCENTS: [(&str, u32); 6] = [
     ("silver", 0xd8dbe2),
 ];
 /// Looks of the notch and of Settings. `glass` lets the desktop shine through.
-pub const THEMES: [&str; 7] = [
-    "black", "graphite", "midnight", "forest", "plum", "light", "glass",
+pub const THEMES: [&str; 10] = [
+    "black", "graphite", "midnight", "forest", "plum", "light", "glass", "brutal", "terminal",
+    "retro",
 ];
 /// Minutes from imsak to Fajr. Zero turns imsak off.
 pub const IMSAK_MINUTES: [u32; 4] = [0, 5, 10, 15];
@@ -70,6 +71,8 @@ section!(Config {
     prayer: Prayer = Prayer::default(),
     fasting: Fasting = Fasting::default(),
     tasks: Tasks = Tasks::default(),
+    sound: Sound = Sound::default(),
+    capture: Capture = Capture::default(),
     #[serde(skip)]
     recovered: bool = false,
 });
@@ -239,6 +242,27 @@ section!(Tasks {
     enabled: bool = false,
 });
 
+section!(Sound {
+    enabled: bool = false,
+    /// Writes a volume as `64%` rather than `64`.
+    percent_sign: bool = true,
+});
+
+impl Sound {
+    /// A level from 0 to 1 as the notch writes it.
+    #[must_use]
+    pub fn number(&self, level: f32) -> String {
+        let sign = if self.percent_sign { "%" } else { "" };
+        format!("{}{sign}", (level * 100.0).round())
+    }
+}
+
+section!(Capture {
+    enabled: bool = false,
+    /// Where screenshots go. Without one, a folder of Zenlid inside of Pictures.
+    folder: Option<String> = None,
+});
+
 // Shelf, Weather, Prayer times and To-do wait until someone turns them on, so that a new
 // notch is not crowded.
 section!(Shelf {
@@ -361,6 +385,14 @@ impl Weather {
     }
 }
 
+/// Whether this is a full Windows path. The core also runs where such paths mean nothing.
+fn absolute(path: &str) -> bool {
+    let drive = path.as_bytes().get(..3).is_some_and(|start| {
+        start[0].is_ascii_alphabetic() && start[1] == b':' && matches!(start[2], b'\\' | b'/')
+    });
+    (drive || path.starts_with(r"\\")) && !path.contains(char::is_control)
+}
+
 fn invalid(reason: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, reason)
 }
@@ -398,6 +430,8 @@ impl Config {
             config.system.enabled = false;
             config.weather.enabled = false;
             config.prayer.enabled = false;
+            config.sound.enabled = false;
+            config.capture.enabled = false;
             config.claude.enabled = false;
             return Ok(config);
         }
@@ -564,6 +598,14 @@ impl Config {
         {
             return Err(invalid("Choose a city or enter valid coordinates."));
         }
+        if self
+            .capture
+            .folder
+            .as_deref()
+            .is_some_and(|folder| !absolute(folder))
+        {
+            return Err(invalid("Choose a folder on this PC or the network."));
+        }
         if !(1..=30).contains(&self.shelf.max_items) {
             return Err(invalid("Shelf capacity must be between 1 and 30 items."));
         }
@@ -683,10 +725,30 @@ mod tests {
         assert_eq!(
             complete,
             [
-                "timer", "tasks", "agents", "music", "shelf", "system", "weather", "prayer"
+                "timer", "tasks", "agents", "music", "shelf", "system", "weather", "prayer",
+                "sound", "capture"
             ]
         );
         assert_eq!(Tabs::default().complete(), TABS);
+    }
+
+    #[test]
+    fn sound_and_screenshots_wait_until_someone_turns_them_on() {
+        let mut config = Config::from_json(br#"{"version":2,"audio":{"enabled":true}}"#).unwrap();
+        assert!(!config.sound.enabled && !config.capture.enabled);
+        assert_eq!(config.sound.number(0.637), "64%");
+        config.sound.percent_sign = false;
+        assert_eq!(config.sound.number(1.0), "100");
+        for (folder, fits) in [
+            (r"D:\Pictures\é", true),
+            (r"\\server\share", true),
+            ("", false),
+            (r"Pictures", false),
+            ("C:\\a\nb", false),
+        ] {
+            config.capture.folder = Some(folder.into());
+            assert_eq!(config.validate().is_ok(), fits, "{folder:?}");
+        }
     }
 
     #[test]

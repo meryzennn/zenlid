@@ -104,7 +104,7 @@ fn factory() -> Option<IWICImagingFactory> {
     unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok() }
 }
 
-pub(super) fn executable(path: &Path, edge: u32) -> Option<Artwork> {
+pub fn executable(path: &Path, edge: u32) -> Option<Artwork> {
     // Never ask the shell to resolve a metadata string or a network path.
     if !matches!(path.components().next()?, std::path::Component::Prefix(p) if matches!(p.kind(), std::path::Prefix::Disk(_)))
     {

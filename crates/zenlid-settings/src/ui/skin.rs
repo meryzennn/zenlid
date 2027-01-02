@@ -42,7 +42,7 @@ use zenlid_core::{
     config::{ACCENTS, CLOCKS, THEMES},
     digits::{BARS, DOTS},
     icons::Icon,
-    theme::Theme,
+    theme::{Edge, Theme},
 };
 
 mod question;
@@ -140,7 +140,7 @@ impl Fonts {
                 SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS::default(),
             )?;
             SYSTEM.set(hc.dwFlags.contains(HCF_HIGHCONTRASTON));
-            let dark = i32::from(!SYSTEM.get() && THEME.get() != Theme::Light);
+            let dark = i32::from(!SYSTEM.get() && !THEME.get().is_light());
             let _ = DwmSetWindowAttribute(
                 hwnd,
                 DWMWA_USE_IMMERSIVE_DARK_MODE,
@@ -267,7 +267,7 @@ pub fn recolor(hwnd: HWND, theme: Theme, accent: u32) {
     if THEME.replace(theme) == theme && same_accent {
         return;
     }
-    let dark = i32::from(!SYSTEM.get() && theme != Theme::Light);
+    let dark = i32::from(!SYSTEM.get() && !theme.is_light());
     // SAFETY: Only changes and repaints our own window and its controls.
     unsafe {
         let _ = DwmSetWindowAttribute(
@@ -463,6 +463,33 @@ fn plate(canvas: &Canvas, bounds: [f32; 4], radius: i32, fill: u32) {
     }
 }
 
+/// The card behind a group of controls, with the edge of the theme. Controls are painted on top
+/// of it with its color, so the edge lies around the card instead of in it.
+fn card_plate(canvas: &Canvas, [x, y, w, h]: [f32; 4]) {
+    let edge = THEME.get().edge();
+    if SYSTEM.get() || edge == Edge::Soft {
+        return plate(canvas, [x, y, w, h], 12, CARD);
+    }
+    let line = px(2) as f32;
+    let ink = color(TEXT, COLOR_WINDOWTEXT);
+    let around = |left: f32, right: f32, ink| {
+        let size = [w + left + right, h + left + right];
+        canvas.plate([x - left, y - left, size[0], size[1]], 0.0, ink);
+    };
+    match edge {
+        Edge::Soft => {}
+        Edge::Block => {
+            around(line, 2.5 * line, ink);
+        }
+        Edge::Line => around(1.0, 1.0, color(OUTLINE, COLOR_WINDOWTEXT)),
+        Edge::Bevel => {
+            around(line, 0.0, COLORREF(0xffffff));
+            canvas.plate([x, y, w + line, h + line], 0.0, COLORREF(0x646b6f));
+        }
+    }
+    canvas.plate([x, y, w, h], 0.0, color(CARD, COLOR_WINDOW));
+}
+
 pub fn background(dc: HDC) {
     let (width, height) = form::SIZE;
     for (x, w, rgb) in [
@@ -488,7 +515,7 @@ pub fn background(dc: HDC) {
     rule(left, form::FOOTER, span);
     let page = PAGE.get();
     for (card, rows) in form::groups(page) {
-        plate(&canvas, scaled(card), 12, CARD);
+        card_plate(&canvas, scaled(card));
         for &y in rows {
             rule(left + 14, y, span - 28);
         }
@@ -623,6 +650,8 @@ fn nav_icon(id: i32) -> Icon {
         form::WEATHER => Icon::CloudSun,
         form::PRAYER => Icon::Moon,
         form::FASTING => Icon::Fasting,
+        form::MIXER => Icon::Horn,
+        form::CAPTURE => Icon::Camera,
         _ => Icon::About,
     }
 }
@@ -633,7 +662,7 @@ pub fn button(item: &DRAWITEMSTRUCT) {
 
 fn paint_button(dc: HDC, item: &DRAWITEMSTRUCT) {
     let id = item.CtlID as i32;
-    let nav = (form::FASTING..=form::ABOUT).contains(&id);
+    let nav = (form::FIRST_PAGE..=form::ABOUT).contains(&id);
     let has = |state: windows::Win32::UI::Controls::ODS_FLAGS| item.itemState.0 & state.0 != 0;
     // SAFETY: The selection flag belongs to this live button.
     let active = nav && unsafe { GetWindowLongPtrW(item.hwndItem, GWLP_USERDATA) } != 0;
@@ -1355,11 +1384,7 @@ fn paint_theme(
 ) {
     let unit = |dip: i32| px(dip) as f32;
     let screen = [unit(3), unit(1), width - unit(6), unit(32)];
-    let desktop = if theme == Theme::Light {
-        0x9db8e8
-    } else {
-        0x6a5acd
-    };
+    let desktop = if theme.is_light() { 0x9db8e8 } else { 0x6a5acd };
     canvas.plate(screen, unit(8), color(bgr(desktop), COLOR_WINDOW));
     let notch = [unit(10), unit(1), width - unit(20), unit(14)];
     let (black, white) = theme.ends();
@@ -1370,7 +1395,15 @@ fn paint_theme(
         black
     };
     let plain = |rgb: u32| COLORREF(bgr(rgb));
-    canvas.plate(notch, unit(5), plain(fill));
+    let round = if theme.edge() == Edge::Soft { 5 } else { 1 };
+    if theme.edge() == Edge::Block {
+        let shadow = [notch[0] + unit(2), notch[1] + unit(2), notch[2], notch[3]];
+        canvas.plate(shadow, 0.0, plain(white));
+    }
+    canvas.plate(notch, unit(round), plain(fill));
+    if theme.edge() != Edge::Soft {
+        canvas.outline(notch, 1.0, plain(white), unit(1));
+    }
     if theme == Theme::Glass {
         canvas.outline(notch, unit(5), plain(mix(desktop, 0xffffff, 60)), 1.0);
     }

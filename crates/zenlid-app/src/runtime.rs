@@ -1,11 +1,13 @@
 //! The window never waits for files, child processes, COM or named pipes.
 use crate::{
     accounts::{Accounts, Check, Gauges},
+    capture::{self, Shot, What},
     clipboard::{self, Clipboard},
     files::{self, Inspect, Look},
     hud::{self, Level},
     lyrics,
     media::{Media, MediaCommand, MediaSnapshot},
+    mixer::{self, Mix, Set},
     presence::Presence,
     quota::{Quota, QuotaCommand, QuotaUpdate},
     system,
@@ -85,6 +87,10 @@ pub enum Command {
     Reveal(String),
     /// Read the PC while the System page is visible.
     Watch(bool),
+    /// Read the volumes while the Sound page is visible.
+    Mix(bool),
+    SetVolume(Set),
+    Capture(What),
     /// The agents that have sessions on the notch.
     Present(Links),
     /// Run the installer of a new version, which closes this one.
@@ -139,6 +145,8 @@ pub enum Change {
     Hud(Level),
     Look(u64, Look),
     System(Sample),
+    Mix(Mix),
+    Shot(Shot),
     Weather(Source, Report),
     /// The installer of a new version is ready.
     Update(PathBuf),
@@ -286,6 +294,7 @@ fn run(rx: Receiver<Command>, out: Publisher) {
     let mut media: Option<Media> = None;
     // Dropping the handle ends the readings.
     let mut _monitor = None;
+    let mut mixer = None;
     let mut forecasts = None;
     let mut updates = None;
     let mut words = None;
@@ -709,6 +718,22 @@ fn run(rx: Receiver<Command>, out: Publisher) {
             }
             Command::Open(path) => files::open(path),
             Command::Reveal(path) => files::reveal(&path),
+            Command::Mix(on) => {
+                mixer = on.then(|| {
+                    let p = out.clone();
+                    mixer::watch(move |mix| p.post(Change::Mix(mix)))
+                });
+            }
+            Command::SetVolume(set) => {
+                if let Some(mixer) = &mixer {
+                    let _ = mixer.send(set);
+                }
+            }
+            Command::Capture(what) => {
+                let folder = previous.as_ref().and_then(|cfg| cfg.capture.folder.clone());
+                let p = out.clone();
+                capture::start(what, folder, move |shot| p.post(Change::Shot(shot)));
+            }
             Command::Watch(on) => {
                 _monitor = on.then(|| {
                     let p = out.clone();

@@ -4,6 +4,7 @@
 
 pub mod accounts;
 pub mod agents;
+pub mod capture;
 pub mod chime;
 mod claude;
 pub mod claude_settings;
