@@ -1,4 +1,5 @@
-//! The Control Center: switches, volume, brightness and the song. And the page with all pages.
+//! The Control Center: switches, volume, brightness and the song.
+//! And the drawer of the bar.
 
 use super::{
     icons::Icon,
@@ -8,8 +9,8 @@ use super::{
 use crate::{
     control::Power,
     dashboard::{
-        Action, Control, Dashboard, MixAction, PLAYER_BUTTONS, Slider, Tile, knob_track, page_card,
-        slider_bar,
+        Action, Control, Dashboard, MixAction, PLAYER_BUTTONS, Slider, Tile, drawer, drawer_cell,
+        knob_track, slider_bar,
     },
     mixer::Channel,
 };
@@ -20,19 +21,43 @@ const TRACK: u32 = 0x3a3a3f;
 const SOFT: u32 = 0xcbcbd1;
 
 impl Renderer {
-    /// A card for each page that is on, in the order of the tabs.
-    pub(super) fn all_pages(&self, v: &View<'_>, d: &Dashboard) {
-        for (index, page) in d.tabs().enumerate() {
-            let bounds = page_card(index);
-            let [left, top, right, _] = bounds;
-            let x = (left + right) / 2.0;
-            self.card(bounds, 12.0, CARD);
-            self.glow(bounds, d.fx.hover(Action::Page(page), v.now));
-            let (icon, accent) = live::look(page);
-            self.icon(icon, [x, top + 23.0], 20.0, self.ink(accent), 1.0);
-            let style = (12.0, 550, SOFT);
-            self.write([x, top + 50.0], 90.0, page.name(), style, Middle);
+    /// The tabs that have no room in the bar, over the page.
+    pub(super) fn drawer(&self, v: &View<'_>, d: &Dashboard, footer: f32) {
+        let open = d.fx.drawer(v.now);
+        let count = d.more().count();
+        if open == 0.0 || count == 0 {
+            return;
         }
+        let drop = 6.0 * (1.0 - open);
+        let bounds = drawer(count, footer);
+        self.nudge(0.0, drop);
+        self.faded(open, |s| {
+            let round = if s.theme.edge() == Edge::Soft {
+                16.0
+            } else {
+                EDGE_RADIUS
+            };
+            // Cards are a wash on glass, so the page would show through without this.
+            s.fill_card(bounds, round, s.tone(0) | SOLID, 1.0);
+            s.card(bounds, 16.0, CARD);
+            for (i, page) in d.more().enumerate() {
+                let cell = drawer_cell(bounds, i);
+                let x = (cell[0] + cell[2]) / 2.0;
+                if page == v.page {
+                    s.card(
+                        [cell[0] + 1.0, cell[1], cell[2] - 1.0, cell[3]],
+                        12.0,
+                        SURFACE,
+                    );
+                }
+                s.glow(cell, d.fx.hover(Action::Page(page), v.now));
+                let (icon, accent) = live::look(page);
+                s.icon(icon, [x, cell[1] + 18.0], 18.0, s.ink(accent), 1.0);
+                let style = (10.5, 550, SOFT);
+                s.write([x, cell[1] + 41.0], 70.0, page.name(), style, Middle);
+            }
+        });
+        self.nudge(0.0, -drop);
     }
 
     pub(super) fn control(&mut self, v: &View<'_>, d: &Dashboard) {

@@ -1,6 +1,6 @@
 mod control;
 
-pub use control::{PLAYER_BUTTONS, Slider, Tile, knob_track, page_card, slider_bar};
+pub use control::{PLAYER_BUTTONS, Slider, Tile, drawer, drawer_cell, knob_track, slider_bar};
 
 use crate::{
     accounts::Gauges,
@@ -54,6 +54,8 @@ pub enum Action {
     Page(Page),
     /// The arrows at both edges of the panel.
     Turn(Page),
+    /// The button of the bar with the tabs that have no room there.
+    More,
     Open(Option<u64>),
     Detail(bool),
     /// Show the limits of every agent, or go back to the sessions.
@@ -428,10 +430,38 @@ pub struct Effects {
     colors: Option<Instant>,
     hot: Option<Action>,
     heating: Option<Instant>,
-    /// Whether the pointer is at the navigation, and since when.
-    near: bool,
-    near_at: Option<Instant>,
+    /// The tabs, while the pointer is at the navigation.
+    near: Fold,
+    /// The drawer with the other tabs, while the pointer is there.
+    drawer: Fold,
     cooling: Option<(Action, Instant)>,
+}
+
+/// Something that unfolds and folds up again, from wherever it is at the time.
+#[derive(Clone, Copy, Default)]
+struct Fold {
+    out: bool,
+    at: Option<Instant>,
+}
+
+impl Fold {
+    /// Returns whether that changed.
+    fn turn(&mut self, out: bool, now: Instant, animate: bool) -> bool {
+        if self.out == out {
+            return false;
+        }
+        let part = self.part(now);
+        let done = if out { part } else { 1.0 - part };
+        let skip = FADE.mul_f32(1.0 - (1.0 - done).cbrt());
+        self.out = out;
+        self.at = animate.then(|| now.checked_sub(skip)).flatten();
+        true
+    }
+    /// How far it has unfolded, from 0 to 1.
+    fn part(&self, now: Instant) -> f32 {
+        let t = eased(self.at, FADE, now);
+        if self.out { t } else { 1.0 - t }
+    }
 }
 
 /// Even progress, or 1 when nothing is running.
@@ -501,7 +531,8 @@ impl Effects {
             self.mark,
             self.colors,
             self.heating,
-            self.near_at,
+            self.near.at,
+            self.drawer.at,
             self.cooling.map(|(_, at)| at),
         ]
         .iter()
@@ -521,7 +552,8 @@ impl Effects {
             (&mut self.mark, HUD_MOTION),
             (&mut self.colors, COLORS),
             (&mut self.heating, HOVER),
-            (&mut self.near_at, FADE),
+            (&mut self.near.at, FADE),
+            (&mut self.drawer.at, FADE),
         ] {
             start.take_if(|at| now.saturating_duration_since(*at) >= length);
         }
@@ -536,21 +568,18 @@ impl Effects {
     }
     /// Turn the dots into tabs, or back. Returns whether that changed.
     pub fn reach(&mut self, near: bool, now: Instant) -> bool {
-        if self.near == near {
-            return false;
-        }
-        // Continue from the current size when the pointer turns back halfway.
-        let bar = self.bar(now);
-        let done = if near { bar } else { 1.0 - bar };
-        let skip = FADE.mul_f32(1.0 - (1.0 - done).cbrt());
-        self.near = near;
-        self.near_at = self.begin(now).and_then(|at| at.checked_sub(skip));
-        true
+        self.near.turn(near, now, self.enabled)
+    }
+    /// Open the drawer with the other tabs, or close it. Returns whether that changed.
+    pub fn pull(&mut self, open: bool, now: Instant) -> bool {
+        self.drawer.turn(open, now, self.enabled)
+    }
+    pub fn drawer(&self, now: Instant) -> f32 {
+        self.drawer.part(now)
     }
     /// How far the navigation has unfolded from dots to tabs.
     pub fn bar(&self, now: Instant) -> f32 {
-        let t = eased(self.near_at, FADE, now);
-        if self.near { t } else { 1.0 - t }
+        self.near.part(now)
     }
     /// How far the new colors have replaced the old ones.
     pub fn colors(&self, now: Instant) -> f32 {
@@ -876,7 +905,6 @@ impl Dashboard {
             Page::Prayer => self.config.prayer.enabled,
             Page::Tasks => self.config.tasks.enabled,
             Page::Control | Page::Sound | Page::Capture => self.config.control.enabled,
-            Page::All => return self.folds(),
         };
         on && !self.config.tabs.hidden.iter().any(|s| s == page.id())
     }
@@ -1775,7 +1803,6 @@ impl Dashboard {
             }
             Page::Tasks => 332.0,
             Page::Control => self.control_height(),
-            Page::All => self.all_height(),
             Page::System => self.system_height(),
             Page::Music if self.audio.app.is_empty() => 234.0,
             Page::Music
@@ -1971,7 +1998,8 @@ impl Dashboard {
     }
     /// Left edge and width of the tab bar.
     pub fn nav(&self) -> (f32, f32) {
-        let width = 54.0 + 40.0 * self.bar().count() as f32;
+        let buttons = self.bar().count() + usize::from(self.more().next().is_some());
+        let width = 54.0 + 40.0 * buttons as f32;
         (270.0 - width / 2.0, width)
     }
     pub fn over_volume(&self, page: Page, x: f32, y: f32) -> bool {
@@ -2972,6 +3000,9 @@ impl Dashboard {
             return Some(left.map_or(Action::Open(self.readable), Action::Page));
         }
         let footer = crate::render::panel_footer_top(mode);
+        if y < footer && self.at_drawer(mode, x, y) {
+            return self.drawer_target(footer, x, y);
+        }
         if (footer..footer + 36.0).contains(&y) {
             let (left, width) = self.nav();
             // Many tabs reach into the place of the arrows.
@@ -2984,9 +3015,11 @@ impl Dashboard {
             if (width - 46.0..width).contains(&x) {
                 return Some(Action::Settings);
             }
-            return self.bar().enumerate().find_map(|(i, p)| {
+            let more = self.more().next().map(|_| Action::More);
+            let buttons = self.bar().map(Action::Page).chain(more);
+            return buttons.enumerate().find_map(|(i, action)| {
                 let left = 4.0 + i as f32 * 40.0;
-                (left..left + 40.0).contains(&x).then_some(Action::Page(p))
+                (left..left + 40.0).contains(&x).then_some(action)
             });
         }
         if self.slide.is_some() {
@@ -3162,8 +3195,6 @@ impl Dashboard {
             return self.mix_target(x, y).map(Action::Mix);
         } else if page == Page::Control {
             return self.control_target(x, y);
-        } else if page == Page::All {
-            return self.all_target(x, y);
         } else if page == Page::Capture {
             // The next one could take its place in the middle of a drag.
             let last = self.saved_shot().filter(|_| !self.capturing);
@@ -3238,16 +3269,17 @@ mod tests {
         d.config.shelf.enabled = true;
         d.config.weather.enabled = true;
         d.config.prayer.enabled = true;
-        let tabs: Vec<_> = d.bar().collect();
-        assert_eq!(tabs.len(), 6);
+        let more = d.more().next().map(|_| Action::More);
+        let buttons: Vec<_> = d.bar().map(Action::Page).chain(more).collect();
+        assert_eq!(buttons.len(), 6);
         let mode = NotchMode::Panel(316);
         let y = crate::render::panel_footer_top(mode) + 15.0;
         let (left, width) = d.nav();
         let at = |x| d.target(mode, Page::Timer, x, y);
-        for (index, page) in tabs.into_iter().enumerate() {
+        for (index, action) in buttons.into_iter().enumerate() {
             let start = left + 4.0 + index as f32 * 40.0;
-            assert!(at(start + 1.0) == Some(Action::Page(page)));
-            assert!(at(start + 39.0) == Some(Action::Page(page)));
+            assert!(at(start + 1.0) == Some(action));
+            assert!(at(start + 39.0) == Some(action));
         }
         assert!(at(left + width - 2.0) == Some(Action::Settings));
         assert!(matches!(at(20.0), Some(Action::Turn(_))));

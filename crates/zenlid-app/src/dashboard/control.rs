@@ -1,11 +1,15 @@
-//! The Control Center page, and the page with all pages.
+//! The Control Center page, and the drawer with the tabs that have no room in the bar.
 
 use super::*;
-use crate::control::{Power, Screen, Turn};
+use crate::{
+    control::{Power, Screen, Turn},
+    render::panel_footer_top,
+};
+use zenlid_core::config::Tabs;
 
-/// As many tabs as the bar has room for beside the button for all pages.
-const BAR: usize = 5;
-const COLUMNS: usize = 5;
+/// One tab in the drawer, and the space around all of them.
+const CELL: [f32; 2] = [72.0, 50.0];
+const PAD: f32 = 5.0;
 
 const TOP: f32 = 49.0;
 const GAP: f32 = 7.0;
@@ -45,10 +49,22 @@ fn cell(index: usize, count: usize, top: f32, height: f32) -> [f32; 4] {
     [left, top, left + width - GAP, top + height]
 }
 
-/// The place of a page between all pages.
-pub fn page_card(index: usize) -> [f32; 4] {
-    let top = 51.0 + 69.0 * (index / COLUMNS) as f32;
-    cell(index % COLUMNS, COLUMNS, top, 62.0)
+/// The drawer with that many tabs. It stands above its button, the last one of the bar.
+pub fn drawer(count: usize, footer: f32) -> [f32; 4] {
+    let half = count as f32 * CELL[0] / 2.0 + PAD;
+    let button =
+        270.0 - 54.0 / 2.0 - 40.0 * (Tabs::BAR + 1) as f32 / 2.0 + 24.0 + 40.0 * Tabs::BAR as f32;
+    let bottom = footer - 6.0;
+    [
+        button - half,
+        bottom - CELL[1] - 2.0 * PAD,
+        button + half,
+        bottom,
+    ]
+}
+pub fn drawer_cell([left, top, ..]: [f32; 4], index: usize) -> [f32; 4] {
+    let x = left + PAD + CELL[0] * index as f32;
+    [x, top + PAD, x + CELL[0], top + PAD + CELL[1]]
 }
 
 /// The thick bar of a slider inside of its card. The one of the volume leaves room for a button.
@@ -75,19 +91,29 @@ pub enum Slider {
 }
 
 impl Dashboard {
-    /// The buttons of the bar. With many tabs, the last one leads to all pages.
+    /// The tabs in the bar.
     pub fn bar(&self) -> impl Iterator<Item = Page> + '_ {
-        let folded = self.page_enabled(Page::All);
-        self.tabs()
-            .take(if folded { BAR } else { usize::MAX })
-            .chain(folded.then_some(Page::All))
+        self.tabs().take(Tabs::in_bar(self.tabs().count()))
     }
-    /// One tab more than fits would only trade places with the button.
-    pub(super) fn folds(&self) -> bool {
-        self.tabs().count() > BAR + 1
+    /// The tabs in the drawer. Without any, the bar has no button for it.
+    pub fn more(&self) -> impl Iterator<Item = Page> + '_ {
+        self.tabs().skip(Tabs::in_bar(self.tabs().count()))
     }
-    pub(super) fn all_height(&self) -> f32 {
-        page_card(self.tabs().count().max(1) - 1)[3] + 59.0
+    /// Whether the pointer keeps the drawer open. On the way from its button to the outer tabs it
+    /// crosses the bar.
+    pub fn at_drawer(&self, mode: NotchMode, x: f32, y: f32) -> bool {
+        let footer = panel_footer_top(mode);
+        let [left, top, right, _] = drawer(self.more().count(), footer);
+        self.fx.drawer.out
+            && mode.is_panel()
+            && self.tour.is_none()
+            && holds([left, top, right, footer + 36.0], x, y)
+    }
+    pub(super) fn drawer_target(&self, footer: f32, x: f32, y: f32) -> Option<Action> {
+        let bounds = drawer(self.more().count(), footer);
+        let mut pages = self.more().enumerate();
+        pages
+            .find_map(|(i, page)| holds(drawer_cell(bounds, i), x, y).then_some(Action::Page(page)))
     }
 
     /// The buttons of the page. What the PC does not have leaves no gap.
@@ -139,10 +165,6 @@ impl Dashboard {
         bottom.unwrap_or_else(|| self.sliders_bottom()) + 59.0
     }
 
-    pub(super) fn all_target(&self, x: f32, y: f32) -> Option<Action> {
-        let mut pages = self.tabs().enumerate();
-        pages.find_map(|(i, page)| holds(page_card(i), x, y).then_some(Action::Page(page)))
-    }
     fn slider_at(&self, x: f32, y: f32) -> Option<(Slider, [f32; 4])> {
         self.sliders().find(|(_, card)| holds(*card, x, y))
     }
@@ -333,36 +355,53 @@ mod tests {
     }
 
     #[test]
-    fn many_tabs_fold_behind_one_button_and_all_of_them_can_be_opened() {
+    fn many_tabs_wait_in_a_drawer_that_opens_under_the_pointer() {
         let mut d = all_on();
-        assert_eq!(d.tabs().count(), 9);
-        let bar: Vec<_> = d.bar().collect();
-        assert_eq!(bar.len(), 6);
-        assert!(bar[..5].iter().copied().eq(d.tabs().take(5)) && bar[5] == Page::All);
+        let now = Instant::now();
+        assert!(d.bar().chain(d.more()).eq(d.tabs()));
+        assert_eq!((d.bar().count(), d.more().count()), (5, 4));
 
-        let mode = d.panel(Page::All);
-        let open: Vec<_> = (0..9)
-            .map(|i| center(page_card(i)))
-            .map(|[x, y]| d.target(mode, Page::All, x, y))
-            .collect();
-        assert!(
-            open.into_iter()
-                .eq(d.tabs().map(|page| Some(Action::Page(page))))
-        );
-        let [x, y] = center(page_card(9));
-        assert!(d.target(mode, Page::All, x, y).is_none());
+        let (mode, page) = (d.panel(Page::Timer), Page::Timer);
+        let footer = panel_footer_top(mode);
+        let bounds = drawer(4, footer);
+        let button = [(bounds[0] + bounds[2]) / 2.0, footer + 18.0];
+        assert!(d.target(mode, page, button[0], button[1]) == Some(Action::More));
+        let cells = (0..4).map(|i| center(drawer_cell(bounds, i)));
+        let cells: Vec<_> = cells.collect();
+        // While it is closed, the page below takes the clicks.
+        assert!(cells.iter().all(|&[x, y]| {
+            !d.at_drawer(mode, x, y)
+                && !d
+                    .more()
+                    .any(|p| d.target(mode, page, x, y) == Some(Action::Page(p)))
+        }));
 
-        // The wheel still goes through every page. Between all pages it has nowhere to go.
+        d.fx.pull(true, now);
+        let found = cells.iter().map(|&[x, y]| d.target(mode, page, x, y));
+        assert!(found.eq(d.more().map(|p| Some(Action::Page(p)))));
+        // The straight way from the button to each tab never leaves it.
+        for cell in &cells {
+            for step in 0..=20 {
+                let part = step as f32 / 20.0;
+                let [x, y] = [0, 1].map(|i| button[i] + (cell[i] - button[i]) * part);
+                assert!(d.at_drawer(mode, x, y));
+            }
+        }
+        // The gap between the drawer and the bar belongs to neither of them.
+        assert!(d.target(mode, page, button[0], footer - 3.0).is_none());
+        assert!(!d.at_drawer(mode, button[0], bounds[1] - 1.0));
+        assert!(!d.at_drawer(NotchMode::Compact, button[0], button[1]));
+
+        // The wheel goes through every tab.
         let last = d.tabs().last().unwrap();
         assert_eq!(d.neighbor(last, 1), d.tabs().next());
-        assert!(d.neighbor(Page::All, 1).is_none());
 
-        // Six tabs fit, so nothing is hidden, and the page that led to them closes.
+        // Six tabs fit, so there is no drawer.
         for id in ["system", "control", "prayer"] {
             d.config.tabs.hidden.push(id.into());
         }
         assert!(d.bar().eq(d.tabs()) && d.tabs().count() == 6);
-        assert_eq!(Some(d.page(Page::All)), d.tabs().next());
+        assert!(d.target(mode, page, 350.0, footer + 18.0) != Some(Action::More));
     }
 
     #[test]

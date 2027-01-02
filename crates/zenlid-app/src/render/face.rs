@@ -1,4 +1,4 @@
-//! The looks of the time: two fonts, and three sets of digits that are drawn by hand.
+//! The looks of the time: two fonts, and the digits that are drawn by hand.
 
 use super::{
     r#type::{
@@ -8,9 +8,12 @@ use super::{
     *,
 };
 use crate::dashboard::Dashboard;
-use zenlid_core::digits::{BARS, DOTS};
+use zenlid_core::digits::{BARS, DOTS, hands};
 
 const UNLIT: u32 = 0x1d1d21;
+
+/// The gas in a tube with numbers.
+const NEON: u32 = 0xff8b3d;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Face {
@@ -19,49 +22,45 @@ pub(super) enum Face {
     Dots,
     Pixels,
     Segments,
+    /// Cards that turn over, as at an old station.
+    Flip,
+    /// Thin numbers that glow.
+    Nixie,
+    /// Thick round numbers.
+    Bubble,
+    /// Hands beside the time.
+    Analog,
+    /// One column of lights for each digit: 8, 4, 2 and 1 from above.
+    Binary,
 }
 
 /// Everything about drawn digits follows from the size of the text beside them.
 #[derive(Clone, Copy)]
 struct Grid {
-    pitch: f32,
     height: f32,
+    digit: f32,
+    colon: f32,
+    gap: f32,
+    /// A dot, or the width of the pen.
+    pitch: f32,
 }
 
 impl Grid {
     fn new(face: Face, size: f32) -> Self {
-        let pitch = size * 2.0 / 15.0;
+        let [height, digit, colon, gap, pitch] = match face {
+            Face::Segments => [0.86, 0.4816, 0.1376, 0.1892, 0.1462],
+            Face::Flip => [1.16, 0.72, 0.16, 0.09, 0.115],
+            Face::Nixie => [0.82, 0.53, 0.1, 0.22, 0.085],
+            Face::Bubble => [0.86, 0.62, 0.22, 0.05, 0.21],
+            Face::Binary => [1.08, 0.235, 0.08, 0.1, 0.27],
+            _ => [14.0 / 15.0, 10.0 / 15.0, 2.0 / 15.0, 2.0 / 15.0, 2.0 / 15.0],
+        };
         Self {
-            pitch,
-            height: if face == Face::Segments {
-                size * 0.86
-            } else {
-                pitch * 7.0
-            },
-        }
-    }
-
-    fn digit(self, face: Face) -> f32 {
-        if face == Face::Segments {
-            self.height * 0.56
-        } else {
-            self.pitch * 5.0
-        }
-    }
-
-    fn colon(self, face: Face) -> f32 {
-        if face == Face::Segments {
-            self.height * 0.16
-        } else {
-            self.pitch
-        }
-    }
-
-    fn gap(self, face: Face) -> f32 {
-        if face == Face::Segments {
-            self.height * 0.22
-        } else {
-            self.pitch
+            height: size * height,
+            digit: size * digit,
+            colon: size * colon,
+            gap: size * gap,
+            pitch: size * pitch,
         }
     }
 }
@@ -86,6 +85,11 @@ impl Face {
             "dots" => Self::Dots,
             "pixels" => Self::Pixels,
             "segments" => Self::Segments,
+            "flip" => Self::Flip,
+            "nixie" => Self::Nixie,
+            "bubble" => Self::Bubble,
+            "analog" => Self::Analog,
+            "binary" => Self::Binary,
             _ => Self::Mono,
         }
     }
@@ -96,14 +100,8 @@ impl Face {
 
     fn digits(self, text: &str, size: f32) -> f32 {
         let grid = Grid::new(self, size);
-        let width = |c| {
-            if c == ':' {
-                grid.colon(self)
-            } else {
-                grid.digit(self)
-            }
-        };
-        text.chars().map(|c| width(c) + grid.gap(self)).sum::<f32>() - grid.gap(self)
+        let width = |c| if c == ':' { grid.colon } else { grid.digit };
+        text.chars().map(|c| width(c) + grid.gap).sum::<f32>() - grid.gap
     }
 
     /// Width of a time in whole DIP.
@@ -121,9 +119,21 @@ impl Face {
                 fonts.measure(word, aside(size), 650) + size * 0.24
             }
         });
-        (self.digits(digits, size) + words[0] + words[1]).ceil()
+        (self.middle(fonts, digits, size) + words[0] + words[1]).ceil()
+    }
+
+    /// Width of the time without the words beside it.
+    fn middle(self, fonts: &Type, text: &str, size: f32) -> f32 {
+        if self == Self::Analog {
+            return size * ROUND + fonts.measure_in(text, size * BESIDE, 700, false);
+        }
+        self.digits(text, size)
     }
 }
+
+/// The small clock with its gap, and the time beside it, as parts of the size.
+const ROUND: f32 = 1.2;
+const BESIDE: f32 = 0.9;
 
 impl Renderer {
     /// Writes the time in the chosen look, with the same baseline as text.
@@ -170,15 +180,52 @@ impl Renderer {
         if !before.is_empty() {
             left += word(before, left) + size * 0.24;
         }
-        self.digits(face, [left, baseline - size * 0.36], digits, size, false);
+        let middle = baseline - size * 0.36;
+        if face == Face::Analog {
+            self.round_clock([left + size * 0.47, middle], size * 0.47, digits);
+            let at = [left + size * ROUND, baseline - size * 0.03];
+            let style = (size * BESIDE, 700, WHITE);
+            self.write_in(at, width, digits, style, Start, false);
+        } else {
+            self.digits(face, [left, middle], digits, size, false);
+        }
         if !after.is_empty() {
-            word(after, left + face.digits(digits, size) + size * 0.24);
+            let end = left + face.middle(&self.fonts, digits, size);
+            word(after, end + size * 0.24);
         }
     }
 
-    /// Big digits around a point. The fonts have no big look of their own, so they get dots.
+    /// A clock with hands. The one for the minutes has the accent color.
+    fn round_clock(&self, [x, y]: [f32; 2], radius: f32, time: &str) {
+        let pen = radius * 0.2;
+        let edge = radius - pen / 2.0;
+        let mut circle = D2D1_ELLIPSE {
+            radiusX: edge,
+            radiusY: edge,
+            ..Default::default()
+        };
+        (circle.point.X, circle.point.Y) = (x, y);
+        // SAFETY: The current batch and brush belong to this context.
+        unsafe {
+            self.brush.SetColor(&color(self.ink(MUTED)));
+            self.target
+                .DrawEllipse(&circle, &self.brush, pen * 0.8, None);
+        }
+        let Some([hour, minute]) = hands(time) else {
+            return;
+        };
+        for ([dx, dy], ink) in [(hour, WHITE), (minute, ACCENT)] {
+            let to = [x + dx * edge, y + dy * edge];
+            self.streak([x, y], to, pen, self.ink(ink), 1.0);
+        }
+    }
+
+    /// Big digits around a point. Looks that only work beside text get dots.
     pub(super) fn dial(&self, face: Face, [x, y]: [f32; 2], text: &str, size: f32) {
-        let face = if face.drawn() { face } else { Face::Dots };
+        let face = match face {
+            Face::Mono | Face::Sans | Face::Analog | Face::Binary => Face::Dots,
+            drawn => drawn,
+        };
         let left = x - face.digits(text, size) / 2.0;
         self.digits(face, [left, y], text, size, true);
     }
@@ -190,6 +237,10 @@ impl Renderer {
         let unlit = unlit && self.contrast.is_none();
         for c in text.chars() {
             match (face, c.to_digit(10)) {
+                (Face::Flip | Face::Nixie | Face::Bubble, digit) => {
+                    self.written(face, [x, top], grid, digit);
+                }
+                (Face::Binary, digit) => self.column([x, top], grid, digit),
                 (Face::Segments, digit) => self.segments([x, top], grid, digit, unlit),
                 (_, Some(digit)) => {
                     for (row, bits) in DOTS[digit as usize].iter().enumerate() {
@@ -207,12 +258,7 @@ impl Renderer {
                     }
                 }
             }
-            x += grid.gap(face)
-                + if c == ':' {
-                    grid.colon(face)
-                } else {
-                    grid.digit(face)
-                };
+            x += grid.gap + if c == ':' { grid.colon } else { grid.digit };
         }
     }
 
@@ -232,9 +278,71 @@ impl Renderer {
         }
     }
 
+    /// A digit from a round pen: on a card, glowing or thick.
+    fn written(&self, face: Face, [x, top]: [f32; 2], grid: Grid, digit: Option<u32>) {
+        let (height, pen) = (grid.height, grid.pitch);
+        let ink = self.ink(if face == Face::Nixie { NEON } else { WHITE });
+        let Some(digit) = digit else {
+            let radius = (pen * 0.62).min(grid.colon / 2.0);
+            let x = x + grid.colon / 2.0;
+            for part in [0.32, 0.68] {
+                let y = top + height * part;
+                let bounds = [x - radius, y - radius, x + radius, y + radius];
+                self.fill_card(bounds, radius, ink, 1.0);
+            }
+            return;
+        };
+        // The line of the pen is as far inside of the box as the pen is wide.
+        let tall = if face == Face::Flip {
+            height * 0.58
+        } else {
+            height
+        } - pen;
+        let step = tall / 10.0;
+        let at = [
+            x + grid.digit / 2.0 - 3.0 * step,
+            top + (height - tall) / 2.0,
+        ];
+        if face == Face::Flip && self.contrast.is_none() {
+            self.card(
+                [x, top, x + grid.digit, top + height],
+                height * 0.14,
+                SURFACE,
+            );
+        }
+        if face == Face::Nixie {
+            for (wide, alpha) in [(4.6, 0.1), (2.6, 0.22)] {
+                self.numeral(digit, at, step, pen * wide, (ink, alpha));
+            }
+        }
+        self.numeral(digit, at, step, pen, (ink, 1.0));
+        if face == Face::Flip && self.contrast.is_none() {
+            // The seam between both halves of the card.
+            let (middle, half) = (top + height / 2.0, height * 0.022);
+            self.fill_card(
+                [x, middle - half, x + grid.digit, middle + half],
+                0.0,
+                0,
+                0.55,
+            );
+        }
+    }
+
+    fn column(&self, [x, top]: [f32; 2], grid: Grid, digit: Option<u32>) {
+        let Some(digit) = digit else { return };
+        for row in 0..4 {
+            let lit = digit >> (3 - row) & 1 == 1;
+            let radius = grid.digit / 2.0 * if lit { 1.0 } else { 0.62 };
+            let [x, y] = [x + grid.digit / 2.0, top + grid.pitch * (row as f32 + 0.5)];
+            let bounds = [x - radius, y - radius, x + radius, y + radius];
+            let ink = if lit { WHITE } else { 0x5c5c63 };
+            self.fill_card(bounds, radius, self.ink(ink), 1.0);
+        }
+    }
+
     fn segments(&self, [x, y]: [f32; 2], grid: Grid, digit: Option<u32>, unlit: bool) {
         let height = grid.height;
-        let thick = height * 0.17;
+        let thick = grid.pitch;
         let bar = |bounds: [f32; 4], lit: bool| {
             let ink = if lit { self.ink(WHITE) } else { UNLIT };
             self.fill_card(bounds, thick * 0.42, ink, 1.0);
@@ -246,8 +354,7 @@ impl Renderer {
             }
             return;
         };
-        let (right, bottom, middle) =
-            (x + grid.digit(Face::Segments), y + height, y + height / 2.0);
+        let (right, bottom, middle) = (x + grid.digit, y + height, y + height / 2.0);
         // Bars end before the corners, so each one stays separate.
         let cut = thick * 0.55;
         let across = |top: f32| [x + cut, top, right - cut, top + thick];
@@ -283,6 +390,11 @@ fn every_look_of_the_time_stays_compact() {
         Face::Dots,
         Face::Pixels,
         Face::Segments,
+        Face::Flip,
+        Face::Nixie,
+        Face::Bubble,
+        Face::Analog,
+        Face::Binary,
     ] {
         let [short, long] = ["9:58", "10:58 PM"].map(|time| face.width(&fonts, time, 15.0, 700));
         assert!(0.0 < short && short < long && long <= 78.0, "{long}");

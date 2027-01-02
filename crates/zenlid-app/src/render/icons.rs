@@ -4,10 +4,14 @@ use super::*;
 use Step::{Arc, Close, Cubic, Line, Move};
 use std::cell::RefCell;
 pub(super) use zenlid_core::icons::Icon;
-use zenlid_core::icons::{ALL, Step};
+use zenlid_core::{
+    digits::LINES,
+    icons::{ALL, Step},
+};
 
 pub(super) struct Icons {
     shapes: Vec<ID2D1PathGeometry>,
+    numerals: Vec<ID2D1PathGeometry>,
     /// The area and the line of each icon, cut into triangles for the graphics card.
     ready: RefCell<Vec<[Option<ID2D1GeometryRealization>; 2]>>,
     round: ID2D1StrokeStyle,
@@ -51,6 +55,63 @@ pub(super) fn shoulder(factory: &ID2D1Factory) -> Result<ID2D1PathGeometry> {
     }
 }
 
+/// A shape from the steps that every renderer shares.
+fn figure<'a>(
+    factory: &ID2D1Factory,
+    steps: impl Iterator<Item = &'a Step>,
+) -> Result<ID2D1PathGeometry> {
+    let point = |x, y| {
+        let mut p = D2D1_ELLIPSE::default().point;
+        p.X = x;
+        p.Y = y;
+        p
+    };
+    // SAFETY: The factory owns the geometry. Its sink receives balanced figures and is closed.
+    unsafe {
+        let shape = factory.CreatePathGeometry()?;
+        let sink = shape.Open()?;
+        sink.SetFillMode(D2D1_FILL_MODE_ALTERNATE);
+        let mut open = false;
+        for step in steps {
+            match *step {
+                Move(x, y) => {
+                    if open {
+                        sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                    }
+                    sink.BeginFigure(point(x, y), D2D1_FIGURE_BEGIN_FILLED);
+                    open = true;
+                }
+                Line(x, y) => sink.AddLine(point(x, y)),
+                Cubic(x1, y1, x2, y2, x, y) => sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                    point1: point(x1, y1),
+                    point2: point(x2, y2),
+                    point3: point(x, y),
+                }),
+                Arc(x, y, width, height, large) => sink.AddArc(&D2D1_ARC_SEGMENT {
+                    point: point(x, y),
+                    size: D2D_SIZE_F { width, height },
+                    rotationAngle: 0.0,
+                    sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                    arcSize: if large {
+                        D2D1_ARC_SIZE_LARGE
+                    } else {
+                        D2D1_ARC_SIZE_SMALL
+                    },
+                }),
+                Close => {
+                    sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                    open = false;
+                }
+            }
+        }
+        if open {
+            sink.EndFigure(D2D1_FIGURE_END_OPEN);
+        }
+        sink.Close()?;
+        Ok(shape)
+    }
+}
+
 impl Icons {
     pub(super) fn round(&self) -> &ID2D1StrokeStyle {
         &self.round
@@ -77,47 +138,11 @@ impl Icons {
             let factory = target.GetFactory()?;
             let mut shapes = Vec::with_capacity(ALL.len());
             for icon in ALL {
-                let shape = factory.CreatePathGeometry()?;
-                let sink = shape.Open()?;
-                sink.SetFillMode(D2D1_FILL_MODE_ALTERNATE);
-                let mut open = false;
-                for step in icon.steps().iter().copied().flatten() {
-                    match *step {
-                        Move(x, y) => {
-                            if open {
-                                sink.EndFigure(D2D1_FIGURE_END_OPEN);
-                            }
-                            sink.BeginFigure(point(x, y), D2D1_FIGURE_BEGIN_FILLED);
-                            open = true;
-                        }
-                        Line(x, y) => sink.AddLine(point(x, y)),
-                        Cubic(x1, y1, x2, y2, x, y) => sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                            point1: point(x1, y1),
-                            point2: point(x2, y2),
-                            point3: point(x, y),
-                        }),
-                        Arc(x, y, width, height, large) => sink.AddArc(&D2D1_ARC_SEGMENT {
-                            point: point(x, y),
-                            size: D2D_SIZE_F { width, height },
-                            rotationAngle: 0.0,
-                            sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
-                            arcSize: if large {
-                                D2D1_ARC_SIZE_LARGE
-                            } else {
-                                D2D1_ARC_SIZE_SMALL
-                            },
-                        }),
-                        Close => {
-                            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
-                            open = false;
-                        }
-                    }
-                }
-                if open {
-                    sink.EndFigure(D2D1_FIGURE_END_OPEN);
-                }
-                sink.Close()?;
-                shapes.push(shape);
+                shapes.push(figure(&factory, icon.steps().iter().copied().flatten())?);
+            }
+            let mut numerals = Vec::with_capacity(LINES.len());
+            for steps in LINES {
+                numerals.push(figure(&factory, steps.iter())?);
             }
             let shoulder = shoulder(&factory)?;
             let round = factory.CreateStrokeStyle(
@@ -217,6 +242,7 @@ impl Icons {
             Ok(Self {
                 ready: RefCell::new(vec![[const { None }; 2]; shapes.len()]),
                 shapes,
+                numerals,
                 round,
                 notch,
                 dashed,
@@ -243,6 +269,37 @@ impl Renderer {
             self.target.SetTransform(&transform);
             self.target
                 .FillGeometry(&self.icons.shoulder, &self.brush, None);
+            self.target.SetTransform(&previous);
+        }
+    }
+
+    /// Writes a number with a round pen. The place, the size of one step and the width of the pen
+    /// are in DIP.
+    pub(super) fn numeral(
+        &self,
+        digit: u32,
+        [x, y]: [f32; 2],
+        step: f32,
+        pen: f32,
+        (ink, alpha): (u32, f32),
+    ) {
+        let mut previous = Default::default();
+        // SAFETY: The geometry, brush and context share one factory. The transform is restored
+        // before returning.
+        unsafe {
+            self.target.GetTransform(&mut previous);
+            let mut transform = previous;
+            transform.M11 *= step;
+            transform.M12 *= step;
+            transform.M21 *= step;
+            transform.M22 *= step;
+            transform.M31 += x * previous.M11 + y * previous.M21;
+            transform.M32 += x * previous.M12 + y * previous.M22;
+            self.target.SetTransform(&transform);
+            self.brush.SetColor(&self.paint(ink, alpha));
+            let shape = &self.icons.numerals[digit as usize];
+            self.target
+                .DrawGeometry(shape, &self.brush, pen / step, &self.icons.round);
             self.target.SetTransform(&previous);
         }
     }

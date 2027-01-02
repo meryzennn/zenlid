@@ -486,7 +486,6 @@ pub(super) fn look(page: Page) -> (Icon, u32) {
         Page::Sound => (Icon::Speaker, SOUND),
         Page::Capture => (Icon::Camera, CAPTURE),
         Page::Control => (Icon::Sliders, CONTROL),
-        Page::All => (Icon::Grid, WHITE),
     }
 }
 
@@ -777,8 +776,10 @@ impl Renderer {
             );
         }
         let entered = d.fx.entered(1, v.now);
+        // The page steps back while the drawer is open.
+        let shown = entered * (1.0 - 0.6 * d.fx.drawer(v.now));
         // SAFETY: The brush belongs to this context, and `live` restores its opacity.
-        unsafe { self.brush.SetOpacity(entered) };
+        unsafe { self.brush.SetOpacity(shown) };
         let banner_offset = d.moving_top(v.now);
         self.lower_content(banner_offset + 14.0 * (1.0 - entered));
         if let Some((from, start)) = d.slide {
@@ -824,6 +825,7 @@ impl Renderer {
         // SAFETY: The brush belongs to this context, and `live` restores its opacity.
         unsafe { self.brush.SetOpacity(entered) };
         self.navigation(v, d, footer + 10.0 * (1.0 - entered));
+        self.drawer(v, d, footer);
     }
     fn navigation(&self, v: &View<'_>, d: &Dashboard, y: f32) {
         let center = y + 18.0;
@@ -840,7 +842,9 @@ impl Renderer {
         let open = d.fx.bar(v.now);
         let lerp = |from: f32, to: f32| from + (to - from) * open;
         let (left, width) = d.nav();
-        let count = d.bar().count() as f32;
+        let more = d.more().next().map(|_| None);
+        let buttons = || d.bar().map(Some).chain(more);
+        let count = buttons().count() as f32;
         let dots = 14.0 * count + 6.0;
         let dots_left = 270.0 - dots / 2.0;
         self.card_alpha(
@@ -857,10 +861,15 @@ impl Renderer {
         let mut dot = dots_left;
         let shown = v.page.home();
         let folded = !d.bar().any(|page| page == shown);
-        for (i, page) in d.bar().enumerate() {
+        for (i, page) in buttons().enumerate() {
             // A page that is not in the bar shows itself on the button that leads to it.
-            let current = page == shown || (page == Page::All && folded);
-            let (icon, accent) = look(if current { shown } else { page });
+            let current = page.map_or(folded, |page| page == shown);
+            let (icon, accent) = match page {
+                Some(page) => look(page),
+                None if current => look(shown),
+                None => (Icon::Grid, WHITE),
+            };
+            let action = page.map_or(Action::More, Action::Page);
             let size = if current { 20.0 } else { 6.0 };
             let x = lerp(dot + size / 2.0, left + 24.0 + 40.0 * i as f32);
             dot += size + 8.0;
@@ -877,7 +886,11 @@ impl Renderer {
                 self.card_alpha(bounds, 15.0, SURFACE, open);
                 accent
             } else {
-                self.glow(bounds, open * d.fx.hover(Action::Page(page), v.now));
+                let mut hot = d.fx.hover(action, v.now);
+                if page.is_none() {
+                    hot = hot.max(d.fx.drawer(v.now));
+                }
+                self.glow(bounds, open * hot);
                 MUTED
             };
             self.icon(icon, [x, center], lerp(10.0, 18.0), self.ink(color), open);
@@ -1177,8 +1190,6 @@ impl Renderer {
             self.shots(v, d);
         } else if page == Page::Control {
             self.control(v, d);
-        } else if page == Page::All {
-            self.all_pages(v, d);
         } else if d.idle() {
             self.buddy([270.0, 85.0], 17.0, Mood::of(d, unix_now()), d.scene(v.now));
             let hint = "Activity appears when an agent with hooks starts work.";

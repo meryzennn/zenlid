@@ -43,7 +43,7 @@ Agents, Music, Timer, Control Center and System are on from the start. Turn the 
 
 ### A Control Center like on a Mac
 
-<img src="docs/images/control.png" alt="The Control Center with switches, sliders and the song, and the page with all pages" width="100%">
+<img src="docs/images/control.png" alt="The Control Center with switches, sliders and the song, and the drawer that opens above the bar with more pages" width="100%">
 
 Wi-Fi, Bluetooth, dark mode and the lock are one click away. Drag the thick sliders for the brightness of your displays and the volume of your PC. Only what your PC has is shown.
 
@@ -105,20 +105,20 @@ Open a game or a full-screen video and Zenlid dozes off, then slides out of the 
 
 ## Make it yours
 
-<img src="docs/images/clocks.png" alt="Five clock styles: Mono, Clean, Dots, Pixels and Segments" width="100%">
+<img src="docs/images/clocks.png" alt="Ten clock styles: Mono, Clean, Dots, Pixels, Segments, Flip, Nixie, Bubble, Analog and Binary" width="100%">
 
 <img src="docs/images/themes.png" alt="Themes of the notch: Black, Graphite, Midnight, Forest, Plum, Light, Neo brutalism, Terminal and Retro" width="100%">
 
 <img src="docs/images/settings.png" alt="The Appearance page in Settings" width="52%" align="right">
 
-- Five **clock styles**, in 12 or 24 hours
+- Ten **clock styles**, from Mono to flip cards, a glowing Nixie tube, hands and binary, in 12 or 24 hours
 - Ten **themes**, from Black and Midnight to Glass, Neo brutalism, Terminal and Retro
 - Six **accent colors**
 - A **notch** at the edge or a **floating pill**
 - As much **room for song titles** as you like
 - What the closed notch shows: music, clock, weather, agent
 - Your own **fasts**, imsak and Hijri date
-- Pages in any **order**, and off when you do not need them
+- Pages in any **order**. The first five stand in the bar, and what you turn off is gone with its alerts
 - Your own **alert sound** and volume
 - **Frames per second**, and power saving for a laptop
 - Size, distance from the top, outline and auto-hide
@@ -131,7 +131,7 @@ Every change saves by itself.
 
 You need **Windows 11** on a 64-bit PC (x64) and about 5 MB of space. There is nothing else to install and no account to make. Zenlid was tested on versions 23H2 and 24H2 so far. It was not made for Windows 10, and nobody has tried it on a PC with an ARM processor.
 
-1. Download **[Zenlid-Setup.exe](https://github.com/meryzennn/zenlid/releases/download/v0.1.0-beta.16/Zenlid-Setup.exe)**, or pick a version from [Releases](https://github.com/meryzennn/zenlid/releases). `Zenlid-Portable.zip` runs without installing.
+1. Download **[Zenlid-Setup.exe](https://github.com/meryzennn/zenlid/releases/download/v0.1.0-beta.17/Zenlid-Setup.exe)**, or pick a version from [Releases](https://github.com/meryzennn/zenlid/releases). `Zenlid-Portable.zip` runs without installing.
 2. Run it and choose **Install Zenlid**, or **Choose another folder** first. It installs for your user only and needs no administrator.
 3. Look at the top center of your screen. The tray icon opens **Settings**.
 
@@ -165,7 +165,7 @@ Zenlid looks for a new version once a day and installs it in a quiet moment, whe
 Zenlid shows you around when it starts for the first time. In short:
 
 1. **Open it.** Move the mouse to the top center of the screen. Move away and it closes.
-2. **Turn the pages.** Scroll over the open notch, or click the dots at the bottom. With more than six pages on, the last one opens **All pages**.
+2. **Turn the pages.** Scroll over the open notch, or move to the dots at the bottom, which turn into icons. With more than six pages on, point at the last icon: a small drawer opens with the rest, one click away.
 3. **Connect your agents.** Open **Settings › Agents › Agent setup**, select **Enable auto setup**, and restart the agents that were open. In Codex, trust the hooks with `/hooks`.
 4. **Pick your pages.** Weather, prayer times, to-do and the shelf are in **Settings › Tabs**. Weather and prayer times need your city, which you type in **Settings › Tabs › Weather**.
 5. **Make it yours.** Theme, clock and accent color are in **Settings › Appearance**, size and position in **Settings › Display**.

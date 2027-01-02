@@ -12,7 +12,9 @@ pub const TABS: [&str; 9] = [
 /// Choices for hiding an idle notch, in minutes. Zero keeps it visible.
 pub const IDLE_MINUTES: [u32; 4] = [0, 1, 5, 10];
 /// Looks of the time in the notch.
-pub const CLOCKS: [&str; 5] = ["mono", "sans", "dots", "pixels", "segments"];
+pub const CLOCKS: [&str; 10] = [
+    "mono", "sans", "dots", "pixels", "segments", "flip", "nixie", "bubble", "analog", "binary",
+];
 /// Short, medium, long and longest titles beside the clock.
 pub const TITLE_WIDTHS: [u32; 4] = [90, 130, 180, 240];
 pub const ACCENTS: [(&str, u32); 6] = [
@@ -179,6 +181,16 @@ section!(Tabs {
 });
 
 impl Tabs {
+    /// As many tabs as the bar has room for beside the button for the rest.
+    pub const BAR: usize = 5;
+
+    /// How many of the tabs that are on stand in the bar. One more than fits would only trade
+    /// places with the button.
+    #[must_use]
+    pub fn in_bar(on: usize) -> usize {
+        if on > Self::BAR + 1 { Self::BAR } else { on }
+    }
+
     /// The saved order, followed by tabs that it does not know yet.
     #[must_use]
     pub fn complete(&self) -> Vec<String> {

@@ -39,8 +39,8 @@ use windows::{
 };
 use zenlid_core::{
     config::{ACCENTS, CLOCKS, THEMES},
-    digits::{BARS, DOTS},
-    icons::Icon,
+    digits::{BARS, DOTS, LINES, hands},
+    icons::{Icon, Step},
     theme::{Edge, Theme},
 };
 
@@ -1365,15 +1365,15 @@ fn paint_look(dc: HDC, hwnd: HWND, rect: RECT, look: Look) {
     }
     let ink = if enabled { TEXT } else { 0x857d7d };
     let ink = color(ink, COLOR_WINDOWTEXT);
-    let sample = [bounds[2] / 2.0, px(24) as f32];
+    let sample = [bounds[2] / 2.0, px(15) as f32];
     if index > 1 {
-        paint_digits(&canvas, index, sample, ink);
+        paint_digits(&canvas, index, sample, ink, color(fill, COLOR_WINDOW));
     }
     drop(canvas);
     let (text, _) = caption(hwnd);
     let name = RECT {
-        top: rect.bottom - px(24),
-        bottom: rect.bottom - px(6),
+        top: rect.bottom - px(18),
+        bottom: rect.bottom - px(2),
         ..rect
     };
     let muted = color(if checked { TEXT } else { MUTED }, COLOR_WINDOWTEXT);
@@ -1387,7 +1387,7 @@ fn paint_look(dc: HDC, hwnd: HWND, rect: RECT, look: Look) {
         // SAFETY: The font is deselected by `label` before it is deleted.
         unsafe {
             let font = CreateFontW(
-                -px(20),
+                -px(18),
                 0,
                 0,
                 0,
@@ -1403,8 +1403,8 @@ fn paint_look(dc: HDC, hwnd: HWND, rect: RECT, look: Look) {
                 face,
             );
             let time = RECT {
-                top: px(8),
-                bottom: px(40),
+                top: px(2),
+                bottom: px(28),
                 ..rect
             };
             label(dc, font, SAMPLE, time, ink, DT_CENTER);
@@ -1469,8 +1469,15 @@ fn paint_theme(
 const SAMPLE: &str = "9:41";
 
 /// Draws the sample like the notch does, around a point.
-fn paint_digits(canvas: &Canvas, style: usize, [x, y]: [f32; 2], ink: COLORREF) {
-    let pitch = px(5) as f32 / 2.0;
+fn paint_digits(canvas: &Canvas, style: usize, [x, y]: [f32; 2], ink: COLORREF, behind: COLORREF) {
+    match CLOCKS[style] {
+        "binary" => return paint_columns(canvas, [x, y], ink, behind),
+        pen @ ("flip" | "nixie" | "bubble" | "analog") => {
+            return paint_written(canvas, pen, [x, y], ink, behind);
+        }
+        _ => {}
+    }
+    let pitch = px(9) as f32 / 4.0;
     let segments = CLOCKS[style] == "segments";
     let (wide, narrow, gap, tall) = if segments {
         let tall = pitch * 7.0;
@@ -1533,6 +1540,97 @@ fn paint_digits(canvas: &Canvas, style: usize, [x, y]: [f32; 2], ink: COLORREF) 
             }
         }
         left += width(c) + gap;
+    }
+}
+
+/// The looks that are written with a round pen.
+fn paint_written(canvas: &Canvas, style: &str, [x, y]: [f32; 2], ink: COLORREF, behind: COLORREF) {
+    let unit = |size: f32| size * px(4) as f32 / 4.0;
+    let ink = if style == "nixie" && !SYSTEM.get() {
+        COLORREF(bgr(THEME.get().shade(0xff8b3d)))
+    } else {
+        ink
+    };
+    // The height of the line, the pen, and the room for a digit and the colon.
+    let [tall, pen, wide, narrow] = match style {
+        "flip" => [10.0, 1.9, 12.4, 4.4],
+        "nixie" => [14.5, 1.5, 13.0, 5.0],
+        "bubble" => [12.0, 3.4, 11.6, 5.0],
+        _ => [11.0, 2.0, 9.6, 3.6],
+    }
+    .map(unit);
+    let round = if style == "analog" { unit(20.0) } else { 0.0 };
+    let mut left = x - (3.0 * wide + narrow + round) / 2.0;
+    let dot = |x: f32, y: f32, radius: f32| {
+        canvas.plate(
+            [x - radius, y - radius, 2.0 * radius, 2.0 * radius],
+            radius,
+            ink,
+        );
+    };
+    if style == "analog" {
+        let radius = unit(8.0);
+        let bounds = [left, y - radius, 2.0 * radius, 2.0 * radius];
+        canvas.outline(bounds, radius, color(MUTED, COLOR_WINDOWTEXT), unit(1.4));
+        let accent = color(ACCENT, COLOR_HIGHLIGHT);
+        let inks = [ink, accent];
+        for ([dx, dy], ink) in hands(SAMPLE).into_iter().flatten().zip(inks) {
+            let steps = [Step::Move(0.0, 0.0), Step::Line(dx, dy)];
+            canvas.line(&steps, [left + radius, y], radius, ink, unit(1.5));
+        }
+        left += round;
+    }
+    for c in SAMPLE.chars() {
+        let Some(digit) = c.to_digit(10) else {
+            for part in [-0.24, 0.24] {
+                dot(left + narrow / 2.0, y + tall * part, pen * 0.62);
+            }
+            left += narrow;
+            continue;
+        };
+        let step = tall / 10.0;
+        let at = [left + wide / 2.0 - 3.0 * step, y - tall / 2.0];
+        let line = LINES[digit as usize];
+        if style == "flip" {
+            let card = [
+                left + unit(0.6),
+                y - unit(9.0),
+                wide - unit(1.2),
+                unit(18.0),
+            ];
+            canvas.plate(card, unit(2.6), color(BUTTON, COLOR_BTNFACE));
+        }
+        if style == "nixie" && !SYSTEM.get() {
+            for (size, part) in [(4.6, 14), (2.7, 32)] {
+                let glow = COLORREF(mix(behind.0, ink.0, part));
+                canvas.line(line, at, step, glow, pen * size);
+            }
+        }
+        canvas.line(line, at, step, ink, pen);
+        if style == "flip" {
+            let seam = [left + unit(0.6), y - unit(0.4), wide - unit(1.2), unit(0.8)];
+            canvas.plate(seam, 0.0, behind);
+        }
+        left += wide;
+    }
+}
+
+/// One column of lights for each digit: 8, 4, 2 and 1 from above.
+fn paint_columns(canvas: &Canvas, [x, y]: [f32; 2], ink: COLORREF, behind: COLORREF) {
+    let pitch = px(5) as f32;
+    let digits = SAMPLE.chars().filter_map(|c| c.to_digit(10));
+    for (column, digit) in digits.enumerate() {
+        for row in 0..4 {
+            let lit = digit >> (3 - row) & 1 == 1;
+            let radius = pitch * if lit { 0.42 } else { 0.26 };
+            let ink = if lit { ink.0 } else { mix(behind.0, ink.0, 40) };
+            let at = [
+                x + pitch * 1.3 * (column as f32 - 1.0),
+                y + pitch * (row as f32 - 1.5),
+            ];
+            let bounds = [at[0] - radius, at[1] - radius, 2.0 * radius, 2.0 * radius];
+            canvas.plate(bounds, radius, COLORREF(ink));
+        }
     }
 }
 

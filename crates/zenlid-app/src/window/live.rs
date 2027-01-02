@@ -316,20 +316,12 @@ impl Notch {
         let mut turned = false;
         if let Some(cell) = &self.dashboard {
             let mut d = cell.borrow_mut();
-            // The button for all pages also leads back from there.
-            let page = match (page, self.page.get()) {
-                (Page::All, Page::All) => self.before.get(),
-                (Page::All, old) => {
-                    self.before.set(old);
-                    page
-                }
-                _ => page,
-            };
             let old = self.page.replace(d.page(page));
             turned = old != self.page.get() && self.mode.get().is_panel();
             if turned && self.animate.get() {
                 d.slide = Some((old, Instant::now()));
             }
+            d.fx.pull(false, Instant::now());
             d.hover = None;
         }
         if turned {
@@ -348,6 +340,8 @@ impl Notch {
         }
         match action {
             Action::Page(page) | Action::Turn(page) => return self.navigate(hwnd, page),
+            // The pointer has opened the drawer already.
+            Action::More => return Ok(()),
             Action::Detail(detail) => cell.borrow_mut().show_detail(detail, Instant::now()),
             Action::Limits(all) => cell.borrow_mut().show_limits(all, Instant::now()),
             Action::Open(id) => {
@@ -528,8 +522,10 @@ impl Notch {
             .flatten();
         repaint |= d.fx.point_at(hot, Instant::now());
         let mode = self.mode.get();
+        let pulled = hot == Some(Action::More) || d.at_drawer(mode, x, y);
+        repaint |= d.fx.pull(pulled, Instant::now());
         let near = mode.is_panel() && y >= panel_footer_top(mode) - 8.0;
-        repaint |= d.fx.reach(near, Instant::now());
+        repaint |= d.fx.reach(near || pulled, Instant::now());
         if self.seeking()
             && let Some(end) = d.audio.seek_duration()
         {

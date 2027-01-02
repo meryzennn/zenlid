@@ -20,7 +20,7 @@ use zenlid_core::{
     capture::Shortcut,
     config::{
         ACCENTS, CLOCKS, Config, FRAME_RATES, Fasting, General, IMSAK_MINUTES, Prayer,
-        REMIND_MINUTES, THEMES, TITLE_WIDTHS, Weather,
+        REMIND_MINUTES, THEMES, TITLE_WIDTHS, Tabs, Weather,
     },
     theme::Theme,
     weather::{Place, valid_place},
@@ -127,8 +127,8 @@ const NOTCH_AGENTS: i32 = 107;
 /// One status row per supported agent.
 const LINK_STATE: i32 = 120;
 const SETUP_STATE: i32 = 117;
-pub const FACE: i32 = 200;
-pub const LAST_FACE: i32 = FACE + 4;
+pub const FACE: i32 = 600;
+pub const LAST_FACE: i32 = FACE + 9;
 const HOURS: i32 = 205;
 pub const TINT: i32 = 210;
 pub const LAST_TINT: i32 = TINT + 5;
@@ -349,48 +349,53 @@ const CONTROLS: &[Spec] = &[
     (GENERAL, AUTO_UPDATE, Toggle, row(476, 48), "Update automatically\nLooks on GitHub once a day and installs new versions"),
 
     (LOOK, SECTION, Label, section(64), "Clock"),
-    (LOOK, FACE, Tile, [226, 92, 75, 62], "Mono"),
-    (LOOK, FACE + 1, Tile, [305, 92, 75, 62], "Clean"),
-    (LOOK, FACE + 2, Tile, [384, 92, 75, 62], "Dots"),
-    (LOOK, FACE + 3, Tile, [463, 92, 75, 62], "Pixels"),
-    (LOOK, FACE + 4, Tile, [542, 92, 75, 62], "Segments"),
-    (LOOK, 0, Label, [228, 177, 150, 20], "Time format"),
-    (LOOK, HOURS, Segment, [391, 173, 74, 26], "Windows"),
-    (LOOK, HOURS + 1, Segment, [466, 173, 74, 26], "12-hour"),
-    (LOOK, HOURS + 2, Segment, [541, 173, 74, 26], "24-hour"),
-    (LOOK, SECTION, Label, section(222), "Theme"),
-    (LOOK, THEME, Tile, [226, 250, 75, 52], "Black"),
-    (LOOK, THEME + 1, Tile, [305, 250, 75, 52], "Graphite"),
-    (LOOK, THEME + 2, Tile, [384, 250, 75, 52], "Midnight"),
-    (LOOK, THEME + 3, Tile, [463, 250, 75, 52], "Forest"),
-    (LOOK, THEME + 4, Tile, [542, 250, 75, 52], "Plum"),
-    (LOOK, THEME + 5, Tile, [226, 306, 75, 52], "Light"),
-    (LOOK, THEME + 6, Tile, [305, 306, 75, 52], "Glass"),
-    (LOOK, THEME + 7, Tile, [384, 306, 75, 52], "Neo brutal"),
-    (LOOK, THEME + 8, Tile, [463, 306, 75, 52], "Terminal"),
-    (LOOK, THEME + 9, Tile, [542, 306, 75, 52], "Retro"),
-    (LOOK, 0, Label, [228, 375, 110, 20], "Glass tint"),
-    (LOOK, HINT, Label, [350, 377, 40, 16], "Clear"),
-    (LOOK, GLASS, Slider, [390, 373, 150, 24], "Glass tint"),
-    (LOOK, HINT, Value, [540, 377, 36, 16], "Dark"),
-    (LOOK, GLASS_VALUE, Value, [578, 375, 40, 20], ""),
-    (LOOK, SECTION, Label, section(420), "Color and shape"),
-    (LOOK, 0, Label, [228, 442, 200, 18], "Accent color"),
-    (LOOK, HINT, Label, [228, 460, 200, 18], "Rings and highlights"),
-    (LOOK, TINT, Tile, [440, 446, 28, 28], "Orange"),
-    (LOOK, TINT + 1, Tile, [470, 446, 28, 28], "Blue"),
-    (LOOK, TINT + 2, Tile, [500, 446, 28, 28], "Green"),
-    (LOOK, TINT + 3, Tile, [530, 446, 28, 28], "Pink"),
-    (LOOK, TINT + 4, Tile, [560, 446, 28, 28], "Purple"),
-    (LOOK, TINT + 5, Tile, [590, 446, 28, 28], "Silver"),
-    (LOOK, 0, Label, [228, 494, 150, 20], "Shape"),
-    (LOOK, SHAPE, Segment, [391, 490, 112, 26], "Notch"),
-    (LOOK, SHAPE + 1, Segment, [504, 490, 111, 26], "Floating pill"),
-    (LOOK, 0, Label, [228, 535, 160, 20], "Room for song titles"),
-    (LOOK, ROOM, Segment, [391, 531, 52, 26], "Short"),
-    (LOOK, ROOM + 1, Segment, [443, 531, 68, 26], "Medium"),
-    (LOOK, ROOM + 2, Segment, [511, 531, 52, 26], "Long"),
-    (LOOK, ROOM + 3, Segment, [563, 531, 52, 26], "Full"),
+    (LOOK, FACE, Tile, [226, 90, 75, 44], "Mono"),
+    (LOOK, FACE + 1, Tile, [305, 90, 75, 44], "Clean"),
+    (LOOK, FACE + 2, Tile, [384, 90, 75, 44], "Dots"),
+    (LOOK, FACE + 3, Tile, [463, 90, 75, 44], "Pixels"),
+    (LOOK, FACE + 4, Tile, [542, 90, 75, 44], "Segments"),
+    (LOOK, FACE + 5, Tile, [226, 138, 75, 44], "Flip"),
+    (LOOK, FACE + 6, Tile, [305, 138, 75, 44], "Nixie"),
+    (LOOK, FACE + 7, Tile, [384, 138, 75, 44], "Bubble"),
+    (LOOK, FACE + 8, Tile, [463, 138, 75, 44], "Analog"),
+    (LOOK, FACE + 9, Tile, [542, 138, 75, 44], "Binary"),
+    (LOOK, 0, Label, [228, 193, 150, 20], "Time format"),
+    (LOOK, HOURS, Segment, [391, 189, 74, 26], "Windows"),
+    (LOOK, HOURS + 1, Segment, [466, 189, 74, 26], "12-hour"),
+    (LOOK, HOURS + 2, Segment, [541, 189, 74, 26], "24-hour"),
+    (LOOK, SECTION, Label, section(234), "Theme"),
+    (LOOK, THEME, Tile, [226, 260, 75, 52], "Black"),
+    (LOOK, THEME + 1, Tile, [305, 260, 75, 52], "Graphite"),
+    (LOOK, THEME + 2, Tile, [384, 260, 75, 52], "Midnight"),
+    (LOOK, THEME + 3, Tile, [463, 260, 75, 52], "Forest"),
+    (LOOK, THEME + 4, Tile, [542, 260, 75, 52], "Plum"),
+    (LOOK, THEME + 5, Tile, [226, 314, 75, 52], "Light"),
+    (LOOK, THEME + 6, Tile, [305, 314, 75, 52], "Glass"),
+    (LOOK, THEME + 7, Tile, [384, 314, 75, 52], "Neo brutal"),
+    (LOOK, THEME + 8, Tile, [463, 314, 75, 52], "Terminal"),
+    (LOOK, THEME + 9, Tile, [542, 314, 75, 52], "Retro"),
+    (LOOK, 0, Label, [228, 381, 110, 20], "Glass tint"),
+    (LOOK, HINT, Label, [350, 383, 40, 16], "Clear"),
+    (LOOK, GLASS, Slider, [390, 379, 150, 24], "Glass tint"),
+    (LOOK, HINT, Value, [540, 383, 36, 16], "Dark"),
+    (LOOK, GLASS_VALUE, Value, [578, 381, 40, 20], ""),
+    (LOOK, SECTION, Label, section(424), "Color and shape"),
+    (LOOK, 0, Label, [228, 445, 200, 18], "Accent color"),
+    (LOOK, HINT, Label, [228, 463, 200, 18], "Rings and highlights"),
+    (LOOK, TINT, Tile, [440, 449, 28, 28], "Orange"),
+    (LOOK, TINT + 1, Tile, [470, 449, 28, 28], "Blue"),
+    (LOOK, TINT + 2, Tile, [500, 449, 28, 28], "Green"),
+    (LOOK, TINT + 3, Tile, [530, 449, 28, 28], "Pink"),
+    (LOOK, TINT + 4, Tile, [560, 449, 28, 28], "Purple"),
+    (LOOK, TINT + 5, Tile, [590, 449, 28, 28], "Silver"),
+    (LOOK, 0, Label, [228, 496, 150, 20], "Shape"),
+    (LOOK, SHAPE, Segment, [391, 492, 112, 26], "Notch"),
+    (LOOK, SHAPE + 1, Segment, [504, 492, 111, 26], "Floating pill"),
+    (LOOK, 0, Label, [228, 536, 160, 20], "Room for song titles"),
+    (LOOK, ROOM, Segment, [391, 532, 52, 26], "Short"),
+    (LOOK, ROOM + 1, Segment, [443, 532, 68, 26], "Medium"),
+    (LOOK, ROOM + 2, Segment, [511, 532, 52, 26], "Long"),
+    (LOOK, ROOM + 3, Segment, [563, 532, 52, 26], "Full"),
 
     (TABS, SECTION, Label, section(64), "Order and visibility"),
     (TABS, TAB, Toggle, tab(0), "Agents"),
@@ -402,8 +407,8 @@ const CONTROLS: &[Spec] = &[
     (TABS, TAB + 6, Toggle, tab(6), "Prayer times"),
     (TABS, TODO, Toggle, tab(7), "To-do"),
     (TABS, LAST_TAB, Toggle, tab(8), "Control Center"),
-    (TABS, SECTION, Label, section(488), "With more than six on, the first five are in the bar."),
-    (TABS, SECTION, Label, section(508), "Click for settings. Drag or Alt+Up/Down to move. Off stops alerts too."),
+    (TABS, SECTION, Label, section(488), "The bar has room for five. Point at its last icon to open the rest."),
+    (TABS, SECTION, Label, section(508), "Drag or Alt+Up/Down to move. Off also stops the alerts of a page."),
 
     (AGENTS, CLAUDE, Button, [404, 19, 112, 28], "Claude Code"),
     (AGENTS, MORE, Button, [522, 19, 110, 28], "Agent setup"),
@@ -681,9 +686,9 @@ const GROUPS: &[Group] = &[
     (GENERAL, 280, 324, &[]),
     (GENERAL, 354, 446, &[400]),
     (GENERAL, 476, 524, &[]),
-    (LOOK, 82, 208, &[164]),
-    (LOOK, 240, 406, &[364]),
-    (LOOK, 438, 564, &[482, 524]),
+    (LOOK, 82, 220, &[184]),
+    (LOOK, 252, 412, &[370]),
+    (LOOK, 442, 566, &[486, 526]),
     (TABS, 82, 478, &[126, 170, 214, 258, 302, 346, 390, 434]),
     (CONTROL, 82, 130, &[]),
     (CONTROL, 162, 202, &[]),
@@ -731,9 +736,9 @@ const SEGMENTS: [(i32, [i32; 4]); 13] = [
     (DISPLAY, [388, 490, 230, 32]),
     (DISPLAY, [418, 534, 200, 32]),
     (PRAYER, [388, 491, 230, 32]),
-    (LOOK, [388, 170, 230, 32]),
-    (LOOK, [388, 487, 230, 32]),
-    (LOOK, [388, 528, 230, 32]),
+    (LOOK, [388, 186, 230, 32]),
+    (LOOK, [388, 489, 230, 32]),
+    (LOOK, [388, 529, 230, 32]),
     (CONTROL, [388, 166, 230, 32]),
     (WEATHER, [388, 134, 230, 32]),
     (ALERTS, [388, 436, 230, 32]),
@@ -1091,6 +1096,25 @@ impl Form {
     fn reorder(&self, id: i32, to: usize) {
         let order = reordered(&self.order.borrow(), PAGES[(id - TAB) as usize].0, to);
         self.order.replace(order);
+        self.name_tabs();
+    }
+
+    /// Says below the name of a tab that it has no room in the bar.
+    fn name_tabs(&self) {
+        let mut rows: Vec<_> = (TAB..=LAST_TAB).collect();
+        rows.sort_by_key(|&id| self.slot(id));
+        rows.retain(|&id| self.checked(id));
+        let more = rows.split_off(Tabs::in_bar(rows.len()));
+        for (id, (_, name, ..)) in (TAB..).zip(PAGES) {
+            let text = if more.contains(&id) {
+                format!("{name}\nBehind the last icon of the bar")
+            } else {
+                name.into()
+            };
+            if self.text(id) != text {
+                self.set(id, &text);
+            }
+        }
     }
 
     /// Keeps a dragged row under the pointer and gives it the place that it covers.
@@ -1240,6 +1264,7 @@ impl Form {
                 self.check(id, self.checked(switch));
             }
         }
+        self.name_tabs();
     }
 
     fn check(&self, id: i32, checked: bool) {
@@ -1414,6 +1439,7 @@ impl Form {
         for ((_, _, switch, _), id) in PAGES.into_iter().zip(TAB..) {
             self.check(id, self.checked(switch));
         }
+        self.name_tabs();
         self.settle_tabs(None, 1.0);
         self.stack_tabs(None);
         for (id, value) in [

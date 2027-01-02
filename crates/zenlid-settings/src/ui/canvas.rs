@@ -158,6 +158,64 @@ impl Canvas {
         }
     }
 
+    /// Follows the steps that every renderer shares, with `scale` pixels for each unit.
+    fn trace<'a>(
+        path: *mut GpPath,
+        steps: impl Iterator<Item = &'a Step>,
+        [left, top]: [f32; 2],
+        scale: f32,
+    ) {
+        let map = |x: f32, y: f32| (left + x * scale, top + y * scale);
+        let mut at = (0.0, 0.0);
+        for step in steps {
+            // SAFETY: Each call appends one segment to the live path.
+            unsafe {
+                match *step {
+                    Step::Move(x, y) => {
+                        GdipStartPathFigure(path);
+                        at = (x, y);
+                    }
+                    Step::Line(x, y) => {
+                        let (from, to) = (map(at.0, at.1), map(x, y));
+                        GdipAddPathLine(path, from.0, from.1, to.0, to.1);
+                        at = (x, y);
+                    }
+                    Step::Cubic(x1, y1, x2, y2, x, y) => {
+                        let (p0, p1) = (map(at.0, at.1), map(x1, y1));
+                        let (p2, p3) = (map(x2, y2), map(x, y));
+                        GdipAddPathBezier(path, p0.0, p0.1, p1.0, p1.1, p2.0, p2.1, p3.0, p3.1);
+                        at = (x, y);
+                    }
+                    Step::Arc(x, y, rx, ry, large) => {
+                        let (center, start, sweep) = arc(at, (x, y), (rx, ry), large);
+                        let corner = map(center.0 - rx, center.1 - ry);
+                        GdipAddPathArc(
+                            path,
+                            corner.0,
+                            corner.1,
+                            2.0 * rx * scale,
+                            2.0 * ry * scale,
+                            start,
+                            sweep,
+                        );
+                        at = (x, y);
+                    }
+                    Step::Close => {
+                        GdipClosePathFigure(path);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Draws one line with a round pen.
+    pub fn line(&self, steps: &[Step], at: [f32; 2], scale: f32, color: COLORREF, pen: f32) {
+        self.path(
+            |path| Self::trace(path, steps.iter(), at, scale),
+            |path| self.stroke(path, color, pen),
+        );
+    }
+
     fn rounded(path: *mut GpPath, [x, y, w, h]: [f32; 4], radius: f32) {
         let d = (2.0 * radius).min(w).min(h).max(1.0);
         // SAFETY: Only appends four corners to the caller's live path.
@@ -228,51 +286,14 @@ impl Canvas {
         brand: bool,
     ) {
         let scale = size / 24.0;
-        let map = |x: f32, y: f32| (left + x * scale, top + y * scale);
         self.path(
             |path| {
-                let mut at = (0.0, 0.0);
-                for step in icon.steps().iter().copied().flatten() {
-                    // SAFETY: Each call appends one segment to the live path.
-                    unsafe {
-                        match *step {
-                            Step::Move(x, y) => {
-                                GdipStartPathFigure(path);
-                                at = (x, y);
-                            }
-                            Step::Line(x, y) => {
-                                let (from, to) = (map(at.0, at.1), map(x, y));
-                                GdipAddPathLine(path, from.0, from.1, to.0, to.1);
-                                at = (x, y);
-                            }
-                            Step::Cubic(x1, y1, x2, y2, x, y) => {
-                                let (p0, p1) = (map(at.0, at.1), map(x1, y1));
-                                let (p2, p3) = (map(x2, y2), map(x, y));
-                                GdipAddPathBezier(
-                                    path, p0.0, p0.1, p1.0, p1.1, p2.0, p2.1, p3.0, p3.1,
-                                );
-                                at = (x, y);
-                            }
-                            Step::Arc(x, y, rx, ry, large) => {
-                                let (center, start, sweep) = arc(at, (x, y), (rx, ry), large);
-                                let corner = map(center.0 - rx, center.1 - ry);
-                                GdipAddPathArc(
-                                    path,
-                                    corner.0,
-                                    corner.1,
-                                    2.0 * rx * scale,
-                                    2.0 * ry * scale,
-                                    start,
-                                    sweep,
-                                );
-                                at = (x, y);
-                            }
-                            Step::Close => {
-                                GdipClosePathFigure(path);
-                            }
-                        }
-                    }
-                }
+                Self::trace(
+                    path,
+                    icon.steps().iter().copied().flatten(),
+                    [left, top],
+                    scale,
+                )
             },
             |path| {
                 if brand {

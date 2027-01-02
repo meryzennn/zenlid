@@ -262,8 +262,6 @@ struct Notch {
     page: Cell<Page>,
     /// Where the pointer was last over the notch, in DIP from its top.
     pointer_y: Cell<f32>,
-    /// The page to go back to from all pages.
-    before: Cell<Page>,
     sessions: Cell<DemoSessions>,
     demo_limits: Cell<DemoLimits>,
     preview: Preview,
@@ -747,9 +745,6 @@ impl Notch {
         if !mode.is_panel() {
             self.list_only.set(false);
             self.claude_page.set(0);
-            if self.page.get() == Page::All {
-                self.page.set(self.before.get());
-            }
         } else if !self.mode.get().is_panel() {
             self.inspect_shelf();
         }
@@ -1792,6 +1787,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 d.hover = None;
                 d.fx.point_at(None, Instant::now());
                 d.fx.reach(false, Instant::now());
+                d.fx.pull(false, Instant::now());
             }
             state.pressed.set(None);
             state.wheel.set(None);
@@ -1996,7 +1992,6 @@ pub fn run(preview: Preview) -> Result<()> {
         preview,
         claude: Cell::new((preview == Preview::Claude).then(ClaudeSnapshot::default)),
         pointer_y: Cell::new(0.0),
-        before: Cell::new(Page::Agents),
         claude_page: Cell::new(0),
         card_deadline: Cell::new(None),
         rotation: Cell::new(None),

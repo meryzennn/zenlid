@@ -170,8 +170,6 @@ pub enum Page {
     Sound,
     Capture,
     Control,
-    /// Every page that is on. It opens from the bar and is no tab itself.
-    All,
 }
 
 impl Page {
@@ -196,7 +194,6 @@ impl Page {
             Self::Sound => "Sound",
             Self::Capture => "Screenshots",
             Self::Control => "Control Center",
-            Self::All => "All pages",
         }
     }
     /// Its name in the saved tab order.
@@ -213,7 +210,6 @@ impl Page {
             Self::Sound => "sound",
             Self::Capture => "capture",
             Self::Control => "control",
-            Self::All => "all",
         }
     }
 }
