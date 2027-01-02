@@ -206,9 +206,9 @@ Weather needs a city, coordinates or Windows location from Settings. It then ask
 <details>
 <summary><b>Sound and screenshots</b></summary>
 
-Turn both on in **Settings › Tabs**. **Sound** has the default output of Windows at the top and a row for each app that uses it. An app appears once it has opened a sound, just like in the mixer of Windows. Drag a slider, or scroll over it for steps of 2%. Scroll over the names when there are more apps than fit. **Settings › Sound** shows the volume as 64% or as 64. Zenlid only reads the volumes while the page is open.
+Turn both on in **Settings › Tabs**. **Sound** has the default output of Windows at the top and a row for each app that plays, also on another output. An app appears once it has opened a sound, just like in the mixer of Windows. Drag a slider, or scroll over it for steps of 2%. Scroll over the names when there are more apps than fit. **Settings › Sound** shows the volume as 64% or as 64. Zenlid only reads the volumes while the page is open.
 
-**Screenshots** has three buttons. With more than one display, **Screen** lets you click the one you want. **Area** lets you drag a box. **Esc** or a right click cancels both. Pictures are PNG files in `Pictures\Zenlid`, or in another folder from **Settings › Screenshots**, and **Show in folder** takes you to the last one. They stay on your PC. Videos with copy protection come out black, and HDR colors can look different.
+**Screenshots** has three buttons. With more than one display, **Screen** lets you click the one you want. **Area** lets you drag a box. **Esc** or a right click cancels both. Pictures are PNG files in `Pictures\Zenlid`, or in another folder from **Settings › Screenshots**, and **Show in folder** takes you to the last one. Zenlid sends them nowhere, but a folder that OneDrive backs up is copied to your OneDrive. Videos with copy protection come out black, and HDR colors can look different.
 
 </details>
 
@@ -232,7 +232,7 @@ The times match the published tables within two minutes. Check them against your
 
 ## Privacy
 
-Zenlid has no account, no server and no telemetry. Prompts and answers are never stored or sent, login files are never opened, and Zenlid cannot answer an agent for you. It only takes a picture of your screen when you click for one, and keeps it on your PC.
+Zenlid has no account, no server and no telemetry. Prompts and answers are never stored or sent, login files are never opened, and Zenlid cannot answer an agent for you. It only takes a picture of your screen when you click for one, and saves it in your folder and nowhere else.
 
 | It contacts | When | What it sends |
 | --- | --- | --- |

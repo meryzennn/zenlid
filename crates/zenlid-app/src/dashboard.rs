@@ -831,10 +831,9 @@ impl Dashboard {
         d
     }
 
-    pub fn send(&self, command: Command) {
-        if let Some(r) = &self.runtime {
-            r.send(command);
-        }
+    /// Whether the command is on its way. A preview has no services and does without.
+    pub fn send(&self, command: Command) -> bool {
+        self.runtime.as_ref().is_none_or(|r| r.send(command))
     }
     pub fn pill(&self) -> bool {
         self.config.display.style == "pill"
@@ -1156,9 +1155,8 @@ impl Dashboard {
     }
     /// The volumes are only read while their page is visible.
     pub fn listen(&mut self, on: bool) {
-        if self.mixing != on {
+        if self.mixing != on && self.send(Command::Mix(on)) {
             self.mixing = on;
-            self.send(Command::Mix(on));
         }
     }
     pub fn device(&self) -> Option<&crate::mixer::Device> {
@@ -1285,8 +1283,7 @@ impl Dashboard {
     /// Asks for a screenshot, unless one is on its way.
     pub fn capture(&mut self, what: What) {
         if !self.capturing {
-            self.capturing = true;
-            self.send(Command::Capture(what));
+            self.capturing = self.send(Command::Capture(what));
         }
     }
     fn captured(&mut self, shot: Shot, now: Instant) {
@@ -2497,7 +2494,7 @@ impl Dashboard {
                 Change::Hook(LiveEvent::StatusLine(readings), _)
                     if self.links.claude && self.config.claude.statusline_fallback =>
                 {
-                    self.send(Command::Quota(QuotaCommand::StatusLine(readings)))
+                    self.send(Command::Quota(QuotaCommand::StatusLine(readings)));
                 }
                 Change::Limits(mut q) if self.links.claude => {
                     for a in q.alerts.drain(..) {
@@ -2883,11 +2880,13 @@ impl Dashboard {
         }
         let footer = crate::render::panel_footer_top(mode);
         if (footer..footer + 36.0).contains(&y) {
-            if !(54.0..486.0).contains(&x) {
-                let step = if x < 54.0 { -1 } else { 1 };
+            let (left, width) = self.nav();
+            // Many tabs reach into the place of the arrows.
+            let arrows = left.min(54.0)..(left + width).max(486.0);
+            if !arrows.contains(&x) {
+                let step = if x < arrows.start { -1 } else { 1 };
                 return self.neighbor(page, step).map(Action::Turn);
             }
-            let (left, width) = self.nav();
             let x = x - left;
             if (width - 46.0..width).contains(&x) {
                 return Some(Action::Settings);
@@ -3120,6 +3119,32 @@ mod tests {
             d.notify(Notice::Session(n), true);
         }
         d.update(now, NotchMode::Compact, false, true);
+    }
+
+    #[test]
+    fn every_tab_can_be_clicked_up_to_its_edges_when_all_are_on() {
+        let mut d = Dashboard::default();
+        d.config.tabs.hidden.clear();
+        d.config.shelf.enabled = true;
+        d.config.weather.enabled = true;
+        d.config.prayer.enabled = true;
+        d.config.tasks.enabled = true;
+        d.config.sound.enabled = true;
+        d.config.capture.enabled = true;
+        let tabs: Vec<_> = d.tabs().collect();
+        assert_eq!(tabs.len(), 10);
+        let mode = NotchMode::Panel(316);
+        let y = crate::render::panel_footer_top(mode) + 15.0;
+        let (left, width) = d.nav();
+        let at = |x| d.target(mode, Page::Timer, x, y);
+        for (index, page) in tabs.into_iter().enumerate() {
+            let start = left + 4.0 + index as f32 * 40.0;
+            assert!(at(start + 1.0) == Some(Action::Page(page)));
+            assert!(at(start + 39.0) == Some(Action::Page(page)));
+        }
+        assert!(at(left + width - 2.0) == Some(Action::Settings));
+        assert!(matches!(at(20.0), Some(Action::Turn(_))));
+        assert!(matches!(at(520.0), Some(Action::Turn(_))));
     }
 
     #[test]

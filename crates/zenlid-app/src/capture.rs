@@ -56,7 +56,11 @@ pub enum Shot {
 }
 
 /// Takes one screenshot on a thread of its own and reports how it ended.
-pub fn start(what: What, folder: Option<String>, report: impl FnOnce(Shot) + Send + 'static) {
+pub fn start(
+    what: What,
+    folder: Option<String>,
+    report: impl FnOnce(Shot) + Send + 'static,
+) -> io::Result<()> {
     let work = move || {
         // SAFETY: This thread is new. The call is balanced below, after every COM object.
         let ready = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
@@ -71,9 +75,10 @@ pub fn start(what: What, folder: Option<String>, report: impl FnOnce(Shot) + Sen
             Err(error) => Shot::Failed(reason(&error)),
         });
     };
-    let _ = thread::Builder::new()
+    thread::Builder::new()
         .name("zenlid-capture".into())
-        .spawn(work);
+        .spawn(work)
+        .map(drop)
 }
 
 /// One line without the number that Windows puts behind it.
@@ -471,6 +476,13 @@ impl Pick<'_> {
         }
     }
 
+    /// Ends the choice from a message that does not pass through the loop in `pick`.
+    fn leave(&self, window: HWND) {
+        self.done.set(true);
+        // SAFETY: An empty message to our own window wakes that loop.
+        let _ = unsafe { PostMessageW(Some(window), WM_NULL, WPARAM(0), LPARAM(0)) };
+    }
+
     fn handle(&self, window: HWND, message: u32, w: WPARAM, l: LPARAM) -> bool {
         match message {
             WM_ERASEBKGND => {}
@@ -492,9 +504,10 @@ impl Pick<'_> {
                 self.done.set(chosen.is_some());
             }
             WM_KEYDOWN if w.0 == usize::from(VK_ESCAPE.0) => self.done.set(true),
-            WM_RBUTTONUP | WM_CLOSE | WM_DISPLAYCHANGE => self.done.set(true),
+            WM_RBUTTONUP | WM_CLOSE => self.done.set(true),
+            WM_DISPLAYCHANGE => self.leave(window),
             // Someone else came forward, such as the lock screen.
-            WM_ACTIVATE if w.0 & 0xffff == 0 => self.done.set(true),
+            WM_ACTIVATE if w.0 & 0xffff == 0 => self.leave(window),
             _ => return false,
         }
         true
@@ -594,7 +607,10 @@ fn pick(bright: &Picture, displays: &[Area], what: What) -> Result<Option<Area>>
         let _ = SetForegroundWindow(window);
         let mut message = MSG::default();
         while !state.done.get() && GetMessageW(&mut message, None, 0, 0).0 > 0 {
-            DispatchMessageW(&message);
+            // It can end while the line above waits. A late click does not count then.
+            if !state.done.get() {
+                DispatchMessageW(&message);
+            }
         }
         SetWindowLongPtrW(window, GWLP_USERDATA, 0);
         let _ = DestroyWindow(window);

@@ -219,23 +219,27 @@ impl Notch {
             cell.borrow_mut().watch(
                 !self.hidden.get() && self.mode.get().is_panel() && self.page.get() == Page::System,
             );
+            let touring = cell.borrow().tour.is_some();
             cell.borrow_mut().listen(
-                !self.hidden.get() && self.mode.get().is_panel() && self.page.get() == Page::Sound,
+                !self.hidden.get()
+                    && !touring
+                    && self.mode.get().is_panel()
+                    && self.page.get() == Page::Sound,
             );
         }
     }
     /// Keeps the notch out of a screenshot while one is taken.
     fn leave_pictures(&self, hwnd: HWND, unseen: bool) {
-        if self.unseen.replace(unseen) != unseen {
+        if self.unseen.get() != unseen {
             let affinity = if unseen {
                 WDA_EXCLUDEFROMCAPTURE
             } else {
                 WDA_NONE
             };
             // SAFETY: The live window belongs to this thread. Without this, the notch is in the
-            // picture, which is no reason to give up.
-            unsafe {
-                let _ = SetWindowDisplayAffinity(hwnd, affinity);
+            // picture, which is no reason to give up. Coming back is tried again.
+            if unsafe { SetWindowDisplayAffinity(hwnd, affinity) }.is_ok() {
+                self.unseen.set(unseen);
             }
         }
     }

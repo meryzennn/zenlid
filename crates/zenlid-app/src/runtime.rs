@@ -195,8 +195,9 @@ impl Runtime {
             worker: Some(worker),
         })
     }
-    pub fn send(&self, cmd: Command) {
-        let _ = self.commands.try_send(cmd);
+    /// Whether there was room for it.
+    pub fn send(&self, cmd: Command) -> bool {
+        self.commands.try_send(cmd).is_ok()
     }
     // Only after the last HWND has been destroyed.
     pub fn shutdown(mut self) {
@@ -732,7 +733,11 @@ fn run(rx: Receiver<Command>, out: Publisher) {
             Command::Capture(what) => {
                 let folder = previous.as_ref().and_then(|cfg| cfg.capture.folder.clone());
                 let p = out.clone();
-                capture::start(what, folder, move |shot| p.post(Change::Shot(shot)));
+                if let Err(error) =
+                    capture::start(what, folder, move |shot| p.post(Change::Shot(shot)))
+                {
+                    out.post(Change::Shot(Shot::Failed(error.to_string())));
+                }
             }
             Command::Watch(on) => {
                 _monitor = on.then(|| {

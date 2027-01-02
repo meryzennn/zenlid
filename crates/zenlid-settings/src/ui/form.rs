@@ -625,7 +625,7 @@ const CONTROLS: &[Spec] = &[
     (CAPTURE, SHOTS_NAME, Value, [228, 174, 242, 20], ""),
     (CAPTURE, SHOTS_CHOOSE, Button, [480, 170, 76, 28], "Choose…"),
     (CAPTURE, SHOTS_RESET, Button, [560, 170, 58, 28], "Reset"),
-    (CAPTURE, SECTION, Label, section(220), "Pictures are saved as PNG on this PC only. The notch is not in them."),
+    (CAPTURE, SECTION, Label, section(220), "Pictures are saved as PNG in this folder only. The notch is not in them."),
 
     (ABOUT, SECTION, Label, section(64), "Application"),
     (ABOUT, 0, Label, [290, 95, 170, 20], "Zenlid for Windows"),

@@ -127,6 +127,8 @@ pub fn watch(report: impl Fn(Mix) + Send + 'static) -> Sender<Set> {
                         mixer.set(set);
                         // A drag sends more of them than anyone can hear.
                         wishes.try_iter().for_each(|set| mixer.set(set));
+                        // The page already shows what it asked for, so it always hears back.
+                        last = None;
                     }
                     Err(RecvTimeoutError::Timeout) => {}
                     Err(RecvTimeoutError::Disconnected) => break,
@@ -207,7 +209,7 @@ impl Mixer {
         let streams = audio::enumerate(&[], |_| true).unwrap_or_default();
         self.streams = streams
             .into_iter()
-            .map(|stream| (key(stream.name().to_lowercase()), stream))
+            .map(|stream| (key(&stream.path), stream))
             .collect();
         // An icon is only read once for as long as its program has a row.
         self.icons

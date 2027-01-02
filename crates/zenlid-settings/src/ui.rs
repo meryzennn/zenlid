@@ -748,6 +748,9 @@ impl Settings {
                     );
                 }
             }
+            // A dialog would miss the end of a save, and then nothing could be saved again.
+            form::SOUND_CHOOSE | form::ADHAN_CHOOSE | form::SHOTS_CHOOSE
+                if self.saving.is_some() => {}
             form::SOUND_CHOOSE => self.choose_sound(),
             form::SOUND_FILE if !self.form.has_sound_file() => self.choose_sound(),
             form::SOUND_PLAY => self.try_sound(),
