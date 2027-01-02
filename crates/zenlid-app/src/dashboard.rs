@@ -1,11 +1,16 @@
+mod control;
+
+pub use control::{PLAYER_BUTTONS, Slider, Tile, knob_track, page_card, slider_bar};
+
 use crate::{
     accounts::Gauges,
     capture::{Saved, Shot, What},
     clock,
+    control::Controls,
     files::{Inspect, Look},
     hud::{Level, Loudness},
     media::{MediaCommand, MediaSnapshot},
-    mixer::{Channel, Mix, Set},
+    mixer::{Channel, Mix, Scope, Set},
     quota::{QuotaCommand, QuotaUpdate},
     render::{Mood, Page, STOPS, tour_label},
     runtime::{Change, Command, Diagnostics, Runtime, unix_ms, unix_now},
@@ -84,6 +89,9 @@ pub enum Action {
     ShowShot,
     /// The last screenshot itself: a click opens it, and a drag takes it to another app.
     ShotFile,
+    Tile(Tile),
+    /// The brightness of a display.
+    Light(u64),
 }
 /// What the pointer does to a volume on the Sound page.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -697,10 +705,14 @@ pub struct Dashboard {
     watching: bool,
     /// The volumes, once they were read.
     pub mix: Option<Mix>,
-    mixing: bool,
+    mixing: Option<Scope>,
     pub mix_offset: usize,
     /// The slider that is held and where it is.
     pub mix_drag: Option<(Channel, f32)>,
+    /// The switches of Windows, once they were read.
+    pub controls: Option<Controls>,
+    controlling: bool,
+    pub light_drag: Option<(u64, f32)>,
     /// A screenshot is on its way.
     pub capturing: bool,
     /// The file of the last screenshot, or why there is none.
@@ -858,6 +870,8 @@ impl Dashboard {
             Page::Tasks => self.config.tasks.enabled,
             Page::Sound => self.config.sound.enabled,
             Page::Capture => self.config.capture.enabled,
+            Page::Control => self.config.control.enabled,
+            Page::All => return self.folds(),
         };
         on && !self.config.tabs.hidden.iter().any(|s| s == page.id())
     }
@@ -874,6 +888,7 @@ impl Dashboard {
             Page::Tasks,
             Page::Sound,
             Page::Capture,
+            Page::Control,
         ];
         pages.sort_by_key(|p| {
             order
@@ -1161,10 +1176,16 @@ impl Dashboard {
             self.send(Command::Watch(on));
         }
     }
-    /// The volumes are only read while their page is visible.
-    pub fn listen(&mut self, on: bool) {
-        if self.mixing != on && self.send(Command::Mix(on)) {
-            self.mixing = on;
+    /// The volumes are only read while a page shows them.
+    pub fn listen(&mut self, scope: Option<Scope>) {
+        if self.mixing != scope && self.send(Command::Mix(scope)) {
+            self.mixing = scope;
+        }
+    }
+    /// The switches of Windows are only read while their page is visible.
+    pub fn steer(&mut self, on: bool) {
+        if self.controlling != on && self.send(Command::Control(on)) {
+            self.controlling = on;
         }
     }
     pub fn device(&self) -> Option<&crate::mixer::Device> {
@@ -1218,17 +1239,11 @@ impl Dashboard {
         }
     }
     /// Moves the slider that is held to the pointer. Moving a muted one makes it heard again.
-    pub fn mix_to(&mut self, channel: Channel, x: f32) {
+    pub fn mix_to(&mut self, page: Page, channel: Channel, x: f32) {
         let Some((before, muted)) = self.loudness(channel) else {
             return;
         };
-        let track = match channel {
-            Channel::Device(_) => MIX_TRACK,
-            Channel::App(_) => APP_TRACK,
-        };
-        let level = ((x - track.start) / (track.end - track.start)).clamp(0.0, 1.0);
-        // Whole percents, as Windows shows them.
-        let level = (level * 100.0).round() / 100.0;
+        let level = control::along(&self.track_of(page, channel), x);
         self.mix_drag = Some((channel, level));
         if level != before {
             self.set_loudness(channel, Some(level), muted.then_some(false));
@@ -1265,18 +1280,30 @@ impl Dashboard {
             (over && line).then_some(MixAction::Level(channel))
         }
     }
-    /// Whether the wheel does something at this place of the Sound page.
+    /// Whether the wheel does something at this place of the Sound page or the Control Center.
     pub fn mix_wheels(&self, page: Page, x: f32, y: f32) -> bool {
-        page == Page::Sound && self.mix_at(x, y - self.top()).is_some()
+        let y = y - self.top();
+        match page {
+            Page::Sound => self.mix_at(x, y).is_some(),
+            Page::Control => self.control_wheels(x, y),
+            _ => false,
+        }
     }
     /// Turns the row below the pointer up or down, or scrolls while the pointer is on a name.
-    pub fn mix_wheel(&mut self, x: f32, y: f32, steps: i32) {
-        let Some((channel, name)) = self.mix_at(x, y - self.top()) else {
+    pub fn mix_wheel(&mut self, page: Page, x: f32, y: f32, steps: i32) {
+        let y = y - self.top();
+        if page == Page::Control {
+            return self.control_wheel(x, y, steps);
+        }
+        let Some((channel, name)) = self.mix_at(x, y) else {
             return;
         };
         if name && self.apps().len() > MIX_ROWS {
             return self.mix_scroll(steps);
         }
+        self.nudge_loudness(channel, steps);
+    }
+    fn nudge_loudness(&mut self, channel: Channel, steps: i32) {
         if let Some((level, muted)) = self.loudness(channel) {
             let next = (level - MIX_STEP * steps as f32).clamp(0.0, 1.0);
             let heard = muted && next > level;
@@ -1725,6 +1752,8 @@ impl Dashboard {
                 mix_row(rows - 1)[3] + 59.0
             }
             Page::Tasks => 332.0,
+            Page::Control => self.control_height(),
+            Page::All => self.all_height(),
             Page::System => self.system_height(),
             Page::Music if self.audio.app.is_empty() => 234.0,
             Page::Music
@@ -1920,7 +1949,7 @@ impl Dashboard {
     }
     /// Left edge and width of the tab bar.
     pub fn nav(&self) -> (f32, f32) {
-        let width = 54.0 + 40.0 * self.tabs().count() as f32;
+        let width = 54.0 + 40.0 * self.bar().count() as f32;
         (270.0 - width / 2.0, width)
     }
     pub fn over_volume(&self, page: Page, x: f32, y: f32) -> bool {
@@ -2489,10 +2518,17 @@ impl Dashboard {
                     self.look_up();
                     self.project(Instant::now());
                 }
-                Change::Mix(mix) => {
+                Change::Mix(mut mix) => {
+                    // The apps wait as they were until the Sound page asks for them again.
+                    if self.mixing == Some(Scope::Device)
+                        && let Some(old) = self.mix.take()
+                    {
+                        mix.apps = old.apps;
+                    }
                     self.mix = Some(mix);
                     self.mix_scroll(0);
                 }
+                Change::Controls(controls) => self.set_controls(controls),
                 Change::Shot(shot) => self.captured(shot, Instant::now()),
                 Change::Hook(LiveEvent::Hook(bytes), at) if self.links.any() => {
                     let prior = self
@@ -2926,7 +2962,7 @@ impl Dashboard {
             if (width - 46.0..width).contains(&x) {
                 return Some(Action::Settings);
             }
-            return self.tabs().enumerate().find_map(|(i, p)| {
+            return self.bar().enumerate().find_map(|(i, p)| {
                 let left = 4.0 + i as f32 * 40.0;
                 (left..left + 40.0).contains(&x).then_some(Action::Page(p))
             });
@@ -3096,6 +3132,10 @@ impl Dashboard {
             }));
         } else if page == Page::Sound {
             return self.mix_target(x, y).map(Action::Mix);
+        } else if page == Page::Control {
+            return self.control_target(x, y);
+        } else if page == Page::All {
+            return self.all_target(x, y);
         } else if page == Page::Capture {
             // The next one could take its place in the middle of a drag.
             let last = self.saved_shot().filter(|_| !self.capturing);
@@ -3164,17 +3204,14 @@ mod tests {
     }
 
     #[test]
-    fn every_tab_can_be_clicked_up_to_its_edges_when_all_are_on() {
+    fn every_button_of_the_bar_can_be_clicked_up_to_its_edges() {
         let mut d = Dashboard::default();
         d.config.tabs.hidden.clear();
         d.config.shelf.enabled = true;
         d.config.weather.enabled = true;
         d.config.prayer.enabled = true;
-        d.config.tasks.enabled = true;
-        d.config.sound.enabled = true;
-        d.config.capture.enabled = true;
-        let tabs: Vec<_> = d.tabs().collect();
-        assert_eq!(tabs.len(), 10);
+        let tabs: Vec<_> = d.bar().collect();
+        assert_eq!(tabs.len(), 6);
         let mode = NotchMode::Panel(316);
         let y = crate::render::panel_footer_top(mode) + 15.0;
         let (left, width) = d.nav();
@@ -4115,9 +4152,9 @@ mod tests {
         assert!(at(&d, 495.0, row) == Some(MixAction::Mute(app)));
         assert!(at(&d, 300.0, mix_row(2)[1] + 10.0).is_none());
         // Both ends are reached, and moving the slider makes the app heard.
-        d.mix_to(app, APP_TRACK.end + 50.0);
+        d.mix_to(Page::Sound, app, APP_TRACK.end + 50.0);
         assert_eq!(d.loudness(app), Some((1.0, false)));
-        d.mix_to(app, APP_TRACK.start - 50.0);
+        d.mix_to(Page::Sound, app, APP_TRACK.start - 50.0);
         assert_eq!(d.loudness(app), Some((0.0, false)));
         // A reading that is a little late does not pull the slider back.
         d.mix = Some(mixed(&[(8, 0.4), (9, 0.1)]));
@@ -4128,7 +4165,7 @@ mod tests {
         assert_eq!(d.loudness(app), Some((0.4, false)));
         // The device went away while its slider was held.
         d.mix = Some(Mix::default());
-        d.mix_to(pc, 200.0);
+        d.mix_to(Page::Sound, pc, 200.0);
         assert!(d.loudness(pc).is_none() && d.mix_drag.is_none());
     }
 
@@ -4139,12 +4176,12 @@ mod tests {
         let apps: Vec<_> = (10..17).map(|key| (key, 0.5)).collect();
         d.mix = Some(mixed(&apps));
         let row = mix_row(0)[1] + 10.0;
-        d.mix_wheel(300.0, row, -1);
+        d.mix_wheel(Page::Sound, 300.0, row, -1);
         let (level, muted) = d.loudness(Channel::App(10)).unwrap();
         assert!((level - 0.52).abs() < 1e-4 && !muted);
-        d.mix_wheel(300.0, 60.0, 1);
+        d.mix_wheel(Page::Sound, 300.0, 60.0, 1);
         assert!((d.loudness(Channel::Device(1)).unwrap().0 - 0.48).abs() < 1e-4);
-        d.mix_wheel(100.0, row, 9);
+        d.mix_wheel(Page::Sound, 100.0, row, 9);
         assert_eq!(d.mix_offset, 2);
         assert!(d.mix_wheels(Page::Sound, 100.0, row) && !d.mix_wheels(Page::Music, 100.0, row));
         // A page that got shorter shows its rows again.

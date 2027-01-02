@@ -35,6 +35,7 @@ pub(crate) use mascot::Mood;
 pub(crate) use tour::{STOPS, label as tour_label};
 mod capture;
 mod clips;
+mod control;
 mod face;
 mod glass;
 mod hud;
@@ -168,9 +169,28 @@ pub enum Page {
     Tasks,
     Sound,
     Capture,
+    Control,
+    /// Every page that is on. It opens from the bar and is no tab itself.
+    All,
 }
 
 impl Page {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Agents => "Agents",
+            Self::Music => "Music",
+            Self::Timer => "Timer",
+            Self::Shelf => "Shelf",
+            Self::System => "System",
+            Self::Weather => "Weather",
+            Self::Prayer => "Prayer times",
+            Self::Tasks => "To-do",
+            Self::Sound => "Sound",
+            Self::Capture => "Screenshots",
+            Self::Control => "Control Center",
+            Self::All => "All pages",
+        }
+    }
     /// Its name in the saved tab order.
     pub fn id(self) -> &'static str {
         match self {
@@ -184,6 +204,8 @@ impl Page {
             Self::Tasks => "tasks",
             Self::Sound => "sound",
             Self::Capture => "capture",
+            Self::Control => "control",
+            Self::All => "all",
         }
     }
 }

@@ -65,6 +65,13 @@ pub struct Mix {
     pub apps: Vec<App>,
 }
 
+/// How much of the mixer someone looks at. Finding every app costs about five times as much.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    Device,
+    Apps,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Channel {
     /// The volume of Windows on the device with this key.
@@ -80,7 +87,7 @@ pub struct Set {
     pub muted: Option<bool>,
 }
 
-fn key(of: impl Hash) -> u64 {
+pub(crate) fn key(of: impl Hash) -> u64 {
     let mut hasher = DefaultHasher::new();
     of.hash(&mut hasher);
     hasher.finish()
@@ -103,7 +110,7 @@ fn grouped(streams: Vec<App>) -> Vec<App> {
 }
 
 /// Reports until the returned handle is dropped, and takes new volumes.
-pub fn watch(report: impl Fn(Mix) + Send + 'static) -> Sender<Set> {
+pub fn watch(scope: Scope, report: impl Fn(Mix) + Send + 'static) -> Sender<Set> {
     let (handle, wishes) = mpsc::channel::<Set>();
     let _ = thread::Builder::new()
         .name("zenlid-mixer".into())
@@ -117,7 +124,7 @@ pub fn watch(report: impl Fn(Mix) + Send + 'static) -> Sender<Set> {
             let mut mixer = Mixer::default();
             let mut last = None;
             loop {
-                let mix = mixer.read();
+                let mix = mixer.read(scope);
                 if last.as_ref() != Some(&mix) {
                     report(mix.clone());
                     last = Some(mix);
@@ -201,8 +208,14 @@ fn system_sounds(device: &IMMDevice) -> Result<Option<ISimpleAudioVolume>> {
 }
 
 impl Mixer {
-    fn read(&mut self) -> Mix {
+    fn read(&mut self, scope: Scope) -> Mix {
         let device = device().ok();
+        if scope == Scope::Device {
+            return Mix {
+                device: device.and_then(|device| describe(&device).ok()),
+                apps: Vec::new(),
+            };
+        }
         self.system = device
             .as_ref()
             .and_then(|device| system_sounds(device).ok().flatten());

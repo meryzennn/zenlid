@@ -1,5 +1,6 @@
 use super::{
     capture::CAPTURE,
+    control::CONTROL,
     face::Face,
     icons::Icon,
     mixer::SOUND,
@@ -470,6 +471,24 @@ fn index_width(fonts: &super::r#type::Type, count: usize) -> f32 {
     fonts.measure(&format!("{count}/{count}"), 11.0, 500).ceil() + 6.0
 }
 
+/// The icon and the color of a page.
+pub(super) fn look(page: Page) -> (Icon, u32) {
+    match page {
+        Page::Agents => (Icon::Agents, ACCENT),
+        Page::Music => (Icon::Music, MUSIC),
+        Page::Timer => (Icon::Timer, TIMER),
+        Page::Shelf => (Icon::Shelf, SHELF),
+        Page::System => (Icon::System, SYSTEM),
+        Page::Weather => (Icon::CloudSun, WEATHER),
+        Page::Prayer => (Icon::Moon, PRAYER),
+        Page::Tasks => (Icon::Tasks, TASKS),
+        Page::Sound => (Icon::Speaker, SOUND),
+        Page::Capture => (Icon::Camera, CAPTURE),
+        Page::Control => (Icon::Sliders, CONTROL),
+        Page::All => (Icon::Grid, WHITE),
+    }
+}
+
 impl Renderer {
     pub fn fit(&self, d: &Dashboard, clock: &Clock) -> Fit {
         fit(&self.fonts, d, clock)
@@ -650,23 +669,13 @@ impl Renderer {
         }
         let title = if !d.page_enabled(v.page) {
             "Zenlid".into()
-        } else if v.page == Page::Music {
-            "Music".into()
         } else if v.page == Page::Timer {
             super::timer::title(d)
-        } else if v.page == Page::System {
-            "System".into()
         } else if v.page == Page::Weather {
             match &d.weather {
                 Some(_) => d.config.weather.place().into(),
                 None => "Weather".into(),
             }
-        } else if v.page == Page::Prayer {
-            "Prayer times".into()
-        } else if v.page == Page::Sound {
-            "Sound".into()
-        } else if v.page == Page::Capture {
-            "Screenshots".into()
         } else if v.page == Page::Tasks {
             match d.todo.open() {
                 0 => "To-do".into(),
@@ -682,6 +691,8 @@ impl Renderer {
                 0 => name.into(),
                 count => format!("{name}  ·  {count}"),
             }
+        } else if v.page != Page::Agents {
+            v.page.name().into()
         } else if d.overview() {
             "Limits".into()
         } else {
@@ -692,17 +703,35 @@ impl Renderer {
             )
         };
         let busy = d.paused.is_none() && d.working_rows().next().is_some();
-        self.write([20.0, 31.0], 130.0, &title, (16.0, 650, WHITE), Start);
+        // The clock stays in the middle of the screen, like in the closed notch. The date is to
+        // its left and the mascot to its right, where every page has room.
+        let time = Face::of(d).width(&self.fonts, &v.clock.time, 15.0, 700) / 2.0;
+        let date = self.fonts.measure(&v.clock.date, 13.0, 500).ceil();
+        let left = 270.0 - time - 11.0;
+        self.write(
+            [20.0, 31.0],
+            left - date - 30.0,
+            &title,
+            (16.0, 650, WHITE),
+            Start,
+        );
+        self.write(
+            [left, 30.0],
+            date + 1.0,
+            &v.clock.date,
+            (13.0, 500, SOFT),
+            End,
+        );
+        self.time(d, [270.0, 30.0], &v.clock.time, (15.0, 700), Middle);
+        let x = 270.0 + time + 19.0;
         if d.config.display.moods && self.contrast.is_none() {
-            self.buddy([165.0, 27.0], 9.0, Mood::of(d, unix_now()), d.scene(v.now));
+            self.buddy([x, 27.0], 9.0, Mood::of(d, unix_now()), d.scene(v.now));
         } else if busy {
-            self.ring([164.0, 25.0], 7.0, ACCENT, true);
+            self.ring([x, 25.0], 7.0, ACCENT, true);
         } else {
             let ink = self.contrast.map_or(ACCENT, |c| c.selection);
-            self.icon(Icon::Zenlid, [164.0, 25.0], 18.0, ink, 1.0);
+            self.icon(Icon::Zenlid, [x, 25.0], 18.0, ink, 1.0);
         }
-        self.write([180.0, 30.0], 80.0, &v.clock.date, (13.0, 500, SOFT), Start);
-        self.time(d, [264.0, 30.0], &v.clock.time, (15.0, 700), Start);
         if v.page == Page::Agents
             && d.page_enabled(Page::Agents)
             && let Some(action) = d.limits_button()
@@ -806,7 +835,7 @@ impl Renderer {
         let open = d.fx.bar(v.now);
         let lerp = |from: f32, to: f32| from + (to - from) * open;
         let (left, width) = d.nav();
-        let count = d.tabs().count() as f32;
+        let count = d.bar().count() as f32;
         let dots = 14.0 * count + 6.0;
         let dots_left = 270.0 - dots / 2.0;
         self.card_alpha(
@@ -821,20 +850,11 @@ impl Renderer {
             open,
         );
         let mut dot = dots_left;
-        for (i, page) in d.tabs().enumerate() {
-            let (icon, accent) = match page {
-                Page::Agents => (Icon::Agents, ACCENT),
-                Page::Music => (Icon::Music, MUSIC),
-                Page::Timer => (Icon::Timer, TIMER),
-                Page::Shelf => (Icon::Shelf, SHELF),
-                Page::System => (Icon::System, SYSTEM),
-                Page::Weather => (Icon::CloudSun, WEATHER),
-                Page::Prayer => (Icon::Moon, PRAYER),
-                Page::Tasks => (Icon::Tasks, TASKS),
-                Page::Sound => (Icon::Speaker, SOUND),
-                Page::Capture => (Icon::Camera, CAPTURE),
-            };
-            let current = page == v.page;
+        let folded = !d.bar().any(|page| page == v.page);
+        for (i, page) in d.bar().enumerate() {
+            // A page that is not in the bar shows itself on the button that leads to it.
+            let current = page == v.page || (page == Page::All && folded);
+            let (icon, accent) = look(if current { v.page } else { page });
             let size = if current { 20.0 } else { 6.0 };
             let x = lerp(dot + size / 2.0, left + 24.0 + 40.0 * i as f32);
             dot += size + 8.0;
@@ -1149,6 +1169,10 @@ impl Renderer {
             self.mixer(v, d);
         } else if page == Page::Capture {
             self.shots(v, d);
+        } else if page == Page::Control {
+            self.control(v, d);
+        } else if page == Page::All {
+            self.all_pages(v, d);
         } else if d.idle() {
             self.buddy([270.0, 85.0], 17.0, Mood::of(d, unix_now()), d.scene(v.now));
             let hint = "Activity appears when an agent with hooks starts work.";
@@ -1852,7 +1876,7 @@ impl Renderer {
             self.target.PopAxisAlignedClip();
         }
     }
-    fn cover(&mut self, d: &Dashboard, now: Instant, x: f32, y: f32, edge: f32) {
+    pub(super) fn cover(&mut self, d: &Dashboard, now: Instant, x: f32, y: f32, edge: f32) {
         let radius = if edge < 40.0 { 5.0 } else { 9.0 };
         if self.artwork.is_none()
             && let Some(a) = &d.audio.artwork

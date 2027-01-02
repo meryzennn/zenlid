@@ -93,7 +93,14 @@ impl Renderer {
         self.mute(v, d, channel, [495.0, y], 17.0);
     }
 
-    fn mute(&self, v: &View<'_>, d: &Dashboard, channel: Channel, at: [f32; 2], size: f32) {
+    pub(super) fn mute(
+        &self,
+        v: &View<'_>,
+        d: &Dashboard,
+        channel: Channel,
+        at: [f32; 2],
+        size: f32,
+    ) {
         let [x, y] = at;
         let muted = d.loudness(channel).is_some_and(|loudness| loudness.1);
         let hot = d.fx.hover(Action::Mix(MixAction::Mute(channel)), v.now);
@@ -118,6 +125,22 @@ impl Renderer {
         let Some((level, muted)) = d.loudness(channel) else {
             return;
         };
+        let action = Action::Mix(MixAction::Level(channel));
+        let held = d.mix_drag.is_some_and(|(held, _)| held == channel);
+        let grown = if held { 1.0 } else { d.fx.hover(action, v.now) };
+        let fill = if muted { MUTED } else { SOUND };
+        self.slider((&track, y), level, fill, grown);
+        let (text, ink) = if muted {
+            ("Muted".into(), MUTED)
+        } else {
+            (d.config.sound.number(level), WHITE)
+        };
+        let size = if muted { size.min(13.0) } else { size };
+        self.write(at, 60.0, &text, (size, 700, ink), End);
+    }
+
+    /// A level along a line. The knob grows while the pointer is there.
+    pub(super) fn slider(&self, (track, y): (&Range<f32>, f32), level: f32, fill: u32, grown: f32) {
         let x = track.start + (track.end - track.start) * level;
         // High contrast needs an outlined track to set it apart from the fill.
         let base = if self.contrast.is_some() {
@@ -127,20 +150,9 @@ impl Renderer {
         };
         self.card([track.start, y - 2.5, track.end, y + 2.5], 2.5, base);
         if x - track.start >= 1.0 {
-            let fill = if muted { MUTED } else { SOUND };
             self.card([track.start, y - 2.5, x, y + 2.5], 2.5, fill);
         }
-        let action = Action::Mix(MixAction::Level(channel));
-        let held = d.mix_drag.is_some_and(|(held, _)| held == channel);
-        let grown = if held { 1.0 } else { d.fx.hover(action, v.now) };
         let r = 5.0 + 1.5 * grown;
         self.card([x - r, y - r, x + r, y + r], r, WHITE);
-        let (text, ink) = if muted {
-            ("Muted".into(), MUTED)
-        } else {
-            (d.config.sound.number(level), WHITE)
-        };
-        let size = if muted { size.min(13.0) } else { size };
-        self.write(at, 60.0, &text, (size, 700, ink), End);
     }
 }

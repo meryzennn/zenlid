@@ -3,11 +3,12 @@ use crate::{
     accounts::{Accounts, Check, Gauges},
     capture::{self, Shot, What, Wish},
     clipboard::{self, Clipboard},
+    control::{self, Controls, Turn},
     files::{self, Inspect, Look},
     hud::{self, Level},
     lyrics,
     media::{Media, MediaCommand, MediaSnapshot},
-    mixer::{self, Mix, Set},
+    mixer::{self, Mix, Scope, Set},
     presence::Presence,
     quota::{Quota, QuotaCommand, QuotaUpdate},
     system,
@@ -87,9 +88,12 @@ pub enum Command {
     Reveal(String),
     /// Read the PC while the System page is visible.
     Watch(bool),
-    /// Read the volumes while the Sound page is visible.
-    Mix(bool),
+    /// Read the volumes while a page shows them.
+    Mix(Option<Scope>),
     SetVolume(Set),
+    /// Read the switches of Windows while the Control Center is visible.
+    Control(bool),
+    Turn(Turn),
     Capture(What),
     /// The agents that have sessions on the notch.
     Present(Links),
@@ -146,6 +150,7 @@ pub enum Change {
     Look(u64, Look),
     System(Sample),
     Mix(Mix),
+    Controls(Controls),
     Shot(Shot),
     Weather(Source, Report),
     /// The installer of a new version is ready.
@@ -296,6 +301,7 @@ fn run(rx: Receiver<Command>, out: Publisher) {
     // Dropping the handle ends the readings.
     let mut _monitor = None;
     let mut mixer = None;
+    let mut controls = None;
     let mut forecasts = None;
     let mut updates = None;
     let mut words = None;
@@ -719,11 +725,22 @@ fn run(rx: Receiver<Command>, out: Publisher) {
             }
             Command::Open(path) => files::open(path),
             Command::Reveal(path) => files::reveal(&path),
-            Command::Mix(on) => {
-                mixer = on.then(|| {
+            Command::Mix(scope) => {
+                mixer = scope.map(|scope| {
                     let p = out.clone();
-                    mixer::watch(move |mix| p.post(Change::Mix(mix)))
+                    mixer::watch(scope, move |mix| p.post(Change::Mix(mix)))
                 });
+            }
+            Command::Control(on) => {
+                controls = on.then(|| {
+                    let p = out.clone();
+                    control::watch(move |now| p.post(Change::Controls(now)))
+                });
+            }
+            Command::Turn(turn) => {
+                if let Some(controls) = &controls {
+                    let _ = controls.send(turn);
+                }
             }
             Command::SetVolume(set) => {
                 if let Some(mixer) = &mixer {

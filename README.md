@@ -39,8 +39,17 @@ It is written in Rust straight on Win32, Direct2D and DirectComposition. There i
 | **Shelf** | Drop files on the notch and drag them out somewhere else, and keep the last 20 things you copied |
 | **Sound** | The volume of Windows and of every app that plays, each with its own slider |
 | **Screenshots** | One screen, a part of it, or all screens, saved where you want and ready to paste |
+| **Control Center** | Wi-Fi, Bluetooth, dark mode, brightness, volume and the song, like on a Mac |
 
 Agents, Music, Timer and System are on from the start. Turn the others on in **Settings › Tabs**.
+
+### A Control Center like on a Mac
+
+<img src="docs/images/control.png" alt="The Control Center with switches, sliders and the song, and the page with all pages" width="100%">
+
+Wi-Fi, Bluetooth, dark mode, a screenshot and the lock are one click away. Drag the thick sliders for the brightness of your displays and the volume of your PC. Only what your PC has is shown.
+
+**All your pages, and a short bar.** With more than six pages on, the bar keeps the first five of your order. The last button shows all of them with their names.
 
 ### A list that cheers you on
 
@@ -122,7 +131,7 @@ Every change saves by itself.
 
 You need **Windows 11** on a 64-bit PC (x64) and about 5 MB of space. There is nothing else to install and no account to make. Zenlid was tested on versions 23H2 and 24H2 so far. It was not made for Windows 10, and nobody has tried it on a PC with an ARM processor.
 
-1. Download **[Zenlid-Setup.exe](https://github.com/meryzennn/zenlid/releases/download/v0.1.0-beta.14/Zenlid-Setup.exe)**, or pick a version from [Releases](https://github.com/meryzennn/zenlid/releases). `Zenlid-Portable.zip` runs without installing.
+1. Download **[Zenlid-Setup.exe](https://github.com/meryzennn/zenlid/releases/download/v0.1.0-beta.15/Zenlid-Setup.exe)**, or pick a version from [Releases](https://github.com/meryzennn/zenlid/releases). `Zenlid-Portable.zip` runs without installing.
 2. Run it and choose **Install Zenlid**, or **Choose another folder** first. It installs for your user only and needs no administrator.
 3. Look at the top center of your screen. The tray icon opens **Settings**.
 
@@ -156,9 +165,9 @@ Zenlid looks for a new version once a day and installs it in a quiet moment, whe
 Zenlid shows you around when it starts for the first time. In short:
 
 1. **Open it.** Move the mouse to the top center of the screen. Move away and it closes.
-2. **Turn the pages.** Scroll over the open notch, or click the dots at the bottom.
+2. **Turn the pages.** Scroll over the open notch, or click the dots at the bottom. With many pages on, the last one opens **All pages**.
 3. **Connect your agents.** Open **Settings › Agents › Agent setup**, select **Enable auto setup**, and restart the agents that were open. In Codex, trust the hooks with `/hooks`.
-4. **Pick your pages.** Weather, prayer times, to-do, the shelf, sound and screenshots are in **Settings › Tabs**. Weather and prayer times need your city, which you type in **Settings › Tabs › Weather**.
+4. **Pick your pages.** Weather, prayer times, to-do, the shelf, sound, screenshots and the Control Center are in **Settings › Tabs**. Weather and prayer times need your city, which you type in **Settings › Tabs › Weather**.
 5. **Make it yours.** Theme, clock and accent color are in **Settings › Appearance**, size and position in **Settings › Display**.
 
 Did you skip the tour? Right-click the tray icon and choose **Show the tour**, or use **Take tour** in **Settings › About**. If you cannot see the notch, a maximized window or a full-screen app covers it: touch the top center of the screen, or turn **Hide when maximized or full-screen** off in **Settings › General**.
@@ -215,6 +224,15 @@ Weather needs a city, coordinates or Windows location from Settings. It then ask
 Turn both on in **Settings › Tabs**. **Sound** has the default output of Windows at the top and a row for each app that plays, also on another output. An app appears once it has opened a sound, just like in the mixer of Windows. Drag a slider, or scroll over it for steps of 2%. Scroll over the names when there are more apps than fit. **Settings › Tabs › Sound** shows the volume as 64% or as 64. Zenlid only reads the volumes while the page is open.
 
 **Screenshots** has three buttons. With more than one display, **Screen** lets you click the one you want. **Area** lets you drag a box. **Esc** or a right click cancels both. Pictures are PNG files in `Pictures\Zenlid`, or in another folder from **Settings › Tabs › Screenshots**. Each one is also copied, unless you turn that off there. The last one stays on the page: drag it into an app, click it to open it, or choose **Show in folder**. You can set a shortcut for **Area** there too, like **Ctrl+Shift+S**. Zenlid then hears only that combination and no other key. It sends the pictures nowhere, but a folder that OneDrive backs up is copied to your OneDrive. Videos with copy protection come out black, and HDR colors can look different.
+
+</details>
+
+<details>
+<summary><b>Control Center</b></summary>
+
+Turn it on in **Settings › Tabs**. Click a tile to switch Wi-Fi, Bluetooth or dark mode. **Unavailable** means that a key on your PC turned the radio off, or that Windows does not let apps change it. If your mouse or keyboard uses Bluetooth, it stops working when you turn that off. **Screenshot** lets you draw an area, also when the Screenshots page is off. **Lock** locks the PC like Win+L.
+
+**Display** sets the brightness of a built-in screen, and of up to three monitors that accept it over their cable. They stand from left to right, like on your desk. Some monitors only accept it in certain picture modes, or after you turn on **DDC/CI** in their own menu. If a slider jumps back, the monitor did not take the new value. **Sound** is the volume of Windows, and the round button mutes it. Scroll over a slider for small steps. Zenlid only reads all of this while the page is open.
 
 </details>
 

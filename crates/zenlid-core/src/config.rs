@@ -6,8 +6,9 @@ use serde_json::{Map, Value};
 use std::io;
 
 pub const VERSION: u64 = 2;
-pub const TABS: [&str; 10] = [
-    "agents", "music", "timer", "shelf", "tasks", "system", "weather", "prayer", "sound", "capture",
+pub const TABS: [&str; 11] = [
+    "agents", "music", "timer", "shelf", "tasks", "system", "weather", "prayer", "sound",
+    "capture", "control",
 ];
 /// Choices for hiding an idle notch, in minutes. Zero keeps it visible.
 pub const IDLE_MINUTES: [u32; 4] = [0, 1, 5, 10];
@@ -73,6 +74,7 @@ section!(Config {
     tasks: Tasks = Tasks::default(),
     sound: Sound = Sound::default(),
     capture: Capture = Capture::default(),
+    control: ControlCenter = ControlCenter::default(),
     #[serde(skip)]
     recovered: bool = false,
 });
@@ -267,6 +269,10 @@ section!(Capture {
     shortcut: Option<String> = None,
 });
 
+section!(ControlCenter {
+    enabled: bool = false,
+});
+
 // Shelf, Weather, Prayer times and To-do wait until someone turns them on, so that a new
 // notch is not crowded.
 section!(Shelf {
@@ -436,6 +442,7 @@ impl Config {
             config.prayer.enabled = false;
             config.sound.enabled = false;
             config.capture.enabled = false;
+            config.control.enabled = false;
             config.claude.enabled = false;
             return Ok(config);
         }
@@ -730,7 +737,7 @@ mod tests {
             complete,
             [
                 "timer", "tasks", "agents", "music", "shelf", "system", "weather", "prayer",
-                "sound", "capture"
+                "sound", "capture", "control"
             ]
         );
         assert_eq!(Tabs::default().complete(), TABS);
@@ -739,7 +746,7 @@ mod tests {
     #[test]
     fn sound_and_screenshots_wait_until_someone_turns_them_on() {
         let mut config = Config::from_json(br#"{"version":2,"audio":{"enabled":true}}"#).unwrap();
-        assert!(!config.sound.enabled && !config.capture.enabled);
+        assert!(!config.sound.enabled && !config.capture.enabled && !config.control.enabled);
         assert_eq!(config.sound.number(0.637), "64%");
         config.sound.percent_sign = false;
         assert_eq!(config.sound.number(1.0), "100");

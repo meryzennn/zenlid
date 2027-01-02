@@ -9,6 +9,8 @@ mod clipboard;
 #[cfg(windows)]
 mod clock;
 #[cfg(windows)]
+mod control;
+#[cfg(windows)]
 mod dashboard;
 #[cfg(windows)]
 mod files;

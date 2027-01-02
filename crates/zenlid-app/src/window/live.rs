@@ -2,12 +2,14 @@ use super::*;
 use crate::render::menu::Entry;
 use crate::{
     dashboard::{
-        ClipAction, DRAFT, MixAction, SLIDE, TIMELINE, TODO_ROW, TODO_ROWS, TODO_TOP, TimerControl,
-        TodoAction,
+        ClipAction, DRAFT, MixAction, SLIDE, TIMELINE, TODO_ROW, TODO_ROWS, TODO_TOP, Tile,
+        TimerControl, TodoAction,
     },
     media::MediaCommand,
+    mixer::Scope,
     render::STOPS,
 };
+use windows::Win32::System::Shutdown::LockWorkStation;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey, ReleaseCapture, SetCapture,
     UnregisterHotKey,
@@ -227,12 +229,15 @@ impl Notch {
                 !self.hidden.get() && self.mode.get().is_panel() && self.page.get() == Page::System,
             );
             let touring = cell.borrow().tour.is_some();
-            cell.borrow_mut().listen(
-                !self.hidden.get()
-                    && !touring
-                    && self.mode.get().is_panel()
-                    && self.page.get() == Page::Sound,
-            );
+            let open = !self.hidden.get() && !touring && self.mode.get().is_panel();
+            let page = self.page.get();
+            let mut d = cell.borrow_mut();
+            d.listen(match page {
+                Page::Sound if open => Some(Scope::Apps),
+                Page::Control if open => Some(Scope::Device),
+                _ => None,
+            });
+            d.steer(open && page == Page::Control);
         }
     }
     /// Asks Windows for the shortcut of a screenshot, and gives back an old one. Windows then
@@ -307,6 +312,15 @@ impl Notch {
         let mut turned = false;
         if let Some(cell) = &self.dashboard {
             let mut d = cell.borrow_mut();
+            // The button for all pages also leads back from there.
+            let page = match (page, self.page.get()) {
+                (Page::All, Page::All) => self.before.get(),
+                (Page::All, old) => {
+                    self.before.set(old);
+                    page
+                }
+                _ => page,
+            };
             let old = self.page.replace(d.page(page));
             turned = old != self.page.get() && self.mode.get().is_panel();
             if turned && self.animate.get() {
@@ -381,7 +395,15 @@ impl Notch {
             Action::Line(g, line) => cell.borrow().sing_from(g, line),
 
             Action::Player(g, c) => cell.borrow().player(g, c),
-            Action::Volume | Action::Mix(MixAction::Level(_)) => {}
+            Action::Volume | Action::Mix(MixAction::Level(_)) | Action::Light(_) => {}
+            Action::Tile(Tile::Lock) => {
+                // SAFETY: Windows only takes the request here, and locks a moment later.
+                if unsafe { LockWorkStation() }.is_ok() {
+                    // Nobody looks at the open page behind the lock.
+                    return self.change_mode(hwnd, self.resting_mode());
+                }
+            }
+            Action::Tile(tile) => cell.borrow_mut().flip(tile),
             Action::Mix(action) => cell.borrow_mut().mix_control(action),
             Action::Shot(what) => {
                 self.leave_pictures(hwnd, true);
@@ -411,7 +433,7 @@ impl Notch {
         matches!(
             self.pressed.get(),
             Some((
-                Target::Live(Action::Volume | Action::Mix(MixAction::Level(_))),
+                Target::Live(Action::Volume | Action::Mix(MixAction::Level(_)) | Action::Light(_)),
                 _
             ))
         )
@@ -456,7 +478,7 @@ impl Notch {
         self.pressed.set(None);
         if let Some(cell) = &self.dashboard {
             let mut d = cell.borrow_mut();
-            (d.volume_drag, d.mix_drag) = (None, None);
+            (d.volume_drag, d.mix_drag, d.light_drag) = (None, None, None);
         }
         // SAFETY: The press has ended and no state is borrowed across capture notifications.
         unsafe {
@@ -502,7 +524,10 @@ impl Notch {
         } else if let Some((Target::Live(Action::Mix(MixAction::Level(channel))), _)) =
             self.pressed.get()
         {
-            d.mix_to(channel, x);
+            d.mix_to(self.page.get(), channel, x);
+            repaint = true;
+        } else if let Some((Target::Live(Action::Light(key)), _)) = self.pressed.get() {
+            d.light_to(key, x);
             repaint = true;
         } else if self.volume_adjusting() && d.audio.volume.is_some() {
             d.set_volume_from_x(x);
@@ -587,7 +612,9 @@ impl Notch {
                     ));
                 }
             }
-            WheelTarget::Mixer => cell.borrow_mut().mix_wheel(x, y, steps),
+            WheelTarget::Mixer => {
+                cell.borrow_mut().mix_wheel(self.page.get(), x, y, steps);
+            }
             WheelTarget::ClaudePages => cell.borrow_mut().list_step(steps),
             WheelTarget::Timer => cell.borrow_mut().timer_control(TimerControl::Step(-steps)),
             WheelTarget::Words => cell.borrow_mut().words_scroll(steps.saturating_neg(), now),

@@ -260,6 +260,8 @@ struct Notch {
     last_click: Cell<Option<(u64, Instant)>>,
     mode: Cell<NotchMode>,
     page: Cell<Page>,
+    /// The page to go back to from all pages.
+    before: Cell<Page>,
     sessions: Cell<DemoSessions>,
     demo_limits: Cell<DemoLimits>,
     preview: Preview,
@@ -451,7 +453,7 @@ impl Notch {
             d.cancel_motion();
             d.hover = None;
             d.seek = None;
-            d.volume_drag = None;
+            (d.volume_drag, d.mix_drag, d.light_drag) = (None, None, None);
             if hidden {
                 d.discard_transient();
             }
@@ -737,6 +739,9 @@ impl Notch {
         if !mode.is_panel() {
             self.list_only.set(false);
             self.claude_page.set(0);
+            if self.page.get() == Page::All {
+                self.page.set(self.before.get());
+            }
         } else if !self.mode.get().is_panel() {
             self.inspect_shelf();
         }
@@ -1705,6 +1710,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 d.seek = None;
                 d.volume_drag = None;
                 d.mix_drag = None;
+                d.light_drag = None;
             }
             Ok(())
         }
@@ -1970,6 +1976,7 @@ pub fn run(preview: Preview) -> Result<()> {
         demo_limits: Cell::new(DemoLimits::Full),
         preview,
         claude: Cell::new((preview == Preview::Claude).then(ClaudeSnapshot::default)),
+        before: Cell::new(Page::Agents),
         claude_page: Cell::new(0),
         card_deadline: Cell::new(None),
         rotation: Cell::new(None),

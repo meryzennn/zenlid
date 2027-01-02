@@ -110,10 +110,12 @@ const LONGITUDE: i32 = 82;
 pub const RESULT: i32 = 83;
 pub const LAST_RESULT: i32 = 85;
 /// One row per tab in `PAGES`. Its place on the page follows the chosen order.
-pub const TAB: i32 = 240;
+pub const TAB: i32 = 360;
 /// To-do has nothing else to set, so its row is the switch itself.
 const TODO: i32 = TAB + 7;
-pub const LAST_TAB: i32 = TAB + 9;
+/// The Control Center has nothing else to set either.
+const CONTROL: i32 = TAB + 10;
+pub const LAST_TAB: i32 = CONTROL;
 const SOUND_NAME: i32 = 92;
 pub const SOUND_PLAY: i32 = 93;
 pub const SOUND_CHOOSE: i32 = 94;
@@ -192,8 +194,9 @@ pub const KEYS_CLEAR: i32 = 351;
 const EXPANDED_LYRICS: i32 = 115;
 const LYRICS_OFFSET: i32 = 116;
 
-/// Tabs of the notch, the switch that turns each feature on, and its page here. To-do has none.
-const PAGES: [(&str, &str, i32, Option<i32>); 10] = [
+/// Tabs of the notch, the switch that turns each feature on, and its page here. To-do and
+/// Control Center have none.
+const PAGES: [(&str, &str, i32, Option<i32>); 11] = [
     ("agents", "Agents", SHOW_AGENTS, Some(AGENTS)),
     ("music", "Music", AUDIO, Some(MUSIC)),
     ("timer", "Timer", COUNTDOWN, Some(TIMER)),
@@ -204,6 +207,7 @@ const PAGES: [(&str, &str, i32, Option<i32>); 10] = [
     ("tasks", "To-do", TODO, None),
     ("sound", "Sound", SHOW_SOUND, Some(MIXER)),
     ("capture", "Screenshots", SHOW_CAPTURE, Some(CAPTURE)),
+    ("control", "Control Center", CONTROL, None),
 ];
 
 /// The page that leads to this one, unless the sidebar does.
@@ -308,7 +312,7 @@ const fn row(y: i32, height: i32) -> [i32; 4] {
     [PANE[0] + 6, y + 3, PANE[1] - 12, height - 6]
 }
 
-const TAB_PITCH: i32 = 44;
+const TAB_PITCH: i32 = 40;
 
 const fn tab(index: i32) -> [i32; 4] {
     row(82 + TAB_PITCH * index, TAB_PITCH)
@@ -405,9 +409,10 @@ const CONTROLS: &[Spec] = &[
     (TABS, TAB + 6, Toggle, tab(6), "Prayer times"),
     (TABS, TODO, Toggle, tab(7), "To-do"),
     (TABS, TAB + 8, Toggle, tab(8), "Sound"),
-    (TABS, LAST_TAB, Toggle, tab(9), "Screenshots"),
-    (TABS, SECTION, Label, section(532), "Click a name for its settings, or drag it to another place."),
-    (TABS, SECTION, Label, section(552), "Alt+Up and Alt+Down move it too. Off also stops its alerts."),
+    (TABS, TAB + 9, Toggle, tab(9), "Screenshots"),
+    (TABS, CONTROL, Toggle, tab(10), "Control Center"),
+    (TABS, SECTION, Label, section(532), "With more than six on, the first five are in the bar."),
+    (TABS, SECTION, Label, section(552), "Click for settings. Drag or Alt+Up/Down to move. Off stops alerts too."),
 
     (AGENTS, CLAUDE, Button, [404, 19, 112, 28], "Claude Code"),
     (AGENTS, MORE, Button, [522, 19, 110, 28], "Agent setup"),
@@ -696,7 +701,7 @@ const GROUPS: &[Group] = &[
         TABS,
         82,
         522,
-        &[126, 170, 214, 258, 302, 346, 390, 434, 478],
+        &[122, 162, 202, 242, 282, 322, 362, 402, 442, 482],
     ),
     (MIXER, 82, 130, &[]),
     (MIXER, 162, 202, &[]),
@@ -1385,6 +1390,7 @@ impl Form {
             (NUMBER, cfg.sound.percent_sign),
             (NUMBER + 1, !cfg.sound.percent_sign),
             (SHOW_CAPTURE, cfg.capture.enabled && shown("capture")),
+            (CONTROL, cfg.control.enabled && shown("control")),
             (COPY_SHOTS, cfg.capture.copy),
             (FROM_WEATHER, cfg.prayer.use_weather_location),
             (HANAFI, cfg.prayer.hanafi),
@@ -1846,6 +1852,7 @@ impl Form {
         cfg.sound.enabled = on("sound", SHOW_SOUND, original.sound.enabled);
         cfg.sound.percent_sign = self.checked(NUMBER);
         cfg.capture.enabled = on("capture", SHOW_CAPTURE, original.capture.enabled);
+        cfg.control.enabled = on("control", CONTROL, original.control.enabled);
         cfg.capture.folder.clone_from(&self.shots.borrow());
         cfg.capture.copy = self.checked(COPY_SHOTS);
         cfg.capture.shortcut = self.shortcut.get().map(|keys| keys.to_string());
