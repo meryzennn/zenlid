@@ -52,9 +52,107 @@ pub fn file_name([year, month, day, hour, minute, second]: [u16; 6], copy: u32) 
     }
 }
 
+/// A combination of keys that works in every program, written like `Ctrl+Shift+S`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shortcut {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    /// The number that Windows gives the key: a letter, a digit, or F1 to F11.
+    pub key: u8,
+}
+
+const F1: u8 = 0x70;
+
+impl Shortcut {
+    /// It would be gone from every other program. So a letter or digit needs Shift besides Ctrl
+    /// or Alt, and not both of those, which type letters like @ on many keyboards. F4 closes
+    /// things, and Windows keeps F12 to itself.
+    #[must_use]
+    pub fn new(ctrl: bool, alt: bool, shift: bool, key: u8) -> Option<Self> {
+        let free = if key.is_ascii_uppercase() || key.is_ascii_digit() {
+            shift && ctrl != alt
+        } else {
+            (F1..F1 + 11).contains(&key) && key != F1 + 3 && (ctrl || alt)
+        };
+        free.then_some(Self {
+            ctrl,
+            alt,
+            shift,
+            key,
+        })
+    }
+
+    /// Reads back what `to_string` has written.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        let (held, key) = text.rsplit_once('+')?;
+        let key = match *key.as_bytes() {
+            [key] => key,
+            [b'F', ..] => key[1..].parse::<u8>().ok()?.checked_add(F1 - 1)?,
+            _ => return None,
+        };
+        let has = |name| held.split('+').any(|part| part == name);
+        let found = Self::new(has("Ctrl"), has("Alt"), has("Shift"), key)?;
+        (found.to_string() == text).then_some(found)
+    }
+}
+
+impl std::fmt::Display for Shortcut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (on, name) in [
+            (self.ctrl, "Ctrl+"),
+            (self.alt, "Alt+"),
+            (self.shift, "Shift+"),
+        ] {
+            if on {
+                f.write_str(name)?;
+            }
+        }
+        if self.key >= F1 {
+            write!(f, "F{}", self.key - F1 + 1)
+        } else {
+            write!(f, "{}", char::from(self.key))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shortcut_reads_back_and_never_takes_a_plain_key() {
+        for text in [
+            "Ctrl+Shift+S",
+            "Alt+Shift+4",
+            "Ctrl+Alt+Shift+F11",
+            "Ctrl+F1",
+        ] {
+            assert_eq!(Shortcut::parse(text).unwrap().to_string(), text);
+        }
+        for text in [
+            "",
+            "S",
+            "Shift+S",
+            "Ctrl+",
+            "Ctrl+s",
+            "Ctrl+F12",
+            "Ctrl+F0",
+            "Ctrl+F255",
+            "Ctrl+é",
+            "Shift+Ctrl+S",
+            "Win+Ctrl+S",
+            "Ctrl+Ctrl+S",
+            "Ctrl+S",
+            "Alt+F4",
+            "Ctrl+F4",
+            "Ctrl+Alt+Q",
+        ] {
+            assert_eq!(Shortcut::parse(text), None, "{text}");
+        }
+        assert_eq!(Shortcut::new(false, false, true, b'S'), None);
+    }
 
     #[test]
     fn an_area_can_be_dragged_in_any_direction_and_stays_on_the_desktop() {

@@ -1,6 +1,6 @@
 use crate::{
     accounts::Gauges,
-    capture::{Shot, What},
+    capture::{Saved, Shot, What},
     clock,
     files::{Inspect, Look},
     hud::{Level, Loudness},
@@ -25,6 +25,7 @@ use zenlid_core::{
     LimitWindow, Meter, Moment, NOTICE_LIFETIME, NotchMode, Notice, NoticeQueue, SessionNotice,
     accounts::{Tokens, provider_host, same_account},
     agents::{Host, Links},
+    battery::Battery,
     card_frame,
     chime::Tone,
     clips::{Clip, Clips, Copied},
@@ -81,6 +82,8 @@ pub enum Action {
     Shot(What),
     /// Show the last screenshot in its folder.
     ShowShot,
+    /// The last screenshot itself: a click opens it, and a drag takes it to another app.
+    ShotFile,
 }
 /// What the pointer does to a volume on the Sound page.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -110,7 +113,9 @@ pub const SHOTS: [(What, [f32; 4]); 3] = [
     (What::Area, [189.0, 51.0, 351.0, 143.0]),
     (What::All, [359.0, 51.0, 521.0, 143.0]),
 ];
-pub const SHOW_SHOT: [f32; 4] = [412.0, 154.0, 521.0, 182.0];
+/// The card of the last screenshot, and the button on it.
+pub const LAST_SHOT: [f32; 4] = [19.0, 151.0, 521.0, 219.0];
+pub const SHOW_SHOT: [f32; 4] = [404.0, 171.0, 511.0, 199.0];
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum TodoAction {
     /// Click into the line for a new task.
@@ -699,7 +704,9 @@ pub struct Dashboard {
     /// A screenshot is on its way.
     pub capturing: bool,
     /// The file of the last screenshot, or why there is none.
-    pub shot: Option<Result<String, String>>,
+    pub shot: Option<Result<Saved, String>>,
+    /// The last reading, on a PC that has a battery.
+    battery: Option<Battery>,
     pub weather: Option<Forecast>,
     pub outlook: Outlook,
     /// The installer of a new version, until there is a quiet moment for it.
@@ -760,7 +767,8 @@ impl Hud {
         let goal = match self.level {
             Level::Volume(_, new) => new.parts(),
             Level::CapsLock(on) => [f32::from(u8::from(on)), 0.0],
-            Level::Shot(_) => [1.0, 0.0],
+            Level::Battery(battery) => [f32::from(battery.percent) / 100.0, 0.0],
+            Level::Shot { .. } => [1.0, 0.0],
         };
         let t = 1.0 - (1.0 - t).powi(3);
         [0, 1].map(|i| self.from[i] + (goal[i] - self.from[i]) * t)
@@ -1290,11 +1298,36 @@ impl Dashboard {
         self.capturing = false;
         let result = match shot {
             Shot::Cancelled => return,
-            Shot::Saved(path) => Ok(path),
+            Shot::Saved(saved) => Ok(saved),
             Shot::Failed(reason) => Err(reason),
         };
-        self.show_hud(Level::Shot(result.is_ok()), now);
+        let level = Level::Shot {
+            saved: result.is_ok(),
+            copied: result.as_ref().is_ok_and(|saved| saved.copied),
+        };
+        self.show_hud(level, now);
         self.shot = Some(result);
+    }
+    pub fn saved_shot(&self) -> Option<&Saved> {
+        self.shot.as_ref()?.as_ref().ok()
+    }
+    /// Takes a reading of the battery, and tells about it if that is worth a word. Returns
+    /// whether anything changed.
+    pub fn charge(&mut self, battery: Option<Battery>, visible: bool, now: Instant) -> bool {
+        let old = std::mem::replace(&mut self.battery, battery);
+        if let (Some(old), Some(battery)) = (old, battery)
+            && self.config.display.hud
+            && battery.news(old)
+        {
+            if visible {
+                self.show_hud(Level::Battery(battery), now);
+            }
+            // The words do not show above a full-screen app, but this is still heard.
+            if battery.low() && self.config.general.sounds && self.paused.is_none() {
+                self.send(Command::Sound(Tone::Attention));
+            }
+        }
+        old != battery
     }
     fn shelf_changed(&mut self) {
         let shelf = &self.shelf;
@@ -1317,13 +1350,14 @@ impl Dashboard {
             ) => hud.loudness(self.fx.hud(now)),
             (Level::Volume(old, _), _) => old.parts(),
             (Level::CapsLock(on), _) => [f32::from(u8::from(!on)), 0.0],
-            (Level::Shot(_), _) => [0.0, 0.0],
+            (Level::Shot { .. } | Level::Battery(_), _) => [0.0, 0.0],
         };
-        // Its words take longer to read than a number.
-        let stay = if matches!(level, Level::Shot(_)) {
-            2 * HUD
-        } else {
-            HUD
+        let stay = match level {
+            // Someone has to find a charger.
+            Level::Battery(battery) if battery.low() => 4 * HUD,
+            // Words take longer to read than a number.
+            Level::Battery(_) | Level::Shot { .. } => 2 * HUD,
+            Level::Volume(..) | Level::CapsLock(_) => HUD,
         };
         self.fx.hud = self.fx.begin(now);
         self.hud = Some(Hud {
@@ -1683,6 +1717,7 @@ impl Dashboard {
             Page::Shelf if self.copies.shown && !self.copies.list.items().is_empty() => 326.0,
             Page::Timer | Page::Shelf | Page::Weather => 262.0,
             Page::Prayer => 344.0,
+            Page::Capture if self.saved_shot().is_some() => 286.0,
             Page::Capture => 250.0,
             Page::Sound if self.device().is_none() && self.apps().is_empty() => 234.0,
             Page::Sound => {
@@ -3062,8 +3097,15 @@ impl Dashboard {
         } else if page == Page::Sound {
             return self.mix_target(x, y).map(Action::Mix);
         } else if page == Page::Capture {
-            if within(SHOW_SHOT, y) && matches!(self.shot, Some(Ok(_))) {
-                return Some(Action::ShowShot);
+            // The next one could take its place in the middle of a drag.
+            let last = self.saved_shot().filter(|_| !self.capturing);
+            if within(LAST_SHOT, y) && last.is_some() {
+                let show = within(SHOW_SHOT, y);
+                return Some(if show {
+                    Action::ShowShot
+                } else {
+                    Action::ShotFile
+                });
             }
             let shot = SHOTS.into_iter().find(|(_, at)| within(*at, y))?;
             return (!self.capturing).then_some(Action::Shot(shot.0));
@@ -4123,15 +4165,44 @@ mod tests {
         assert!(at(&d, 100.0, 100.0) == Some(Action::Shot(What::Screen)));
         assert!(at(&d, 270.0, 100.0) == Some(Action::Shot(What::Area)));
         assert!(at(&d, 440.0, 100.0) == Some(Action::Shot(What::All)));
-        assert!(at(&d, 460.0, 168.0).is_none());
+        assert!(at(&d, 460.0, 185.0).is_none());
         d.capture(What::Area);
         assert!(at(&d, 100.0, 100.0).is_none() && !d.quiet());
         d.captured(Shot::Cancelled, now);
         assert!(at(&d, 100.0, 100.0).is_some() && d.shot.is_none() && d.hud.is_none());
         d.captured(Shot::Failed("The disk is full".into()), now);
-        assert!(at(&d, 460.0, 168.0).is_none() && d.hud.is_some());
-        d.captured(Shot::Saved(r"C:\a.png".into()), now);
-        assert!(at(&d, 460.0, 168.0) == Some(Action::ShowShot));
+        assert!(at(&d, 460.0, 185.0).is_none() && d.hud.is_some());
+        let saved = Saved {
+            path: r"C:\a.png".into(),
+            copied: true,
+            art: None,
+        };
+        d.captured(Shot::Saved(saved), now);
+        assert!(at(&d, 460.0, 185.0) == Some(Action::ShowShot));
+        assert!(at(&d, 60.0, 185.0) == Some(Action::ShotFile));
+        d.capture(What::All);
+        assert!(at(&d, 60.0, 185.0).is_none());
+    }
+
+    #[test]
+    fn the_battery_speaks_up_only_when_it_has_news() {
+        let (mut d, now) = (Dashboard::default(), Instant::now());
+        let at = |percent, plugged| Some(Battery { percent, plugged });
+        assert!(d.charge(at(21, false), true, now) && d.hud.is_none());
+        assert!(!d.charge(at(21, false), true, now) && d.hud.is_none());
+        d.charge(at(20, false), true, now);
+        assert!(d.hud_until() == Some(now + 4 * HUD));
+        d.hud = None;
+        d.charge(at(20, true), true, now);
+        assert!(d.hud_until() == Some(now + 2 * HUD));
+        d.hud = None;
+        d.charge(at(20, false), false, now);
+        d.charge(None, true, now);
+        d.charge(at(5, false), true, now);
+        assert!(d.hud.is_none());
+        d.config.display.hud = false;
+        d.charge(at(5, true), true, now);
+        assert!(d.hud.is_none());
     }
 
     #[test]

@@ -8,11 +8,15 @@ use crate::{
     media::MediaCommand,
     render::STOPS,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
-use zenlid_core::icons::Icon;
-use zenlid_core::timer::Mode;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey, ReleaseCapture, SetCapture,
+    UnregisterHotKey,
+};
+use zenlid_core::{battery::Battery, icons::Icon, timer::Mode};
 
 const BENCHMARK: PCWSTR = w!("Zenlid.Benchmark");
+/// Our number for the combination of keys that takes a screenshot.
+pub(super) const SHOT_KEY: i32 = 1;
 
 impl Preview {
     pub(super) fn benchmark(self) -> bool {
@@ -77,6 +81,9 @@ impl Notch {
             )
         };
         self.leave_pictures(hwnd, capturing);
+        if drain {
+            self.listen_for_keys(hwnd);
+        }
         if welcome {
             // Someone who starts with a maximized window has to see it as well.
             self.update_visibility(hwnd)?;
@@ -228,6 +235,59 @@ impl Notch {
             );
         }
     }
+    /// Asks Windows for the shortcut of a screenshot, and gives back an old one. Windows then
+    /// tells about that combination only, and about no other key.
+    fn listen_for_keys(&self, hwnd: HWND) {
+        let Some(cell) = self
+            .dashboard
+            .as_ref()
+            .filter(|_| self.preview == Preview::Live)
+        else {
+            return;
+        };
+        let wanted = {
+            let d = cell.borrow();
+            let text = d.config.capture.shortcut.as_deref();
+            text.filter(|_| d.page_enabled(Page::Capture))
+                .and_then(Shortcut::parse)
+        };
+        if self.shortcut.get() == wanted {
+            return;
+        }
+        // SAFETY: The live window belongs to this thread, and the number is only used here.
+        unsafe {
+            if self.shortcut.take().is_some() {
+                let _ = UnregisterHotKey(Some(hwnd), SHOT_KEY);
+            }
+            let Some(keys) = wanted else { return };
+            let held = [
+                (keys.ctrl, MOD_CONTROL),
+                (keys.alt, MOD_ALT),
+                (keys.shift, MOD_SHIFT),
+            ];
+            let held = held.into_iter().filter(|(on, _)| *on);
+            let held = held.fold(MOD_NOREPEAT, |all, (_, one)| all | one);
+            // Another program can have it. Zenlid asks again with the next news.
+            if RegisterHotKey(Some(hwnd), SHOT_KEY, held, keys.key.into()).is_ok() {
+                self.shortcut.set(wanted);
+            }
+        }
+    }
+    /// The charger came or went, or the charge has changed.
+    pub(super) fn read_battery(&self, hwnd: HWND) -> Result<()> {
+        let Some(cell) = &self.dashboard else {
+            return Ok(());
+        };
+        let battery = super::power()
+            .and_then(|p| Battery::read(p.ACLineStatus, p.BatteryFlag, p.BatteryLifePercent));
+        let visible = self.listening.get();
+        let changed = cell.borrow_mut().charge(battery, visible, Instant::now());
+        // Power saving can depend on the charger as well.
+        if changed {
+            self.update_live(hwnd, false)?;
+        }
+        Ok(())
+    }
     /// Keeps the notch out of a screenshot while one is taken.
     fn leave_pictures(&self, hwnd: HWND, unseen: bool) {
         if self.unseen.get() != unseen {
@@ -327,10 +387,15 @@ impl Notch {
                 self.leave_pictures(hwnd, true);
                 cell.borrow_mut().capture(what);
             }
-            Action::ShowShot => {
+            Action::ShowShot | Action::ShotFile => {
                 let d = cell.borrow();
-                if let Some(Ok(path)) = &d.shot {
-                    d.send(Command::Reveal(path.clone()));
+                if let Some(saved) = d.saved_shot() {
+                    let path = saved.path.clone();
+                    d.send(if action == Action::ShowShot {
+                        Command::Reveal(path)
+                    } else {
+                        Command::Open(path)
+                    });
                 }
             }
         }

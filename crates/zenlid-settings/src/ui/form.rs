@@ -10,13 +10,14 @@ use windows::{
         Foundation::{HWND, LPARAM, POINT, WPARAM},
         UI::{
             Controls::{EM_SETLIMITTEXT, TBM_SETPAGESIZE, TBM_SETPOS, TBM_SETRANGE},
-            Input::KeyboardAndMouse::EnableWindow,
+            Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus},
             WindowsAndMessaging::*,
         },
     },
     core::{HSTRING, Result, w},
 };
 use zenlid_core::{
+    capture::Shortcut,
     config::{
         ACCENTS, CLOCKS, Config, FRAME_RATES, Fasting, General, IMSAK_MINUTES, Prayer,
         REMIND_MINUTES, THEMES, TITLE_WIDTHS, Weather,
@@ -48,6 +49,8 @@ pub const WEATHER: i32 = 19;
 pub const ABOUT: i32 = 20;
 pub const HEADING: i32 = 21;
 pub const MESSAGE: i32 = 22;
+/// From a page that opened inside of another one.
+pub const BACK: i32 = 23;
 /// Windows sends this ID for Esc as well.
 pub const CLOSE: i32 = IDCANCEL.0;
 pub const STARTUP: i32 = 30;
@@ -182,22 +185,52 @@ const SHOW_CAPTURE: i32 = 345;
 const SHOTS_NAME: i32 = 346;
 pub const SHOTS_CHOOSE: i32 = 347;
 pub const SHOTS_RESET: i32 = 348;
+const COPY_SHOTS: i32 = 349;
+/// The field that listens for a combination of keys.
+pub const KEYS: i32 = 350;
+pub const KEYS_CLEAR: i32 = 351;
 const EXPANDED_LYRICS: i32 = 115;
 const LYRICS_OFFSET: i32 = 116;
 
-/// Tabs with a page, and the switch that turns each feature on.
-const PAGES: [(&str, &str, i32); 10] = [
-    ("agents", "Agents", SHOW_AGENTS),
-    ("music", "Music", AUDIO),
-    ("timer", "Timer", COUNTDOWN),
-    ("shelf", "Shelf", SHOW_SHELF),
-    ("system", "System", SHOW_SYSTEM),
-    ("weather", "Weather", SHOW_WEATHER),
-    ("prayer", "Prayer times", SHOW_PRAYER),
-    ("tasks", "To-do", TODO),
-    ("sound", "Sound", SHOW_SOUND),
-    ("capture", "Screenshots", SHOW_CAPTURE),
+/// Tabs of the notch, the switch that turns each feature on, and its page here. To-do has none.
+const PAGES: [(&str, &str, i32, Option<i32>); 10] = [
+    ("agents", "Agents", SHOW_AGENTS, Some(AGENTS)),
+    ("music", "Music", AUDIO, Some(MUSIC)),
+    ("timer", "Timer", COUNTDOWN, Some(TIMER)),
+    ("shelf", "Shelf", SHOW_SHELF, Some(SHELF)),
+    ("system", "System", SHOW_SYSTEM, Some(SYSTEM)),
+    ("weather", "Weather", SHOW_WEATHER, Some(WEATHER)),
+    ("prayer", "Prayer times", SHOW_PRAYER, Some(PRAYER)),
+    ("tasks", "To-do", TODO, None),
+    ("sound", "Sound", SHOW_SOUND, Some(MIXER)),
+    ("capture", "Screenshots", SHOW_CAPTURE, Some(CAPTURE)),
 ];
+
+/// The page that leads to this one, unless the sidebar does.
+pub fn parent(page: i32) -> Option<i32> {
+    match page {
+        CLAUDE | MORE => Some(AGENTS),
+        FASTING => Some(PRAYER),
+        MUSIC | TIMER | SHELF | SYSTEM | WEATHER | PRAYER | MIXER | CAPTURE => Some(TABS),
+        _ => None,
+    }
+}
+
+/// Whether this is a button of the sidebar.
+pub fn in_sidebar(id: i32) -> bool {
+    (FIRST_PAGE..=ABOUT).contains(&id) && parent(id).is_none()
+}
+
+/// The page with the settings of a tab.
+pub fn tab_page(id: i32) -> Option<i32> {
+    PAGES.get(usize::try_from(id - TAB).ok()?)?.3
+}
+
+fn title(page: i32) -> &'static str {
+    let named = CONTROLS.iter().find(|c| c.1 == page).map(|c| c.4);
+    let tab = || PAGES.iter().find(|p| p.3 == Some(page)).map(|p| p.1);
+    named.or_else(tab).unwrap_or_default()
+}
 
 /// The size in the file that the notch calls 100%.
 const DEFAULT_SCALE: u32 = 125;
@@ -264,6 +297,8 @@ pub enum Kind {
     Edit,
     List,
     Readout,
+    /// A field that takes a combination of keys instead of text.
+    Keys,
 }
 use Kind::*;
 
@@ -287,25 +322,15 @@ const fn section(y: i32) -> [i32; 4] {
 // Order is also the native tab order. A zero page denotes persistent window chrome.
 #[rustfmt::skip]
 const CONTROLS: &[Spec] = &[
-    (0, GENERAL, Button, [10, 42, 172, 29], "General"),
-    (0, LOOK, Button, [10, 73, 172, 29], "Appearance"),
-    (0, DISPLAY, Button, [10, 104, 172, 29], "Display"),
-    (0, TABS, Button, [10, 135, 172, 29], "Tabs"),
-    (0, AGENTS, Button, [10, 166, 172, 29], "Agents"),
-    (0, CLAUDE, Button, [10, 197, 172, 29], "Claude Code"),
-    (0, MORE, Button, [10, 228, 172, 29], "Agent setup"),
-    (0, ALERTS, Button, [10, 259, 172, 29], "Alerts"),
-    (0, MUSIC, Button, [10, 290, 172, 29], "Music"),
-    (0, TIMER, Button, [10, 321, 172, 29], "Timer"),
-    (0, SHELF, Button, [10, 352, 172, 29], "Shelf"),
-    (0, SYSTEM, Button, [10, 383, 172, 29], "System"),
-    (0, WEATHER, Button, [10, 414, 172, 29], "Weather"),
-    (0, PRAYER, Button, [10, 445, 172, 29], "Prayer times"),
-    (0, FASTING, Button, [10, 476, 172, 29], "Fasting"),
-    (0, MIXER, Button, [10, 507, 172, 29], "Sound"),
-    (0, CAPTURE, Button, [10, 538, 172, 29], "Screenshots"),
+    (0, GENERAL, Button, [10, 42, 172, 30], "General"),
+    (0, LOOK, Button, [10, 76, 172, 30], "Appearance"),
+    (0, DISPLAY, Button, [10, 110, 172, 30], "Display"),
+    (0, TABS, Button, [10, 144, 172, 30], "Tabs"),
+    (0, AGENTS, Button, [10, 178, 172, 30], "Agents"),
+    (0, ALERTS, Button, [10, 212, 172, 30], "Alerts"),
     (0, ABOUT, Button, [10, 584, 172, 30], "About"),
-    (0, HEADING, Label, [214, 20, 418, 26], "General"),
+    (0, BACK, Button, [212, 19, 28, 28], "Back"),
+    (0, HEADING, Label, [214, 20, 190, 26], "General"),
 
     (GENERAL, SECTION, Label, section(64), "Startup"),
     (GENERAL, STARTUP, Toggle, row(82, 42), "Start with Windows"),
@@ -381,9 +406,11 @@ const CONTROLS: &[Spec] = &[
     (TABS, TODO, Toggle, tab(7), "To-do"),
     (TABS, TAB + 8, Toggle, tab(8), "Sound"),
     (TABS, LAST_TAB, Toggle, tab(9), "Screenshots"),
-    (TABS, SECTION, Label, section(532), "Drag a tab to move it, or select it and press Alt+Up or Alt+Down."),
-    (TABS, SECTION, Label, section(552), "Turning a tab off also stops its alerts and background work."),
+    (TABS, SECTION, Label, section(532), "Click a name for its settings, or drag it to another place."),
+    (TABS, SECTION, Label, section(552), "Alt+Up and Alt+Down move it too. Off also stops its alerts."),
 
+    (AGENTS, CLAUDE, Button, [404, 19, 112, 28], "Claude Code"),
+    (AGENTS, MORE, Button, [522, 19, 110, 28], "Agent setup"),
     (AGENTS, SECTION, Label, section(64), "Visibility"),
     (AGENTS, SHOW_AGENTS, Toggle, row(82, 38), "Show Agents in the notch"),
     (AGENTS, MODULE, Toggle, row(120, 38), "Claude Code sessions, usage and limits"),
@@ -463,7 +490,7 @@ const CONTROLS: &[Spec] = &[
     (ALERTS, SOUND_PLAY, Button, [492, 473, 50, 28], "Play"),
     (ALERTS, SOUND_CHOOSE, Button, [546, 473, 72, 28], "Choose…"),
     (ALERTS, SECTION, Label, section(512), "Keys"),
-    (ALERTS, HUD, Toggle, row(530, 44), "Volume and Caps Lock\nShows each change in the notch for a moment"),
+    (ALERTS, HUD, Toggle, row(530, 44), "Volume, Caps Lock and battery\nAlso warns when the battery is at 20, 10 and 5%"),
 
     (DISPLAY, SECTION, Label, section(64), "Size and position"),
     (DISPLAY, 0, Label, [228, 90, 110, 20], "Size"),
@@ -563,6 +590,7 @@ const CONTROLS: &[Spec] = &[
     (WEATHER, RESULT + 1, Button, [214, 393, 418, 27], ""),
     (WEATHER, RESULT + 2, Button, [214, 423, 418, 27], ""),
 
+    (PRAYER, FASTING, Button, [546, 19, 86, 28], "Fasting"),
     (PRAYER, SECTION, Label, section(64), "Prayer times"),
     (PRAYER, SHOW_PRAYER, Toggle, row(82, 46), "Show Prayer times\nCalculated on this PC, without the internet"),
     (PRAYER, SECTION, Label, section(140), "Location"),
@@ -621,11 +649,17 @@ const CONTROLS: &[Spec] = &[
 
     (CAPTURE, SECTION, Label, section(64), "Screenshots"),
     (CAPTURE, SHOW_CAPTURE, Toggle, row(82, 48), "Show Screenshots\nOne screen, a part of it, or all screens"),
-    (CAPTURE, SECTION, Label, section(144), "Save in"),
-    (CAPTURE, SHOTS_NAME, Value, [228, 174, 242, 20], ""),
-    (CAPTURE, SHOTS_CHOOSE, Button, [480, 170, 76, 28], "Choose…"),
-    (CAPTURE, SHOTS_RESET, Button, [560, 170, 58, 28], "Reset"),
-    (CAPTURE, SECTION, Label, section(220), "Pictures are saved as PNG in this folder only. The notch is not in them."),
+    (CAPTURE, COPY_SHOTS, Toggle, row(130, 48), "Copy each one\nPaste it with Ctrl+V right after"),
+    (CAPTURE, SECTION, Label, section(190), "From anywhere"),
+    (CAPTURE, 0, Label, [228, 217, 180, 18], "Shortcut for an area"),
+    (CAPTURE, HINT, Label, [228, 235, 180, 18], "Click the field, press the keys"),
+    (CAPTURE, KEYS, Keys, [414, 219, 142, 30], "None"),
+    (CAPTURE, KEYS_CLEAR, Button, [560, 220, 58, 28], "Clear"),
+    (CAPTURE, SECTION, Label, section(272), "Save in"),
+    (CAPTURE, SHOTS_NAME, Value, [228, 302, 242, 20], ""),
+    (CAPTURE, SHOTS_CHOOSE, Button, [480, 298, 76, 28], "Choose…"),
+    (CAPTURE, SHOTS_RESET, Button, [560, 298, 58, 28], "Reset"),
+    (CAPTURE, SECTION, Label, section(348), "Pictures are saved as PNG in this folder. The notch is not in them."),
 
     (ABOUT, SECTION, Label, section(64), "Application"),
     (ABOUT, 0, Label, [290, 95, 170, 20], "Zenlid for Windows"),
@@ -666,8 +700,9 @@ const GROUPS: &[Group] = &[
     ),
     (MIXER, 82, 130, &[]),
     (MIXER, 162, 202, &[]),
-    (CAPTURE, 82, 130, &[]),
-    (CAPTURE, 162, 206, &[]),
+    (CAPTURE, 82, 178, &[130]),
+    (CAPTURE, 208, 260, &[]),
+    (CAPTURE, 290, 334, &[]),
     (AGENTS, 82, 234, &[120, 158, 196]),
     (AGENTS, 264, 382, &[302, 342]),
     (AGENTS, 412, 476, &[]),
@@ -742,7 +777,7 @@ fn is_result(id: i32) -> bool {
 pub fn fields(page: i32) -> impl Iterator<Item = (i32, [i32; 4])> {
     CONTROLS
         .iter()
-        .filter(move |c| c.0 == page && matches!(c.2, Edit | List))
+        .filter(move |c| c.0 == page && matches!(c.2, Edit | List | Keys))
         .map(|c| (c.1, c.3))
         .chain(
             SEGMENTS
@@ -754,6 +789,7 @@ pub fn fields(page: i32) -> impl Iterator<Item = (i32, [i32; 4])> {
 
 pub struct Form {
     controls: Vec<HWND>,
+    page: Cell<i32>,
     /// The city that the coordinates belong to.
     chosen: RefCell<Option<Place>>,
     /// Every tab ID, including tabs without a page yet.
@@ -766,6 +802,7 @@ pub struct Form {
     adhan: RefCell<Option<String>>,
     /// The folder for screenshots, unless it is the usual one.
     shots: RefCell<Option<String>>,
+    shortcut: Cell<Option<Shortcut>>,
 }
 
 pub type Invalid = (i32, String);
@@ -841,10 +878,10 @@ impl Form {
                         first | WINDOW_STYLE(BS_AUTORADIOBUTTON as u32),
                     )
                 }
-                Edit | Readout | List => {
+                Edit | Readout | List | Keys => {
                     let flags = match kind {
                         List => ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN,
-                        Readout => ES_AUTOHSCROLL | ES_READONLY,
+                        Readout | Keys => ES_AUTOHSCROLL | ES_READONLY,
                         _ => ES_AUTOHSCROLL,
                     };
                     (
@@ -882,6 +919,8 @@ impl Form {
                 send(hwnd, TBM_SETRANGE, 0, high << 16 | low);
                 send(hwnd, TBM_SETPAGESIZE, 0, 10);
                 super::skin::adopt_slider(hwnd)?;
+            } else if kind == Keys {
+                super::skin::adopt_keys(hwnd)?;
             } else if kind == List {
                 send(hwnd, EM_SETLIMITTEXT, 2 * 1024 * 1024, 0);
             }
@@ -889,6 +928,7 @@ impl Form {
         }
         Ok(Self {
             controls,
+            page: Cell::new(GENERAL),
             chosen: RefCell::default(),
             order: RefCell::default(),
             tops: Cell::default(),
@@ -896,6 +936,7 @@ impl Form {
             prayer_place: RefCell::default(),
             adhan: RefCell::default(),
             shots: RefCell::default(),
+            shortcut: Cell::default(),
         })
     }
 
@@ -903,7 +944,13 @@ impl Form {
         CONTROLS
             .iter()
             .zip(&self.controls)
-            .map(|(&(page, id, kind, rect, _), &hwnd)| (hwnd, page, id, kind, rect))
+            .map(|(&(page, id, kind, rect, _), &hwnd)| {
+                // The heading makes room for the way back.
+                let [x, y, w, h] = rect;
+                let inner = id == HEADING && parent(self.page.get()).is_some();
+                let rect = if inner { [x + 32, y, w, h] } else { rect };
+                (hwnd, page, id, kind, rect)
+            })
     }
 
     pub fn handle(&self, id: i32) -> HWND {
@@ -917,22 +964,51 @@ impl Form {
         super::skin::show_page(self.controls[0], selected, || self.show(selected));
     }
 
+    /// Gives the keyboard a control of this page, if the one that had it is gone.
+    pub fn refocus(&self, from: i32) {
+        let page = self.page.get();
+        let id = if parent(from) == Some(page) {
+            let tab = PAGES.iter().position(|p| p.3 == Some(from));
+            tab.map_or(from, |index| TAB + index as i32)
+        } else if parent(page).is_some() {
+            BACK
+        } else {
+            page
+        };
+        // SAFETY: Both calls are for windows of this thread.
+        unsafe {
+            if !IsWindowVisible(GetFocus()).as_bool() {
+                let _ = SetFocus(Some(self.handle(id)));
+            }
+        }
+    }
+
     fn show(&self, selected: i32) {
-        for (hwnd, page, id, _, _) in self.widgets() {
+        self.page.set(selected);
+        let mut root = selected;
+        while let Some(page) = parent(root) {
+            root = page;
+        }
+        for (hwnd, page, id, _, [x, y, w, h]) in self.widgets() {
             // SAFETY: Each control belongs to this UI thread. USERDATA holds only a selection flag.
             unsafe {
-                if (FIRST_PAGE..=ABOUT).contains(&id) {
-                    SetWindowLongPtrW(hwnd, GWLP_USERDATA, isize::from(id == selected));
+                if id == HEADING {
+                    let _ = MoveWindow(hwnd, px(x), px(y), px(w), px(h), false);
+                }
+                if in_sidebar(id) {
+                    SetWindowLongPtrW(hwnd, GWLP_USERDATA, isize::from(id == root));
                     let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(hwnd), None, true);
                 }
                 let unused = if id == PRAYER_PLACE {
                     !self.text(PRAYER_RESULT).is_empty()
+                } else if id == BACK {
+                    parent(selected).is_none()
                 } else {
                     is_result(id) && self.text(id).is_empty()
                 };
                 let _ = ShowWindow(
                     hwnd,
-                    if page == 0 || (page == selected && !unused) {
+                    if (page == 0 || page == selected) && !unused {
                         SW_SHOW
                     } else {
                         SW_HIDE
@@ -940,14 +1016,19 @@ impl Form {
                 );
             }
         }
-        self.set(HEADING, &self.text(selected));
+        self.set(HEADING, title(selected));
+        if let Some(up) = parent(selected) {
+            self.set(BACK, &format!("Back to {}", title(up)));
+        }
     }
 
     pub fn enable(&self, writable: bool, startup_known: bool, busy: bool) {
         for (hwnd, _, id, kind, _) in self.widgets() {
             let enabled = match kind {
                 Label | Value | Middle | Readout => continue,
-                Button if (FIRST_PAGE..=ABOUT).contains(&id) || id == CLOSE => true,
+                Button if (FIRST_PAGE..=ABOUT).contains(&id) || matches!(id, CLOSE | BACK) => true,
+                // A row also leads to the page of its tab.
+                Toggle if (TAB..=LAST_TAB).contains(&id) => !busy,
                 Button if matches!(id, LOGS | RELEASES | WEBSITE | GUIDE | UPDATE | TOUR) => !busy,
                 _ => !busy && writable && (id != STARTUP || startup_known),
             };
@@ -1006,16 +1087,16 @@ impl Form {
     }
 
     /// Tabs with a page, in order.
-    fn tabs(&self) -> Vec<(&'static str, &'static str, i32)> {
+    fn tabs(&self) -> Vec<&'static str> {
         self.order
             .borrow()
             .iter()
-            .filter_map(|id| PAGES.into_iter().find(|page| page.0 == id))
+            .filter_map(|id| PAGES.iter().map(|page| page.0).find(|page| page == id))
             .collect()
     }
 
     fn slot(&self, id: i32) -> Option<usize> {
-        self.tabs().iter().position(|&(tab, ..)| {
+        self.tabs().iter().position(|&tab| {
             PAGES
                 .get((id - TAB) as usize)
                 .is_some_and(|page| page.0 == tab)
@@ -1167,7 +1248,7 @@ impl Form {
         if clicked == WINDOWS_PLACE && self.checked(WINDOWS_PLACE) {
             return self.show_weather();
         }
-        for ((_, _, switch), id) in PAGES.into_iter().zip(TAB..) {
+        for ((_, _, switch, _), id) in PAGES.into_iter().zip(TAB..) {
             if clicked == id {
                 self.check(switch, self.checked(id));
             } else if clicked == switch {
@@ -1304,6 +1385,7 @@ impl Form {
             (NUMBER, cfg.sound.percent_sign),
             (NUMBER + 1, !cfg.sound.percent_sign),
             (SHOW_CAPTURE, cfg.capture.enabled && shown("capture")),
+            (COPY_SHOTS, cfg.capture.copy),
             (FROM_WEATHER, cfg.prayer.use_weather_location),
             (HANAFI, cfg.prayer.hanafi),
             (PRAYER_ALERTS, cfg.prayer.alerts),
@@ -1345,7 +1427,7 @@ impl Form {
             self.check(id, checked);
         }
         self.order.replace(cfg.tabs.complete());
-        for ((_, _, switch), id) in PAGES.into_iter().zip(TAB..) {
+        for ((_, _, switch, _), id) in PAGES.into_iter().zip(TAB..) {
             self.check(id, self.checked(switch));
         }
         self.settle_tabs(None, 1.0);
@@ -1360,6 +1442,7 @@ impl Form {
         }
         self.show_sound(&cfg.general);
         self.show_folder(cfg.capture.folder.as_deref());
+        self.show_shortcut(cfg.capture.shortcut.as_deref().and_then(Shortcut::parse));
         for (id, value) in [
             (DWELL, cfg.agents.dwell_ms),
             (TRANSITION, cfg.agents.transition_ms),
@@ -1514,6 +1597,22 @@ impl Form {
         self.shots.replace(folder.map(str::to_owned));
     }
 
+    pub fn shortcut(&self) -> Option<Shortcut> {
+        self.shortcut.get()
+    }
+
+    /// A shortcut is of no use without the page.
+    pub fn turn_on_capture(&self) {
+        self.check(SHOW_CAPTURE, true);
+        self.mirror(SHOW_CAPTURE);
+    }
+
+    pub fn show_shortcut(&self, keys: Option<Shortcut>) {
+        let text = keys.map(|keys| keys.to_string().replace('+', " + "));
+        self.set(KEYS, text.as_deref().unwrap_or("None"));
+        self.shortcut.set(keys);
+    }
+
     fn fasting(&self, fasting: &mut Fasting) {
         fasting.enabled = self.checked(SHOW_FASTING);
         fasting.ramadan = self.checked(FAST);
@@ -1644,7 +1743,7 @@ impl Form {
         let on = |id: &str, switch, before: bool| {
             self.checked(switch) || (before && hidden.iter().any(|known| known == id))
         };
-        for (id, _, switch) in PAGES {
+        for (id, _, switch, _) in PAGES {
             if self.checked(switch) {
                 cfg.tabs.hidden.retain(|known| known != id);
             }
@@ -1748,6 +1847,8 @@ impl Form {
         cfg.sound.percent_sign = self.checked(NUMBER);
         cfg.capture.enabled = on("capture", SHOW_CAPTURE, original.capture.enabled);
         cfg.capture.folder.clone_from(&self.shots.borrow());
+        cfg.capture.copy = self.checked(COPY_SHOTS);
+        cfg.capture.shortcut = self.shortcut.get().map(|keys| keys.to_string());
         self.prayer(&mut cfg.prayer)?;
         self.fasting(&mut cfg.fasting);
         self.weather(&mut cfg.weather)?;
@@ -1798,7 +1899,7 @@ mod tests {
                 );
                 y >= top && y + h <= top + height
             });
-            let bare = id == SECTION || (RESULT..=LAST_RESULT).contains(&id);
+            let bare = id == SECTION || (RESULT..=LAST_RESULT).contains(&id) || y < PAGE_TOP;
             assert_eq!(inside, !bare, "{title:?} ({id}) has the wrong background");
         }
     }
@@ -1809,6 +1910,20 @@ mod tests {
         ids.sort_unstable();
         let twice = ids.windows(2).find(|pair| pair[0] == pair[1]);
         assert_eq!(twice, None);
+    }
+
+    #[test]
+    fn every_page_has_a_name_and_a_way_to_it() {
+        for page in FIRST_PAGE..=ABOUT {
+            assert!(!title(page).is_empty(), "{page} has no name");
+            let button = CONTROLS.iter().find(|c| c.1 == page).map(|c| c.0);
+            let row = PAGES.iter().any(|p| p.3 == Some(page));
+            match parent(page) {
+                None => assert_eq!(button, Some(0), "{page} is not in the sidebar"),
+                Some(TABS) => assert!(row, "{page} has no row"),
+                Some(up) => assert_eq!(button, Some(up), "{page} has no button"),
+            }
+        }
     }
 
     #[test]

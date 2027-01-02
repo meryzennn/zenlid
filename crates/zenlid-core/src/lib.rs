@@ -4,6 +4,7 @@
 
 pub mod accounts;
 pub mod agents;
+pub mod battery;
 pub mod capture;
 pub mod chime;
 mod claude;
@@ -58,7 +59,7 @@ pub enum NotchMode {
     /// Only a clock, for people who want the notch out of sight.
     CompactMinimal,
     Notice,
-    /// The volume or Caps Lock, for a moment after a change.
+    /// The volume, Caps Lock or the battery, for a moment after a change.
     Hud,
     /// The face that says goodbye before the notch hides.
     Mascot,

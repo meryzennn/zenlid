@@ -34,7 +34,11 @@ use windows::{
                 ICC_BAR_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx, TB_ENDTRACK,
             },
             HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext},
-            Input::KeyboardAndMouse::{GetFocus, SetFocus, VK_RETURN},
+            Input::KeyboardAndMouse::{
+                GetFocus, GetKeyState, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT,
+                RegisterHotKey, SetFocus, UnregisterHotKey, VIRTUAL_KEY, VK_BACK, VK_CONTROL,
+                VK_DELETE, VK_MENU, VK_RETURN, VK_SHIFT,
+            },
             Shell::{
                 FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog,
                 IFileOpenDialog, SIGDN_FILESYSPATH,
@@ -46,6 +50,7 @@ use windows::{
 };
 use zenlid_core::{
     agents::Host,
+    capture::Shortcut,
     chime::Tone,
     config::{Config, General},
     weather::{Place, SEARCH_HOST, places, search_path},
@@ -67,6 +72,8 @@ const MOVE_TAB: u32 = WM_APP + 4;
 const SAVED: u32 = WM_APP + 5;
 /// Something that this window paints is on its way.
 const FRAME: u32 = WM_APP + 6;
+/// Someone pressed a key in the field for the shortcut.
+const PRESSED: u32 = WM_APP + 8;
 /// The window is open, so there is time to prepare its page changes.
 const READY: u32 = WM_APP + 7;
 const TAB_DRAGGED: usize = 0;
@@ -157,7 +164,19 @@ impl Settings {
         }
     }
 
+    /// Takes back a change to settings that cannot be saved. Their rows still lead to pages.
+    fn undo_read_only(&self) -> bool {
+        let Some(cfg) = self.current.as_ref().filter(|cfg| cfg.read_only()) else {
+            return false;
+        };
+        self.form.load(cfg, self.startup);
+        true
+    }
+
     fn move_tab(&mut self, id: i32, how: usize, top: i32) {
+        if self.undo_read_only() {
+            return;
+        }
         match how {
             TAB_DRAGGED => {
                 if self.held.replace(id) != Some(id) {
@@ -185,6 +204,55 @@ impl Settings {
         if let Some(accent) = self.form.accent() {
             skin::recolor(self.hwnd, theme, accent);
         }
+    }
+
+    /// Takes a combination of keys, unless another program has it already.
+    fn press(&self, key: u16) {
+        // SAFETY: The call takes a plain key and returns a plain number.
+        let held = |key: VIRTUAL_KEY| unsafe { GetKeyState(key.0.into()) } < 0;
+        let modifiers = [VK_CONTROL, VK_MENU, VK_SHIFT];
+        if modifiers.iter().any(|modifier| modifier.0 == key) {
+            return;
+        }
+        if [VK_BACK.0, VK_DELETE.0].contains(&key) {
+            return self.take_shortcut(None);
+        }
+        let [ctrl, alt, shift] = modifiers.map(held);
+        let keys = u8::try_from(key)
+            .ok()
+            .and_then(|key| Shortcut::new(ctrl, alt, shift, key));
+        let Some(keys) = keys else {
+            let hint = "Hold Ctrl+Shift or Alt+Shift with a letter or digit, or Ctrl or Alt with an F key.";
+            return self.form.set(form::MESSAGE, hint);
+        };
+        if self.form.shortcut() == Some(keys) {
+            return;
+        }
+        let all = [(ctrl, MOD_CONTROL), (alt, MOD_ALT), (shift, MOD_SHIFT)];
+        let all = all.into_iter().filter(|(on, _)| *on);
+        let all = all.fold(MOD_NOREPEAT, |all, (_, one)| all | one);
+        // SAFETY: The window belongs to this thread. This only asks whether the combination is
+        // free, and gives it back at once.
+        let free = unsafe {
+            let free = RegisterHotKey(Some(self.hwnd), 1, all, keys.key.into()).is_ok();
+            let _ = UnregisterHotKey(Some(self.hwnd), 1);
+            free
+        };
+        if free {
+            self.take_shortcut(Some(keys));
+        } else {
+            let message = format!("Another program uses {keys}. Try another combination.");
+            self.form.set(form::MESSAGE, &message);
+        }
+    }
+
+    fn take_shortcut(&self, keys: Option<Shortcut>) {
+        self.form.show_shortcut(keys);
+        if keys.is_some() {
+            self.form.turn_on_capture();
+        }
+        self.form.set(form::MESSAGE, "");
+        self.touch(CLICK_DELAY_MS);
     }
 
     fn choose_file(&self) -> Option<String> {
@@ -475,8 +543,7 @@ impl Settings {
 
     fn outcome(&mut self, outcome: Outcome) {
         match outcome {
-            Outcome::Loaded(cfg, startup, icon) => {
-                skin::set_claude_icon(self.form.handle(form::CLAUDE), icon);
+            Outcome::Loaded(cfg, startup) => {
                 self.startup = startup.as_ref().ok().copied();
                 self.form.load(&cfg, self.startup);
                 self.recolor();
@@ -521,7 +588,7 @@ impl Settings {
                 if reconnect {
                     self.form.set(
                         form::MESSAGE,
-                        "Open Agent setup and scan again to update the status line.",
+                        "Open Agents › Agent setup and scan again to update the status line.",
                     );
                 } else if moved && self.page == form::CLAUDE && self.pending.is_none() {
                     self.inspect(false);
@@ -540,7 +607,7 @@ impl Settings {
                 self.form.set(
                     form::MESSAGE,
                     if info.found {
-                        "Check version runs claude.exe --version. Manage hooks in Agent setup."
+                        "Check version runs claude.exe --version. Manage hooks in Agents › Agent setup."
                     } else {
                         "Claude Code not found. Set its path or open the install guide."
                     },
@@ -694,8 +761,9 @@ impl Settings {
             form::FIRST_PAGE..=form::ABOUT => {
                 let leaving = matches!(self.page, form::CLAUDE | form::MORE) && id != self.page;
                 if self.page != id {
-                    self.page = id;
+                    let from = std::mem::replace(&mut self.page, id);
                     self.navigate(id);
+                    self.form.refocus(from);
                 }
                 if self.writable() {
                     if id == form::CLAUDE {
@@ -707,6 +775,12 @@ impl Settings {
                     }
                 }
             }
+            form::BACK => {
+                if let Some(up) = form::parent(self.page) {
+                    self.command(up);
+                }
+            }
+            form::KEYS_CLEAR => self.take_shortcut(None),
             form::RESULT..=form::LAST_RESULT => {
                 if let Some(place) = self.places.get((id - form::RESULT) as usize) {
                     self.form.choose(Some(place.clone()));
@@ -793,6 +867,7 @@ impl Settings {
             }
             form::GUIDE => self.start(Action::InstallGuide, "Opening the Claude Code guide…"),
             form::CHECK if self.writable() => self.inspect(true),
+            _ if self.undo_read_only() => {}
             _ => {
                 self.form.mirror(id);
                 if (form::TINT..=form::LAST_TINT).contains(&id)
@@ -878,7 +953,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
             }
             WM_COMMAND if w.0 >> 16 != BN_CLICKED as usize => return LRESULT(0),
             WM_COMMAND | WM_CLOSE | WM_TIMER | WM_HSCROLL | COMPLETED | LAYOUT | FOUND | SAVED
-            | FRAME | READY | MOVE_TAB => {
+            | FRAME | READY | PRESSED | MOVE_TAB => {
                 if msg == WM_TIMER && w.0 == SEARCH_TIMER {
                     let _ = KillTimer(Some(hwnd), SEARCH_TIMER);
                 }
@@ -892,6 +967,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                         WM_TIMER if w.0 == PAGE_TIMER => ui.page_arrived(),
                         FRAME => ui.frame(),
                         READY => stage::prepare(),
+                        PRESSED => ui.press(w.0 as u16),
                         WM_TIMER if w.0 == SAVE_TIMER => ui.save(),
                         WM_TIMER => ui.find_city(),
                         SAVED => ui.saved(),
@@ -1044,6 +1120,8 @@ pub fn run() -> Result<()> {
                             | form::ADHAN_PLAY..=form::ADHAN_CLEAR
                             | form::SHOTS_CHOOSE..=form::SHOTS_RESET
                             | form::CLOSE
+                            | form::BACK
+                            | form::KEYS_CLEAR
                             | form::SETUP_AGENTS
                             | form::REMOVE_AGENT_HOOKS
                             | form::CHECK
@@ -1059,6 +1137,10 @@ pub fn run() -> Result<()> {
                             | form::PRAYER_RESULT..=form::LAST_PRAYER_RESULT
                 ) {
                     SendMessageW(focus, BM_CLICK, None, None);
+                    continue;
+                }
+                if let Some(page) = form::tab_page(id) {
+                    let _ = PostMessageW(Some(hwnd), WM_COMMAND, WPARAM(page as usize), LPARAM(0));
                     continue;
                 }
             }

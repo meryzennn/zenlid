@@ -11,10 +11,9 @@ use windows::{
     Win32::{
         Foundation::{LPARAM, WPARAM},
         UI::{
-            Shell::{ExtractIconExW, ShellExecuteW},
+            Shell::ShellExecuteW,
             WindowsAndMessaging::{
-                DestroyIcon, FindWindowW, HICON, PostMessageW, RegisterWindowMessageW,
-                SW_SHOWNORMAL,
+                FindWindowW, PostMessageW, RegisterWindowMessageW, SW_SHOWNORMAL,
             },
         },
     },
@@ -52,7 +51,7 @@ pub enum Action {
 }
 
 pub enum Outcome {
-    Loaded(Box<Config>, io::Result<bool>, Option<ClaudeIcon>),
+    Loaded(Box<Config>, io::Result<bool>),
     /// The last part tells whether someone else had changed the file in the meantime.
     Saved(Box<Config>, Option<bool>, bool),
     Inspected(Diagnostics),
@@ -64,43 +63,12 @@ pub enum Outcome {
     Opened,
 }
 
-/// Owned Win32 icon. USER handles can cross threads; the integer is not a pointer to Rust data.
-pub struct ClaudeIcon(usize);
-
-impl ClaudeIcon {
-    fn load(configured: Option<&str>) -> Option<Self> {
-        let exe = connection::find_cli(configured)?;
-        let mut icon = HICON::default();
-        // SAFETY: The terminated path and the one-icon output slot live through the call.
-        let copied =
-            unsafe { ExtractIconExW(&HSTRING::from(exe.as_path()), 0, Some(&mut icon), None, 1) };
-        if icon.is_invalid() {
-            return None;
-        }
-        (copied == 1).then_some(Self(icon.0 as usize))
-    }
-
-    pub fn handle(&self) -> HICON {
-        HICON(self.0 as _)
-    }
-}
-
-impl Drop for ClaudeIcon {
-    fn drop(&mut self) {
-        // SAFETY: ExtractIconExW handed ownership of this handle to us.
-        unsafe {
-            let _ = DestroyIcon(self.handle());
-        }
-    }
-}
-
 impl Action {
     pub fn execute(self) -> io::Result<Outcome> {
         match self {
             Self::Load => {
                 let cfg = config::load()?;
-                let icon = ClaudeIcon::load(cfg.claude.cli_path.as_deref());
-                Ok(Outcome::Loaded(Box::new(cfg), startup(None), icon))
+                Ok(Outcome::Loaded(Box::new(cfg), startup(None)))
             }
             Self::Save {
                 previous,

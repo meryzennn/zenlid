@@ -5,7 +5,6 @@ use super::{
     canvas::Canvas,
     form::{self, Form, Kind},
 };
-use crate::actions::ClaudeIcon;
 use std::{
     cell::{Cell, RefCell},
     time::{Duration, Instant},
@@ -30,7 +29,7 @@ use windows::{
             HiDpi::{GetDpiForWindow, SystemParametersInfoForDpi},
             Input::KeyboardAndMouse::{
                 GetCapture, GetFocus, IsWindowEnabled, ReleaseCapture, SetCapture, SetFocus,
-                TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_DOWN, VK_UP,
+                TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_DOWN, VK_F4, VK_UP,
             },
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::*,
@@ -100,7 +99,6 @@ thread_local! {
     static TINT: Cell<u32> = const { Cell::new(ACCENT) };
     static HOT: Cell<isize> = const { Cell::new(0) };
     static SMALL: Cell<HFONT> = const { Cell::new(HFONT(std::ptr::null_mut())) };
-    static CLAUDE_ICON: RefCell<Option<ClaudeIcon>> = const { RefCell::new(None) };
 }
 
 pub fn px(dip: i32) -> i32 {
@@ -228,7 +226,7 @@ impl Fonts {
             for (child, _, _, kind, [x, y, w, h]) in form.widgets() {
                 // Edit controls sit inside the rounded field that the background draws.
                 let [x, y, w, h] = match kind {
-                    Kind::Edit => [x + 10, y + (h - 19) / 2, w - 20, 19],
+                    Kind::Edit | Kind::Keys => [x + 10, y + (h - 19) / 2, w - 20, 19],
                     Kind::List => [x + 10, y + 8, w - 14, h - 16],
                     _ => [x, y, w, h],
                 };
@@ -553,7 +551,7 @@ pub fn control(dc: HDC, child: HWND, field: bool) -> HBRUSH {
         let id = GetDlgCtrlID(child);
         let background = match id {
             form::HEADING | form::MESSAGE | form::SECTION => BASE,
-            _ if field => FIELD,
+            _ if field || id == form::KEYS => FIELD,
             _ => CARD,
         };
         let text = match id {
@@ -625,33 +623,14 @@ fn caption(hwnd: HWND) -> (String, HFONT) {
     }
 }
 
-pub fn set_claude_icon(button: HWND, icon: Option<ClaudeIcon>) {
-    CLAUDE_ICON.set(icon);
-    // SAFETY: The button is live on the Settings thread.
-    unsafe {
-        let _ = InvalidateRect(Some(button), None, false);
-    }
-}
-
 fn nav_icon(id: i32) -> Icon {
     match id {
-        form::MORE => Icon::Codex,
         form::TABS => Icon::Switch,
         form::GENERAL => Icon::Settings,
         form::LOOK => Icon::Zenlid,
         form::DISPLAY => Icon::Display,
         form::AGENTS => Icon::Agents,
-        form::CLAUDE => Icon::Claude,
         form::ALERTS => Icon::Speaker,
-        form::MUSIC => Icon::Music,
-        form::TIMER => Icon::Timer,
-        form::SHELF => Icon::Shelf,
-        form::SYSTEM => Icon::System,
-        form::WEATHER => Icon::CloudSun,
-        form::PRAYER => Icon::Moon,
-        form::FASTING => Icon::Fasting,
-        form::MIXER => Icon::Horn,
-        form::CAPTURE => Icon::Camera,
         _ => Icon::About,
     }
 }
@@ -662,14 +641,17 @@ pub fn button(item: &DRAWITEMSTRUCT) {
 
 fn paint_button(dc: HDC, item: &DRAWITEMSTRUCT) {
     let id = item.CtlID as i32;
-    let nav = (form::FIRST_PAGE..=form::ABOUT).contains(&id);
+    let nav = form::in_sidebar(id);
+    // Opens a page inside of this one.
+    let leads = form::parent(id).is_some();
     let has = |state: windows::Win32::UI::Controls::ODS_FLAGS| item.itemState.0 & state.0 != 0;
     // SAFETY: The selection flag belongs to this live button.
     let active = nav && unsafe { GetWindowLongPtrW(item.hwndItem, GWLP_USERDATA) } != 0;
     let hot = HOT.get() == item.hwndItem.0 as isize;
     let behind = match id {
         _ if nav || id == form::CLOSE => SIDE,
-        form::RESULT..=form::LAST_RESULT => BASE,
+        form::BACK | form::RESULT..=form::LAST_RESULT => BASE,
+        _ if leads => BASE,
         _ => CARD,
     };
     let (fill, ink) = if has(ODS_DISABLED) {
@@ -715,6 +697,18 @@ fn paint_button(dc: HDC, item: &DRAWITEMSTRUCT) {
     }
     let radius = px(7) as f32;
     let canvas = Canvas::new(dc);
+    if id == form::BACK {
+        if hot {
+            canvas.plate(bounds, radius, color(BUTTON, COLOR_BTNFACE));
+        }
+        let edge = px(18) as f32;
+        let at = [(bounds[2] - edge) / 2.0, (bounds[3] - edge) / 2.0];
+        canvas.icon(Icon::Left, at, edge, color(TEXT, COLOR_WINDOWTEXT));
+        if has(ODS_FOCUS) && !has(ODS_NOFOCUSRECT) {
+            canvas.outline(bounds, radius, color(ACCENT, COLOR_HIGHLIGHT), px(2) as f32);
+        }
+        return;
+    }
     if let Some(fill) = fill {
         canvas.plate(bounds, radius, fill);
         if SYSTEM.get() && !nav {
@@ -728,8 +722,7 @@ fn paint_button(dc: HDC, item: &DRAWITEMSTRUCT) {
     } else {
         DT_CENTER
     };
-    let official = id == form::CLAUDE && !SYSTEM.get() && CLAUDE_ICON.with_borrow(Option::is_some);
-    if nav && !official {
+    if nav {
         let edge = px(18) as f32;
         let left = px(10) as f32;
         let top = (bounds[3] - edge) / 2.0;
@@ -739,32 +732,16 @@ fn paint_button(dc: HDC, item: &DRAWITEMSTRUCT) {
             color(MUTED, COLOR_WINDOWTEXT)
         };
         canvas.icon(nav_icon(id), [left, top], edge, front);
+    } else if leads {
+        let edge = px(12) as f32;
+        let at = [bounds[2] - px(18) as f32, (bounds[3] - edge) / 2.0];
+        canvas.icon(Icon::Right, at, edge, color(MUTED, COLOR_BTNTEXT));
+        text.right -= px(14);
     }
     if has(ODS_FOCUS) && !has(ODS_NOFOCUSRECT) {
         canvas.outline(bounds, radius, color(ACCENT, COLOR_HIGHLIGHT), px(2) as f32);
     }
     drop(canvas);
-    if official {
-        CLAUDE_ICON.with_borrow(|icon| {
-            if let Some(icon) = icon {
-                let edge = px(18);
-                // SAFETY: The buffer DC and icon stay live for this synchronous draw.
-                unsafe {
-                    let _ = DrawIconEx(
-                        dc,
-                        px(10),
-                        (rect.bottom - edge) / 2,
-                        icon.handle(),
-                        edge,
-                        edge,
-                        0,
-                        None,
-                        DI_NORMAL,
-                    );
-                }
-            }
-        });
-    }
     let (caption, font) = caption(item.hwndItem);
     label(dc, font, &caption, text, ink, align);
 }
@@ -816,7 +793,12 @@ fn mouse(l: LPARAM) -> (i32, i32) {
     (i32::from(l.0 as i16), i32::from((l.0 >> 16) as i16))
 }
 
-/// Lets a tab row be dragged without turning it on or off. Returns whether the native
+/// Where the switch of a row begins. A tab row has an arrow behind it.
+fn switch_left(width: i32, tab: bool) -> i32 {
+    width - px(if tab { 30 } else { 8 }) - px(38)
+}
+
+/// Lets a tab row be dragged, or opened with a click on its name, without turning it on or off. Returns whether the native
 /// checkbox should not see the message.
 fn drag(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool {
     // SAFETY: The row and its parent are live windows of this thread, which copies the
@@ -854,15 +836,29 @@ fn drag(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool {
                 return true;
             }
             WM_LBUTTONUP | WM_CAPTURECHANGED => {
-                if GRAB.take().is_some_and(|grab| grab.moved) {
-                    if msg == WM_LBUTTONUP {
-                        // A checkbox that is no longer pushed in does not change on release.
-                        SendMessageW(hwnd, BM_SETSTATE, Some(WPARAM(0)), None);
-                        DefSubclassProc(hwnd, msg, w, LPARAM(-1));
-                    }
-                    tell(super::TAB_DROPPED, 0);
-                    return msg == WM_LBUTTONUP;
+                let Some(grab) = GRAB.take() else {
+                    return false;
+                };
+                let mut rect = RECT::default();
+                let _ = GetClientRect(hwnd, &mut rect);
+                let (x, y) = mouse(l);
+                let switch = switch_left(rect.right, true) - px(6);
+                let name =
+                    (0..switch).contains(&x) || (rect.right - px(30)..rect.right).contains(&x);
+                let page = form::tab_page(id)
+                    .filter(|_| msg == WM_LBUTTONUP && name && (0..rect.bottom).contains(&y));
+                if msg == WM_LBUTTONUP && (grab.moved || page.is_some()) {
+                    // A checkbox that is no longer pushed in does not change on release.
+                    SendMessageW(hwnd, BM_SETSTATE, Some(WPARAM(0)), None);
+                    DefSubclassProc(hwnd, msg, w, LPARAM(-1));
                 }
+                if grab.moved {
+                    tell(super::TAB_DROPPED, 0);
+                } else if let Some(page) = page {
+                    let parent = GetParent(hwnd).ok();
+                    let _ = PostMessageW(parent, WM_COMMAND, WPARAM(page as usize), LPARAM(0));
+                }
+                return msg == WM_LBUTTONUP && (grab.moved || page.is_some());
             }
             WM_SYSKEYDOWN if w.0 == VK_UP.0 as usize => {
                 tell(super::TAB_UP, 0);
@@ -1035,7 +1031,10 @@ fn paint_toggle(dc: HDC, hwnd: HWND, rect: RECT) {
         canvas.plate(bounds, px(7) as f32, themed(RAISED));
     }
     let (w, h) = (px(38), px(22));
-    let (x, y) = (rect.right - px(8) - w, (rect.bottom - h) / 2);
+    // SAFETY: Only reads the ID of a live control.
+    let id = unsafe { GetDlgCtrlID(hwnd) };
+    let movable = is_tab(id);
+    let (x, y) = (switch_left(rect.right, movable), (rect.bottom - h) / 2);
     let track = [x as f32, y as f32, w as f32, h as f32];
     let round = h as f32 / 2.0;
     let (fill, knob) = if SYSTEM.get() {
@@ -1081,8 +1080,6 @@ fn paint_toggle(dc: HDC, hwnd: HWND, rect: RECT) {
     } else {
         color(0x857d7d, COLOR_GRAYTEXT)
     };
-    // SAFETY: Only reads the ID of a live control.
-    let movable = is_tab(unsafe { GetDlgCtrlID(hwnd) });
     if movable {
         let canvas = Canvas::new(dc);
         let dot = px(3) as f32;
@@ -1091,6 +1088,14 @@ fn paint_toggle(dc: HDC, hwnd: HWND, rect: RECT) {
             let x = px(9 + 6 * (step % 2)) as f32;
             let y = rect.bottom as f32 / 2.0 + px(6 * (step / 2 - 1)) as f32 - dot / 2.0;
             canvas.plate([x, y, dot, dot], dot / 2.0, ink);
+        }
+        if form::tab_page(id).is_some() {
+            let edge = px(13) as f32;
+            let at = [
+                (rect.right - px(21)) as f32,
+                (rect.bottom as f32 - edge) / 2.0,
+            ];
+            canvas.icon(Icon::Right, at, edge, ink);
         }
     }
     let row = |top, bottom| RECT {
@@ -1117,6 +1122,40 @@ fn paint_toggle(dc: HDC, hwnd: HWND, rect: RECT) {
             );
         }
         None => label(dc, font, &text, row(0, rect.bottom), ink, DT_LEFT),
+    }
+}
+
+/// Turns an edit control into a field that takes a combination of keys.
+pub fn adopt_keys(hwnd: HWND) -> Result<()> {
+    // SAFETY: The control is live on this thread and removes the subclass when destroyed.
+    unsafe { SetWindowSubclass(hwnd, Some(keys), PAINT, 0) }.ok()
+}
+
+unsafe extern "system" fn keys(
+    hwnd: HWND,
+    msg: u32,
+    w: WPARAM,
+    l: LPARAM,
+    _: usize,
+    _: usize,
+) -> LRESULT {
+    // SAFETY: Windows calls this on the owning thread with a live control and plain numbers.
+    unsafe {
+        match msg {
+            WM_NCDESTROY => {
+                let _ = RemoveWindowSubclass(hwnd, Some(keys), PAINT);
+            }
+            // Alt+F4 still closes the window.
+            WM_SYSKEYDOWN if w.0 == VK_F4.0 as usize => {}
+            WM_KEYDOWN | WM_SYSKEYDOWN => {
+                let parent = GetParent(hwnd).ok();
+                let _ = PostMessageW(parent, super::PRESSED, w, LPARAM(0));
+                return LRESULT(0);
+            }
+            WM_CHAR | WM_SYSCHAR | WM_CONTEXTMENU => return LRESULT(0),
+            _ => {}
+        }
+        DefSubclassProc(hwnd, msg, w, l)
     }
 }
 

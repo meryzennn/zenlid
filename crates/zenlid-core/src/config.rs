@@ -261,6 +261,10 @@ section!(Capture {
     enabled: bool = false,
     /// Where screenshots go. Without one, a folder of Zenlid inside of Pictures.
     folder: Option<String> = None,
+    /// Puts every screenshot on the clipboard as well.
+    copy: bool = true,
+    /// Takes an area from anywhere, like `Ctrl+Shift+S`.
+    shortcut: Option<String> = None,
 });
 
 // Shelf, Weather, Prayer times and To-do wait until someone turns them on, so that a new

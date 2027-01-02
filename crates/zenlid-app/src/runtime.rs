@@ -1,7 +1,7 @@
 //! The window never waits for files, child processes, COM or named pipes.
 use crate::{
     accounts::{Accounts, Check, Gauges},
-    capture::{self, Shot, What},
+    capture::{self, Shot, What, Wish},
     clipboard::{self, Clipboard},
     files::{self, Inspect, Look},
     hud::{self, Level},
@@ -731,10 +731,15 @@ fn run(rx: Receiver<Command>, out: Publisher) {
                 }
             }
             Command::Capture(what) => {
-                let folder = previous.as_ref().and_then(|cfg| cfg.capture.folder.clone());
+                let cfg = previous.as_ref().map(|cfg| &cfg.capture);
+                let wish = Wish {
+                    folder: cfg.and_then(|cfg| cfg.folder.clone()),
+                    copy: cfg.is_some_and(|cfg| cfg.copy),
+                    edge: art * 2,
+                };
                 let p = out.clone();
                 if let Err(error) =
-                    capture::start(what, folder, move |shot| p.post(Change::Shot(shot)))
+                    capture::start(what, wish, move |shot| p.post(Change::Shot(shot)))
                 {
                     out.post(Change::Shot(Shot::Failed(error.to_string())));
                 }

@@ -8,14 +8,12 @@ use crate::render::menu::Entry;
 use std::{cell::RefCell, ffi::c_void};
 use windows::{
     Win32::{
-        Foundation::{E_NOINTERFACE, GlobalFree, POINTL, S_OK},
+        Foundation::{E_NOINTERFACE, POINTL, S_OK},
         System::{
             Com::{
                 CLSCTX_INPROC_SERVER, CoCreateInstance, DVASPECT_CONTENT, FORMATETC, IDataObject,
                 TYMED_HGLOBAL,
             },
-            DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData},
-            Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
             Ole::{
                 CF_HDROP, CF_UNICODETEXT, CLIPBOARD_FORMAT, DROPEFFECT, DROPEFFECT_COPY,
                 DROPEFFECT_LINK, DROPEFFECT_MOVE, DROPEFFECT_NONE, IDropTarget, IDropTarget_Vtbl,
@@ -258,27 +256,7 @@ fn copy_text(hwnd: HWND, text: &str) -> Result<()> {
 }
 
 fn copy(hwnd: HWND, format: CLIPBOARD_FORMAT, bytes: &[u8]) -> Result<()> {
-    // SAFETY: The block has room for the bytes. The clipboard owns it after success.
-    unsafe {
-        let block = GlobalAlloc(GMEM_MOVEABLE, bytes.len())?;
-        let target = GlobalLock(block);
-        if target.is_null() {
-            let _ = GlobalFree(Some(block));
-            return Err(Error::from_thread());
-        }
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), target.cast(), bytes.len());
-        let _ = GlobalUnlock(block);
-        let stored = OpenClipboard(Some(hwnd)).and_then(|()| {
-            let stored = EmptyClipboard()
-                .and_then(|()| SetClipboardData(format.0.into(), Some(HANDLE(block.0))));
-            let _ = CloseClipboard();
-            stored
-        });
-        if stored.is_err() {
-            let _ = GlobalFree(Some(block));
-        }
-        stored.map(|_| ())
-    }
+    crate::clipboard::put(hwnd, &[(format.0.into(), bytes)])
 }
 
 fn pointer(position: LPARAM) -> POINT {
@@ -295,10 +273,15 @@ fn shelf_item(pressed: Option<(Target, Option<DemoSession>)>) -> Option<u64> {
     }
 }
 
+fn is_shot(pressed: Option<(Target, Option<DemoSession>)>) -> bool {
+    matches!(pressed, Some((Target::Live(Action::ShotFile), _)))
+}
+
 impl Notch {
-    /// Whether the pointer holds a shelf item that is not being dragged yet.
+    /// Whether the pointer holds a shelf item or a screenshot that is not being dragged yet.
     pub(super) fn holding(&self) -> bool {
-        shelf_item(self.pressed.get()).is_some()
+        let pressed = self.pressed.get();
+        shelf_item(pressed).is_some() || is_shot(pressed)
     }
 
     /// Opens the shelf for files that are dragged over the notch.
@@ -359,21 +342,25 @@ impl Notch {
 
     /// Runs until the user drops or cancels. Messages keep arriving, so nothing is borrowed.
     pub(super) fn drag_out(&self, hwnd: HWND) -> Result<()> {
-        let (Some(id), Some(cell)) = (shelf_item(self.pressed.take()), &self.dashboard) else {
+        let Some(cell) = &self.dashboard else {
             return Ok(());
         };
+        let pressed = self.pressed.take();
+        let id = shelf_item(pressed);
         let path = {
             let d = cell.borrow();
-            let missing = d.looks.get(&id).is_some_and(|look| look.missing);
-            d.shelf
-                .get(id)
-                .filter(|_| !missing)
-                .map(|item| HSTRING::from(&item.path))
+            let missing = |id| d.looks.get(&id).is_some_and(|look| look.missing);
+            match id {
+                Some(id) => d.shelf.get(id).filter(|_| !missing(id)).map(|i| &i.path),
+                None => d.saved_shot().filter(|_| is_shot(pressed)).map(|s| &s.path),
+            }
+            .map(HSTRING::from)
         };
         // SAFETY: This thread initialized OLE and owns the window and the capture.
         let (moving, result) = unsafe {
             let _ = ReleaseCapture();
-            let moving = GetKeyState(VK_SHIFT.0.into()) < 0;
+            // A screenshot stays in its folder, which the page still points to.
+            let moving = id.is_some() && GetKeyState(VK_SHIFT.0.into()) < 0;
             let Some(path) = path else {
                 return self.update_live(hwnd, false);
             };
@@ -389,10 +376,9 @@ impl Notch {
             self.dragging.set(false);
             (moving, result)
         };
-        {
-            let mut d = cell.borrow_mut();
+        if let Some(id) = id {
             let dropped = result.is_ok_and(|effect| effect != DROPEFFECT_NONE);
-            d.shelf_dragged(id, dropped, moving);
+            cell.borrow_mut().shelf_dragged(id, dropped, moving);
         }
         self.refresh_hover(hwnd, pointer_inside(hwnd));
         self.update_live(hwnd, false)

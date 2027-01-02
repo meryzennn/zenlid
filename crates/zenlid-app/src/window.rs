@@ -3,6 +3,7 @@ use std::mem::size_of;
 use std::time::{Duration, Instant};
 
 use crate::{
+    capture::What,
     dashboard::{Action, Control, Dashboard, ShelfAction},
     runtime::{self, Command, Runtime},
 };
@@ -36,7 +37,7 @@ use windows::Win32::{
 use windows::core::{BOOL, Error, PCWSTR, Result, w};
 use zenlid_core::{
     CARD_TRANSITION_MS, ClaudeSnapshot, ClaudeStatus, DemoEvent, DemoSession, DemoSessions,
-    NotchMode, NotchMotion, notch_dimensions,
+    NotchMode, NotchMotion, capture::Shortcut, notch_dimensions,
 };
 use zenlid_hook::pipe::{Listener, Update};
 mod live;
@@ -253,6 +254,8 @@ struct Notch {
     dragging: Cell<bool>,
     /// Screenshots do not see the notch.
     unseen: Cell<bool>,
+    /// The combination of keys that Windows reports to us.
+    shortcut: Cell<Option<Shortcut>>,
     press_at: Cell<POINT>,
     last_click: Cell<Option<(u64, Instant)>>,
     mode: Cell<NotchMode>,
@@ -1634,8 +1637,12 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 state.display_off.set(off);
                 state.update_visibility(hwnd)
             } else {
-                Ok(())
+                state.read_battery(hwnd)
             }
+        }
+        WM_POWERBROADCAST if w.0 == PBT_APMPOWERSTATUSCHANGE as usize => state.read_battery(hwnd),
+        WM_HOTKEY if w.0 == live::SHOT_KEY as usize => {
+            state.live_action(hwnd, Action::Shot(What::Area))
         }
         message
             if !state.preview.fixed()
@@ -1950,6 +1957,7 @@ pub fn run(preview: Preview) -> Result<()> {
         menu_open: Cell::new(false),
         dragging: Cell::new(false),
         unseen: Cell::new(false),
+        shortcut: Cell::new(None),
         press_at: Cell::new(POINT::default()),
         last_click: Cell::new(None),
         mode: Cell::new(initial_mode),
@@ -2104,10 +2112,15 @@ impl Drop for FrameTimer {
     }
 }
 
-fn on_battery() -> bool {
+fn power() -> Option<SYSTEM_POWER_STATUS> {
     let mut power = SYSTEM_POWER_STATUS::default();
     // SAFETY: Windows fills the local structure during the call.
-    unsafe { GetSystemPowerStatus(&mut power) }.is_ok() && power.ACLineStatus == 0
+    unsafe { GetSystemPowerStatus(&mut power) }.ok()?;
+    Some(power)
+}
+
+fn on_battery() -> bool {
+    power().is_some_and(|power| power.ACLineStatus == 0)
 }
 
 fn motion_interval(refresh_hz: u32, most: u32) -> Duration {

@@ -1,4 +1,4 @@
-//! The volume and Caps Lock, for a moment after they changed.
+//! The volume, Caps Lock, the battery and screenshots, for a moment after they changed.
 
 use super::{
     icons::Icon,
@@ -7,8 +7,10 @@ use super::{
 };
 use crate::{dashboard::Dashboard, hud::Level};
 use std::f32::consts::PI;
+use zenlid_core::battery::Battery;
 
 const ON: u32 = 0x5fd38a;
+const EMPTY: u32 = 0xff5a4f;
 const SOFT: u32 = 0xcbcbd1;
 const MIDDLE: f32 = 26.0;
 const BAR: [f32; 2] = [60.0, 212.0];
@@ -24,16 +26,24 @@ impl Renderer {
         let [level, mute] = hud.loudness(t);
         match hud.level {
             Level::Volume(..) => self.volume(d, level, mute),
-            Level::Shot(saved) => self.shot_hud(saved, t),
+            Level::Battery(battery) => self.battery(battery, level, t),
+            Level::Shot { saved, copied } => self.shot_hud(saved, copied, t),
             Level::CapsLock(on) => self.caps_lock(on, level, t),
         }
     }
 
     /// The camera flashes once.
-    fn shot_hud(&self, saved: bool, t: f32) {
+    fn shot_hud(&self, saved: bool, copied: bool, t: f32) {
         let flash = (PI * t.min(1.0)).sin();
         let (ink, text) = if saved {
-            (ON, "Screenshot saved")
+            (
+                ON,
+                if copied {
+                    "Screenshot copied"
+                } else {
+                    "Screenshot saved"
+                },
+            )
         } else {
             (WARN, "Screenshot not saved")
         };
@@ -41,6 +51,53 @@ impl Renderer {
         self.icon(Icon::Camera, [34.0, MIDDLE], size, self.ink(ink), 1.0);
         let style = (14.0, 650, WHITE);
         self.write([58.0, MIDDLE + 4.9], 216.0, text, style, Start);
+    }
+
+    /// It fills up to its charge. A low one blinks twice first.
+    fn battery(&self, battery: Battery, level: f32, t: f32) {
+        let (tone, text) = if battery.plugged {
+            (ON, "Plugged in")
+        } else if battery.almost_empty() {
+            (EMPTY, "Almost empty")
+        } else if battery.low() {
+            (WARN, "Battery low")
+        } else {
+            (WHITE, "On battery")
+        };
+        let ink = self.ink(tone);
+        let [left, right] = [20.0, 46.0];
+        let (top, bottom) = (MIDDLE - 7.5, MIDDLE + 7.5);
+        let shell = D2D1_ROUNDED_RECT {
+            rect: rect([left, top, right, bottom]),
+            radiusX: 4.0,
+            radiusY: 4.0,
+        };
+        // SAFETY: The batch and brush belong to this context.
+        unsafe {
+            self.brush.SetColor(&color(ink));
+            self.target
+                .DrawRoundedRectangle(&shell, &self.brush, 1.7, None);
+        }
+        let tip = [right + 1.8, MIDDLE - 2.6, right + 3.8, MIDDLE + 2.6];
+        self.fill_card(tip, 1.0, ink, 1.0);
+        let end = left + 2.8 + (right - left - 5.6) * level.max(0.08);
+        let blink = if battery.low() {
+            1.0 - 0.7 * (PI * 2.0 * t.min(1.0)).sin().abs()
+        } else {
+            1.0
+        };
+        let fill = [left + 2.8, top + 2.8, end, bottom - 2.8];
+        self.fill_card(fill, 1.8, ink, blink);
+        let base = MIDDLE + 4.9;
+        self.write([60.0, base], 130.0, text, (14.0, 650, WHITE), Start);
+        let mut edge = 266.0;
+        if battery.plugged {
+            self.icon(Icon::Bolt, [258.0, MIDDLE], 17.0, ink, 1.0);
+            edge = 244.0;
+        }
+        let number = format!("{}%", battery.percent);
+        let number_ink = if battery.low() { tone } else { WHITE };
+        self.write([edge, base], 50.0, &number, (13.0, 650, number_ink), End);
     }
 
     fn volume(&self, d: &Dashboard, level: f32, mute: f32) {

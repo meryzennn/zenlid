@@ -1,12 +1,14 @@
 //! Screenshots of one display, a part of the desktop or all of it.
 //!
-//! Only a click on the Screenshots page starts one. The picture goes into one file and nowhere
-//! else, and is gone from memory once that is written.
+//! Only a click on the Screenshots page or its shortcut starts one. The picture goes into one
+//! file, and onto the clipboard unless that is turned off.
 
+use crate::{clipboard, media::Artwork};
 use std::{
     cell::Cell,
     fs, io,
     path::{Path, PathBuf},
+    sync::Arc,
     thread,
 };
 use windows::{
@@ -48,29 +50,40 @@ pub enum What {
     All,
 }
 
+/// How a picture is taken, from the settings.
+pub struct Wish {
+    pub folder: Option<String>,
+    pub copy: bool,
+    /// The longest edge of the small picture, in pixels.
+    pub edge: u32,
+}
+
+pub struct Saved {
+    pub path: String,
+    /// Whether it is on the clipboard as well.
+    pub copied: bool,
+    pub art: Option<Arc<Artwork>>,
+}
+
 pub enum Shot {
-    Saved(String),
+    Saved(Saved),
     Cancelled,
     /// Why there is no file, in the words of Windows.
     Failed(String),
 }
 
 /// Takes one screenshot on a thread of its own and reports how it ended.
-pub fn start(
-    what: What,
-    folder: Option<String>,
-    report: impl FnOnce(Shot) + Send + 'static,
-) -> io::Result<()> {
+pub fn start(what: What, wish: Wish, report: impl FnOnce(Shot) + Send + 'static) -> io::Result<()> {
     let work = move || {
         // SAFETY: This thread is new. The call is balanced below, after every COM object.
         let ready = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
-        let result = take(what, folder);
+        let result = take(what, wish);
         if ready {
             // SAFETY: Balances the call above on this thread.
             unsafe { CoUninitialize() };
         }
         report(match result {
-            Ok(Some(path)) => Shot::Saved(path.to_string_lossy().into_owned()),
+            Ok(Some(saved)) => Shot::Saved(saved),
             Ok(None) => Shot::Cancelled,
             Err(error) => Shot::Failed(reason(&error)),
         });
@@ -88,7 +101,7 @@ fn reason(error: &io::Error) -> String {
     text.trim().trim_end_matches('.').to_owned()
 }
 
-fn take(what: What, folder: Option<String>) -> io::Result<Option<PathBuf>> {
+fn take(what: What, wish: Wish) -> io::Result<Option<Saved>> {
     // The notch has just left the picture. Windows needs a frame to show that.
     for _ in 0..2 {
         // SAFETY: Only waits for the compositor.
@@ -104,7 +117,7 @@ fn take(what: What, folder: Option<String>) -> io::Result<Option<PathBuf>> {
     let Some(area) = area.and_then(|area| area.inside(picture.area)) else {
         return Ok(None);
     };
-    let folder = match folder {
+    let folder = match wish.folder {
         Some(folder) => PathBuf::from(folder),
         None => pictures()?.join("Zenlid"),
     };
@@ -124,7 +137,15 @@ fn take(what: What, folder: Option<String>) -> io::Result<Option<PathBuf>> {
         .find(|path| !path.exists())
         .expect("some number is free");
     write(&picture, area, &path)?;
-    Ok(Some(path))
+    // The file is safe by now, so a clipboard that does not answer is no reason to fail.
+    let copied = wish.copy
+        && fs::read(&path)
+            .is_ok_and(|png| clipboard::put_picture(&png, &picture.bitmap(area)).is_ok());
+    Ok(Some(Saved {
+        path: path.to_string_lossy().into_owned(),
+        copied,
+        art: picture.small(area, wish.edge).ok().map(Arc::new),
+    }))
 }
 
 fn pictures() -> Result<PathBuf> {
@@ -269,6 +290,77 @@ impl Picture {
         // SAFETY: GDI allocated this many bytes for the bitmap, which lives as long as `self`,
         // and is not drawing into it.
         unsafe { std::slice::from_raw_parts(self.bits, self.length()) }
+    }
+
+    /// A part as the clipboard wants it: a header, then rows of BGR from the bottom up.
+    fn bitmap(&self, area: Area) -> Vec<u8> {
+        let (width, height) = (area.width as usize, area.height as usize);
+        let header = BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: area.width,
+            biHeight: area.height,
+            biPlanes: 1,
+            biBitCount: 24,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        };
+        let row = (width * 3).next_multiple_of(4);
+        let mut bytes = Vec::with_capacity(size_of_val(&header) + row * height);
+        // SAFETY: The header is plain numbers without gaps, and is only read.
+        bytes.extend_from_slice(unsafe {
+            std::slice::from_raw_parts((&raw const header).cast(), size_of_val(&header))
+        });
+        let stride = self.area.width as usize * 4;
+        let (left, top) = (area.x - self.area.x, area.y - self.area.y);
+        for line in (0..height).rev() {
+            let first = (top as usize + line) * stride + left as usize * 4;
+            let (pixels, _) = self.pixels()[first..first + width * 4].as_chunks::<4>();
+            bytes.extend(pixels.iter().flat_map(|p| [p[0], p[1], p[2]]));
+            bytes.resize(bytes.len().next_multiple_of(4), 0);
+        }
+        bytes
+    }
+
+    /// A part that is not longer than `edge` in either direction.
+    fn small(&self, area: Area, edge: u32) -> Result<Artwork> {
+        let longest = area.width.max(area.height);
+        let edge = longest.min(edge as i32);
+        let scale = |n: i32| (n * edge / longest).max(1);
+        let to = Self::new(Area {
+            x: 0,
+            y: 0,
+            width: scale(area.width),
+            height: scale(area.height),
+        })?;
+        // SAFETY: Both DCs are live, and the part lies within this picture.
+        unsafe {
+            SetStretchBltMode(to.dc, HALFTONE);
+            let _ = SetBrushOrgEx(to.dc, 0, 0, None);
+            StretchBlt(
+                to.dc,
+                0,
+                0,
+                to.area.width,
+                to.area.height,
+                Some(self.dc),
+                area.x - self.area.x,
+                area.y - self.area.y,
+                area.width,
+                area.height,
+                SRCCOPY,
+            )
+            .ok()?;
+            let _ = GdiFlush();
+        }
+        let (pixels, _) = to.pixels().as_chunks::<4>();
+        Ok(Artwork {
+            width: to.area.width as u32,
+            height: to.area.height as u32,
+            bgra: pixels
+                .iter()
+                .flat_map(|p| [p[0], p[1], p[2], 255])
+                .collect(),
+        })
     }
 
     /// The same picture with less light, for everything that is not chosen.
@@ -678,6 +770,16 @@ mod tests {
             plain.CopyPixels(std::ptr::null(), 6, &mut read).unwrap();
         }
         assert_eq!(read, [28, 29, 30, 32, 33, 34, 48, 49, 50, 52, 53, 54]);
+        // The copy starts with the lower row, and pads each one to four bytes.
+        let copy = picture.bitmap(area(-1, 11, 2, 2));
+        assert_eq!(copy.len(), 40 + 2 * 8);
+        assert_eq!(
+            copy[40..],
+            [48, 49, 50, 52, 53, 54, 0, 0, 28, 29, 30, 32, 33, 34, 0, 0]
+        );
+        let small = picture.small(picture.area, 2).unwrap();
+        assert_eq!((small.width, small.height, small.bgra.len()), (2, 1, 8));
+        assert!(small.bgra[3] == 255 && picture.small(picture.area, 90).unwrap().width == 5);
         // A folder that is not there stops it, and leaves nothing behind.
         let lost = folder.join("lost");
         assert!(write(&picture, picture.area, &lost.join("b.png")).is_err());

@@ -33,6 +33,8 @@ use windows::{
     core::{GUID, HRESULT, IUnknown, IUnknown_Vtbl, Interface, PCWSTR, Result},
 };
 
+use zenlid_core::battery::Battery;
+
 /// Soon enough for a key that was just pressed.
 const LOOK_MS: u32 = 100;
 
@@ -54,8 +56,12 @@ pub enum Level {
     /// Before and after the change.
     Volume(Loudness, Loudness),
     CapsLock(bool),
-    /// A screenshot, and whether it was saved.
-    Shot(bool),
+    /// The charger came or went, or the battery runs low.
+    Battery(Battery),
+    Shot {
+        saved: bool,
+        copied: bool,
+    },
 }
 
 /// A worker that waits for events of Windows. Dropping it ends the watch.

@@ -1,21 +1,21 @@
-//! Reads what is copied, for the history on the Shelf page.
+//! Reads what is copied, for the history on the Shelf page, and copies screenshots.
 //!
 //! A program can mark a copy as private, as password managers do. Those are never read.
-use std::{io, sync::mpsc, thread, time::Duration};
+use std::{io, ptr, sync::mpsc, thread, time::Duration};
 use windows::{
     Win32::{
-        Foundation::{HGLOBAL, HLOCAL, HWND, LPARAM, LocalFree, WPARAM},
+        Foundation::{GlobalFree, HANDLE, HGLOBAL, HLOCAL, HWND, LPARAM, LocalFree, WPARAM},
         Security::Cryptography::{
             CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
         },
         System::{
             DataExchange::{
-                AddClipboardFormatListener, CloseClipboard, GetClipboardData,
+                AddClipboardFormatListener, CloseClipboard, EmptyClipboard, GetClipboardData,
                 IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW,
-                RemoveClipboardFormatListener,
+                RemoveClipboardFormatListener, SetClipboardData,
             },
-            Memory::{GlobalLock, GlobalSize, GlobalUnlock},
-            Ole::{CF_HDROP, CF_UNICODETEXT},
+            Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
+            Ole::{CF_DIB, CF_HDROP, CF_UNICODETEXT},
             Threading::GetCurrentThreadId,
         },
         UI::{
@@ -26,7 +26,7 @@ use windows::{
             },
         },
     },
-    core::{PCWSTR, w},
+    core::{Error, PCWSTR, Result, w},
 };
 use zenlid_core::clips::{Copied, MAX_TEXT};
 
@@ -64,11 +64,11 @@ impl Drop for Clipboard {
     }
 }
 
-fn run(ready: &mpsc::Sender<u32>, publish: impl Fn(Copied)) {
-    // SAFETY: The window belongs to this thread, which listens, pumps its messages and destroys
-    // it. The names are terminated, and the message outlives each call.
+/// A window that nobody sees, for a thread that has none. The caller destroys it.
+fn hidden_window() -> Result<HWND> {
+    // SAFETY: The class belongs to Windows, and its name is terminated.
     unsafe {
-        let Ok(window) = CreateWindowExW(
+        CreateWindowExW(
             WINDOW_EX_STYLE(0),
             w!("STATIC"),
             None,
@@ -81,9 +81,15 @@ fn run(ready: &mpsc::Sender<u32>, publish: impl Fn(Copied)) {
             None,
             None,
             None,
-        ) else {
-            return;
-        };
+        )
+    }
+}
+
+fn run(ready: &mpsc::Sender<u32>, publish: impl Fn(Copied)) {
+    let Ok(window) = hidden_window() else { return };
+    // SAFETY: The window belongs to this thread, which listens, pumps its messages and destroys
+    // it. The message outlives each call.
+    unsafe {
         if AddClipboardFormatListener(window).is_ok() {
             let _ = ready.send(GetCurrentThreadId());
             let mut message = MSG::default();
@@ -180,14 +186,58 @@ impl Drop for Open {
     }
 }
 
-fn read(window: HWND) -> Option<Copied> {
-    // The program that copies can still hold it for a moment.
-    let clipboard = (1..=6).find_map(|attempt| {
-        Open::new(window).or_else(|| {
-            thread::sleep(Duration::from_millis(10 * attempt));
+/// Replaces what is on the clipboard with one copy in several formats, the best one first.
+pub fn put(window: HWND, formats: &[(u32, &[u8])]) -> Result<()> {
+    let _clipboard = Open::new(window).ok_or_else(Error::from_thread)?;
+    // SAFETY: The clipboard is open. Every block has room for its bytes, and belongs to the
+    // clipboard after success.
+    unsafe {
+        EmptyClipboard()?;
+        for (format, bytes) in formats {
+            let block = GlobalAlloc(GMEM_MOVEABLE, bytes.len())?;
+            let target = GlobalLock(block);
+            let stored = if target.is_null() {
+                Err(Error::from_thread())
+            } else {
+                ptr::copy_nonoverlapping(bytes.as_ptr(), target.cast(), bytes.len());
+                let _ = GlobalUnlock(block);
+                SetClipboardData(*format, Some(HANDLE(block.0)))
+            };
+            if let Err(error) = stored {
+                let _ = GlobalFree(Some(block));
+                return Err(error);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Copies a picture from a thread without a window: as PNG, and as a bitmap for programs that
+/// do not know that.
+pub fn put_picture(png: &[u8], bitmap: &[u8]) -> Result<()> {
+    let window = hidden_window()?;
+    // SAFETY: The name is terminated.
+    let name = unsafe { RegisterClipboardFormatW(w!("PNG")) };
+    let result = patiently(|| put(window, &[(name, png), (CF_DIB.0.into(), bitmap)]).ok());
+    // SAFETY: The window belongs to this thread. The clipboard keeps what it was given.
+    unsafe {
+        let _ = DestroyWindow(window);
+    }
+    result.ok_or_else(Error::from_thread)
+}
+
+/// Another program can hold the clipboard for a moment.
+fn patiently<T>(attempt: impl Fn() -> Option<T>) -> Option<T> {
+    (1..=6).find_map(|count| {
+        attempt().or_else(|| {
+            thread::sleep(Duration::from_millis(10 * count));
             None
         })
-    })?;
+    })
+}
+
+fn read(window: HWND) -> Option<Copied> {
+    let clipboard = patiently(|| Open::new(window))?;
     if clipboard.private() {
         return None;
     }

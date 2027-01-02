@@ -16,7 +16,7 @@ use windows::{
                 HPOWERNOTIFY, POWERBROADCAST_SETTING, RegisterPowerSettingNotification,
                 UnregisterPowerSettingNotification,
             },
-            SystemServices::GUID_SESSION_DISPLAY_STATUS,
+            SystemServices::{GUID_BATTERY_PERCENTAGE_REMAINING, GUID_SESSION_DISPLAY_STATUS},
         },
         UI::{
             Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
@@ -49,7 +49,7 @@ pub fn listen_again() {
 pub struct Watcher {
     foreground_hook: HWINEVENTHOOK,
     geometry_hook: HWINEVENTHOOK,
-    power: Option<HPOWERNOTIFY>,
+    power: [Option<HPOWERNOTIFY>; 2],
 }
 
 impl Watcher {
@@ -76,12 +76,14 @@ impl Watcher {
                 0,
                 WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
             );
-            let power = RegisterPowerSettingNotification(
-                HANDLE(hwnd.0),
-                &GUID_SESSION_DISPLAY_STATUS,
-                DEVICE_NOTIFY_WINDOW_HANDLE,
-            )
-            .ok();
+            let power = [
+                GUID_SESSION_DISPLAY_STATUS,
+                GUID_BATTERY_PERCENTAGE_REMAINING,
+            ]
+            .map(|setting| {
+                let to = HANDLE(hwnd.0);
+                RegisterPowerSettingNotification(to, &setting, DEVICE_NOTIFY_WINDOW_HANDLE).ok()
+            });
             (foreground, geometry, power)
         };
         Self {
@@ -174,7 +176,7 @@ impl Drop for Watcher {
                     let _ = UnhookWinEvent(hook);
                 }
             }
-            if let Some(power) = self.power {
+            for power in self.power.into_iter().flatten() {
                 let _ = UnregisterPowerSettingNotification(power);
             }
         }
