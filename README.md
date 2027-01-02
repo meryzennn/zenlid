@@ -21,7 +21,7 @@ You start a coding agent, put on a song and move to another window. A minute lat
 
 It is written in Rust straight on Win32, Direct2D and DirectComposition. There is no browser inside: the three programs together are about 4 MB.
 
-<a href="https://zenlid.0x5zen.dev/#video"><img src="docs/images/video.jpg" alt="Watch Zenlid in 40 seconds" width="100%"></a>
+<a href="https://zenlid.0x5zen.dev/#video"><img src="docs/images/video.jpg" alt="Watch Zenlid in 27 seconds" width="100%"></a>
 
 ## What it does
 
