@@ -51,11 +51,30 @@ fn base(variable: &str) -> io::Result<PathBuf> {
         .ok_or_else(|| io::Error::other(format!("Windows does not say where {variable} is.")))
 }
 
-/// Where Zenlid is now, if this installer put it there.
+/// Where Zenlid is now, if this installer put it there. An antivirus can have taken the program
+/// away, so the uninstaller tells.
 pub fn installed() -> Option<PathBuf> {
     text(ENTRY, w!("InstallLocation"))
         .map(PathBuf::from)
-        .filter(|folder| folder.is_absolute() && folder.join(APP).is_file())
+        .filter(|folder| folder.is_absolute() && folder.join(UNINSTALLER).is_file())
+}
+
+/// The folder that an uninstaller removes: its own. The name keeps a copy of it elsewhere, for
+/// example in the downloads, from removing anything there.
+fn own_folder(own: &Path) -> Option<&Path> {
+    let folder = own.parent()?;
+    let named = |path: &Path, name: &str| {
+        path.file_name()
+            .is_some_and(|own| own.eq_ignore_ascii_case(name))
+    };
+    (named(own, UNINSTALLER) && named(folder, "Zenlid")).then_some(folder)
+}
+
+/// Another folder with the Zenlid that is in use. Removing an old folder leaves that one alone.
+pub fn other() -> Option<PathBuf> {
+    let own = env::current_exe().ok()?;
+    let folder = own_folder(&own)?;
+    installed().filter(|used| !used.as_os_str().eq_ignore_ascii_case(folder))
 }
 
 /// Where Zenlid is, or where it goes unless the user chooses another folder.
@@ -66,8 +85,8 @@ pub fn folder() -> io::Result<PathBuf> {
     }
 }
 
-/// The folder for Zenlid inside of the chosen one. It has to be new or empty, since removing
-/// Zenlid clears it again.
+/// The folder for Zenlid inside of the chosen one. It may only have parts of an older Zenlid in
+/// it, since removing Zenlid clears it again.
 pub fn inside(chosen: &Path) -> io::Result<PathBuf> {
     let own = |name: &OsStr| name.eq_ignore_ascii_case("Zenlid");
     let folder = if chosen.file_name().is_some_and(own) {
@@ -76,7 +95,8 @@ pub fn inside(chosen: &Path) -> io::Result<PathBuf> {
         chosen.join("Zenlid")
     };
     let new = !folder.exists();
-    if !new && fs::read_dir(&folder)?.next().is_some() {
+    let foreign = |entry: io::Result<fs::DirEntry>| !entry.is_ok_and(|e| is_part(&e.file_name()));
+    if !new && fs::read_dir(&folder)?.any(foreign) {
         let folder = folder.display();
         return Err(io::Error::other(format!(
             "{folder} already has files in it. Choose another folder."
@@ -304,39 +324,46 @@ fn forget_startup(app: &Path) {
     }
 }
 
-pub fn uninstall(data: bool) -> io::Result<()> {
+/// Returns the folder when its uninstaller has to stay in it.
+pub fn uninstall(data: bool) -> io::Result<Option<PathBuf>> {
     let own = env::current_exe()?;
-    let folder = folder()?;
-    let here = |parent: &Path| parent.as_os_str().eq_ignore_ascii_case(&folder);
-    if !own.parent().is_some_and(here) {
+    let Some(folder) = own_folder(&own) else {
         return Err(io::Error::other(
-            "This installer has no files. Download it again.",
+            "This program cannot install or remove anything from here. Download \
+             Zenlid-Setup.exe to install Zenlid, or remove Zenlid in Windows Settings under \
+             Installed apps.",
         ));
+    };
+    let used = other().is_none();
+    if used {
+        close_all()?;
+        // The hooks name the helper in this folder, so they go while it is still there.
+        let _ = config::load().and_then(|mut config| links::manage(&mut config, Setup::Remove));
+        let _ = fs::remove_file(shortcut()?);
     }
-    close_all()?;
-    // The hooks name the helper in this folder, so they go while it is still there.
-    let _ = config::load().and_then(|mut config| links::manage(&mut config, Setup::Remove));
     forget_startup(&folder.join(APP));
-    let _ = fs::remove_file(shortcut()?);
-    for entry in fs::read_dir(&folder)?.flatten() {
+    for entry in fs::read_dir(folder)?.flatten() {
         if entry.path() != own && is_part(&entry.file_name()) {
             let _ = fs::remove_file(entry.path());
         }
     }
-    if data {
+    if data && used {
         for variable in ["APPDATA", "LOCALAPPDATA"] {
             let _ = fs::remove_dir_all(base(variable)?.join("Zenlid"));
         }
     }
     // A running program cannot delete itself, but it can move out of the way. Windows clears
-    // the temporary folder.
+    // the temporary folder. That does not work from another drive.
     let away = env::temp_dir().join(format!("zenlid-uninstall-{}.exe", std::process::id()));
     if fs::rename(&own, away).is_ok() {
-        let _ = fs::remove_dir(&folder);
+        let _ = fs::remove_dir(folder);
     }
-    // SAFETY: The path is a fixed key of this program.
-    unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, ENTRY) }.ok()?;
-    Ok(())
+    if used {
+        // An antivirus can have removed the entry together with the program.
+        // SAFETY: The path is a fixed key of this program.
+        let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, ENTRY) };
+    }
+    Ok(own.exists().then(|| folder.to_owned()))
 }
 
 #[cfg(test)]
@@ -363,7 +390,24 @@ mod tests {
             assert!(is_part(name.as_ref()), "{name}");
         }
         assert!(!is_part("README.md".as_ref()) && !is_part("notes.txt".as_ref()));
-        Ok(())
+        // What an uninstaller on another drive leaves behind.
+        fs::create_dir_all(&own)?;
+        fs::write(own.join(UNINSTALLER), b"")?;
+        assert_eq!(inside(&chosen)?, own);
+        fs::remove_dir_all(&chosen)
+    }
+
+    #[test]
+    fn an_uninstaller_only_removes_a_folder_of_zenlid() {
+        let folder = |own| own_folder(Path::new(own)).and_then(Path::to_str);
+        assert_eq!(folder(r"D:\Zenlid\uninstall.exe"), Some(r"D:\Zenlid"));
+        assert_eq!(
+            folder(r"D:\apps\zenlid\Uninstall.exe"),
+            Some(r"D:\apps\zenlid")
+        );
+        // A copy in the downloads, and an installer that lost its files.
+        assert_eq!(folder(r"C:\Downloads\uninstall.exe"), None);
+        assert_eq!(folder(r"C:\Zenlid\Zenlid-Setup.exe"), None);
     }
 
     #[test]

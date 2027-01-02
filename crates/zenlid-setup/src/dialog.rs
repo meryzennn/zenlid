@@ -1,7 +1,10 @@
 //! The few questions, asked with the dialogs of Windows.
 
 use crate::steps;
-use std::{io, path::PathBuf};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 use windows::{
     Win32::{
         Foundation::HINSTANCE,
@@ -172,8 +175,20 @@ pub fn done() -> io::Result<bool> {
     Ok(answer.is_some())
 }
 
-/// Whether the settings go too, or nothing when Zenlid stays.
-pub fn remove() -> io::Result<Option<bool>> {
+/// Whether the settings go too, or nothing when Zenlid stays. An old folder can go without the
+/// Zenlid that is in use elsewhere.
+pub fn remove(other: Option<&Path>) -> io::Result<Option<bool>> {
+    if let Some(other) = other {
+        let other = other.display();
+        return ask(&Question {
+            title: "Remove this old copy of Zenlid?",
+            text: &format!("The Zenlid in {other} stays, and so do your settings."),
+            button: "Remove the old copy",
+            second: None,
+            check: None,
+            other: TDCBF_CANCEL_BUTTON,
+        });
+    }
     ask(&Question {
         title: "Remove Zenlid?",
         text: "This also takes Zenlid’s hooks out of your agents. Their own settings stay.",
@@ -184,10 +199,14 @@ pub fn remove() -> io::Result<Option<bool>> {
     })
 }
 
-pub fn removed() -> io::Result<()> {
+/// `left` still has this program in it, which cannot delete itself while it runs.
+pub fn removed(left: Option<&Path>) -> io::Result<()> {
+    let text = left.map_or("Thank you for giving it a try.".into(), |left| {
+        format!("You can delete the folder {} now.", left.display())
+    });
     ask(&Question {
         title: "Zenlid is removed",
-        text: "Thank you for giving it a try.",
+        text: &text,
         button: "Close",
         second: None,
         check: None,

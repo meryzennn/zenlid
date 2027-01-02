@@ -24,12 +24,12 @@ fn run() -> std::io::Result<()> {
         let options = if first == Some("--quiet") {
             Some(false)
         } else {
-            dialog::remove()?
+            dialog::remove(steps::other().as_deref())?
         };
         let Some(data) = options else { return Ok(()) };
-        steps::uninstall(data)?;
+        let left = steps::uninstall(data)?;
         if first != Some("--quiet") {
-            dialog::removed()?;
+            dialog::removed(left.as_deref())?;
         }
         return Ok(());
     }
