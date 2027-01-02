@@ -29,7 +29,7 @@ use zenlid_core::{
     agents::Host,
     lyrics::Lyrics,
     prayer::Prayer,
-    timer::Alarm,
+    timer::{Alarm, length},
     tokens::{Totals, compact_number},
 };
 
@@ -217,8 +217,9 @@ fn announcement(d: &Dashboard, notice: &Notice) -> Announcement {
         }
         Notice::Timer(alarm) => {
             let (title, detail, next) = match alarm {
-                Alarm::Countdown(minutes) => {
-                    ("Time's up".into(), format!("{minutes} min timer"), "Open")
+                Alarm::Countdown(seconds) => {
+                    let detail = format!("{} timer", length(*seconds));
+                    ("Time's up".into(), detail, "Open")
                 }
                 Alarm::Focus { rest, long } => (
                     format!("Focus done  ·  take {rest}"),
@@ -708,13 +709,17 @@ impl Renderer {
         let time = Face::of(d).width(&self.fonts, &v.clock.time, 15.0, 700) / 2.0;
         let date = self.fonts.measure(&v.clock.date, 13.0, 500).ceil();
         let left = 270.0 - time - 11.0;
-        self.write(
-            [20.0, 31.0],
-            left - date - 30.0,
-            &title,
-            (16.0, 650, WHITE),
-            Start,
-        );
+        let room = left - date - 30.0;
+        if v.page == v.page.home() {
+            self.write([20.0, 31.0], room, &title, (16.0, 650, WHITE), Start);
+        } else {
+            // A page behind the Control Center leads back from its title.
+            let hot = d.fx.hover(Action::Page(v.page.home()), v.now);
+            self.glow([14.0, 11.0, 142.0, 40.0], hot);
+            let ink = self.ink(mix(MUTED, WHITE, hot));
+            self.icon(Icon::Left, [25.0 - 2.0 * hot, 25.0], 15.0, ink, 1.0);
+            self.write([37.0, 31.0], room - 17.0, &title, (16.0, 650, WHITE), Start);
+        }
         self.write(
             [left, 30.0],
             date + 1.0,
@@ -779,7 +784,7 @@ impl Renderer {
         if let Some((from, start)) = d.slide {
             let t = (v.now.saturating_duration_since(start).as_secs_f32() / SLIDE.as_secs_f32())
                 .min(1.0);
-            let place = |page| d.tabs().position(|p| p == page);
+            let place = |page: Page| (d.tabs().position(|p| p == page.home()), page != page.home());
             let dir = if place(from) < place(v.page) {
                 1.0
             } else {
@@ -850,11 +855,12 @@ impl Renderer {
             open,
         );
         let mut dot = dots_left;
-        let folded = !d.bar().any(|page| page == v.page);
+        let shown = v.page.home();
+        let folded = !d.bar().any(|page| page == shown);
         for (i, page) in d.bar().enumerate() {
             // A page that is not in the bar shows itself on the button that leads to it.
-            let current = page == v.page || (page == Page::All && folded);
-            let (icon, accent) = look(if current { v.page } else { page });
+            let current = page == shown || (page == Page::All && folded);
+            let (icon, accent) = look(if current { shown } else { page });
             let size = if current { 20.0 } else { 6.0 };
             let x = lerp(dot + size / 2.0, left + 24.0 + 40.0 * i as f32);
             dot += size + 8.0;

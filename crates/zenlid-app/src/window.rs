@@ -260,6 +260,8 @@ struct Notch {
     last_click: Cell<Option<(u64, Instant)>>,
     mode: Cell<NotchMode>,
     page: Cell<Page>,
+    /// Where the pointer was last over the notch, in DIP from its top.
+    pointer_y: Cell<f32>,
     /// The page to go back to from all pages.
     before: Cell<Page>,
     sessions: Cell<DemoSessions>,
@@ -688,7 +690,13 @@ impl Notch {
     }
     fn panel_mode(&self) -> NotchMode {
         if let Some(cell) = &self.dashboard {
-            return cell.borrow().panel(self.page.get());
+            let d = cell.borrow();
+            let wanted = d.panel(self.page.get());
+            return if self.tracking_mouse.get() && d.tour.is_none() {
+                held_panel(self.mode.get(), wanted, self.pointer_y.get())
+            } else {
+                wanted
+            };
         }
         let empty = !self.demo_active()
             && self.sessions.get().priority().is_none()
@@ -1570,6 +1578,17 @@ fn device_lost(error: &Error) -> bool {
     )
 }
 
+/// A shorter page would leave the pointer outside, and the notch would close on a click in its
+/// bar. So the panel keeps its height until the pointer is back over the content.
+fn held_panel(shown: NotchMode, wanted: NotchMode, y: f32) -> NotchMode {
+    let (now, next) = (panel_footer_top(shown), panel_footer_top(wanted));
+    if shown.is_panel() && now > next && y >= next - 8.0 {
+        NotchMode::Panel((now + 50.0) as u16)
+    } else {
+        wanted
+    }
+}
+
 fn pointer_inside(hwnd: HWND) -> bool {
     let mut point = POINT::default();
     // SAFETY: point is valid output storage; WindowFromPoint uses the window region.
@@ -1976,6 +1995,7 @@ pub fn run(preview: Preview) -> Result<()> {
         demo_limits: Cell::new(DemoLimits::Full),
         preview,
         claude: Cell::new((preview == Preview::Claude).then(ClaudeSnapshot::default)),
+        pointer_y: Cell::new(0.0),
         before: Cell::new(Page::Agents),
         claude_page: Cell::new(0),
         card_deadline: Cell::new(None),
@@ -2981,6 +3001,21 @@ fn test_shapes(hwnd: HWND, state: &Notch) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_bar_stays_below_the_pointer_until_it_is_back_over_the_content() {
+        let (tall, short) = (NotchMode::Panel(344), NotchMode::Panel(262));
+        // A click in the bar of the tall page, and another one after it.
+        assert_eq!(held_panel(tall, short, 312.0), tall);
+        assert_eq!(held_panel(tall, NotchMode::ExpandedEmpty, 312.0), tall);
+        assert_eq!(held_panel(tall, short, 100.0), short);
+        assert_eq!(held_panel(short, tall, 230.0), tall);
+        assert_eq!(held_panel(NotchMode::Compact, short, 312.0), short);
+        assert_eq!(
+            held_panel(NotchMode::ExpandedEmpty, NotchMode::Panel(225), 200.0),
+            NotchMode::Panel(234)
+        );
+    }
 
     #[test]
     fn a_locked_notch_ignores_the_pointer_but_still_closes() {

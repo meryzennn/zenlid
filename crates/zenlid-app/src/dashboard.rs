@@ -42,7 +42,7 @@ use zenlid_core::{
     shelf::Shelf,
     system::{Part, System},
     theme::Theme,
-    timer::{Alarm, FOCUS_PRESETS, Mode, PRESETS, Timer},
+    timer::{Alarm, FOCUS_PRESETS, Mode, PRESETS, Timer, Typed},
     todo::{Field, Task, Todo},
     tokens::Totals,
     weather::Forecast,
@@ -203,6 +203,8 @@ pub enum TimerControl {
     /// Go to the next phase.
     Skip,
     Mode(Mode),
+    /// Type a time.
+    Type,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Control {
@@ -230,6 +232,8 @@ pub const MODES: [(Mode, [f32; 4]); 3] = [
     (Mode::Stopwatch, [226.0, 54.0, 314.0, 80.0]),
     (Mode::Countdown, [314.0, 54.0, 394.0, 80.0]),
 ];
+/// The big time. A click there lets someone type another one.
+pub const DIAL: [f32; 4] = [146.0, 94.0, 388.0, 156.0];
 const TOGGLE: [f32; 4] = [400.0, 98.0, 448.0, 146.0];
 const RESET: [f32; 4] = [470.0, 105.0, 504.0, 139.0];
 const SKIP: [f32; 4] = [438.0, 168.0, 506.0, 196.0];
@@ -691,6 +695,8 @@ pub struct Dashboard {
     pub draft: Field,
     /// Since the last key, while the notch has the keyboard for the draft.
     pub typing: Option<Instant>,
+    /// The time that is being typed on the Timer page.
+    pub entry: Option<Typed>,
     pub flow: Flow,
     pub shelf_offset: usize,
     pub copies: Copies,
@@ -859,6 +865,7 @@ impl Dashboard {
         self.config.display.style == "pill"
     }
     pub fn page_enabled(&self, page: Page) -> bool {
+        let page = page.home();
         let on = match page {
             Page::Agents => self.config.agents.enabled,
             Page::Music => self.config.audio.enabled,
@@ -868,9 +875,7 @@ impl Dashboard {
             Page::Weather => self.config.weather.enabled,
             Page::Prayer => self.config.prayer.enabled,
             Page::Tasks => self.config.tasks.enabled,
-            Page::Sound => self.config.sound.enabled,
-            Page::Capture => self.config.capture.enabled,
-            Page::Control => self.config.control.enabled,
+            Page::Control | Page::Sound | Page::Capture => self.config.control.enabled,
             Page::All => return self.folds(),
         };
         on && !self.config.tabs.hidden.iter().any(|s| s == page.id())
@@ -881,14 +886,12 @@ impl Dashboard {
             Page::Agents,
             Page::Music,
             Page::Timer,
+            Page::Control,
             Page::Shelf,
             Page::System,
             Page::Weather,
             Page::Prayer,
             Page::Tasks,
-            Page::Sound,
-            Page::Capture,
-            Page::Control,
         ];
         pages.sort_by_key(|p| {
             order
@@ -900,6 +903,7 @@ impl Dashboard {
     }
     /// The page that many tabs away, going around at both ends.
     pub fn neighbor(&self, page: Page, steps: i32) -> Option<Page> {
+        let page = page.home();
         let at = self.tabs().position(|p| p == page)? as i32;
         let next = (at + steps).rem_euclid(self.tabs().count() as i32);
         self.tabs().nth(next as usize).filter(|p| *p != page)
@@ -941,6 +945,7 @@ impl Dashboard {
             .into_iter()
             .chain(lengths)
             .chain(steps)
+            .chain((mode != Mode::Stopwatch && !rest).then_some((TimerControl::Type, DIAL)))
             .filter(move |_| !active)
             .chain([(TimerControl::Toggle, TOGGLE)])
             .chain(
@@ -959,18 +964,35 @@ impl Dashboard {
             }
             TimerControl::Set(minutes) => self.timer.set_minutes(minutes),
             TimerControl::Step(steps) => {
-                let minutes = self.timer.clock().minutes();
-                self.timer.set_minutes(minutes.saturating_add_signed(steps));
+                let now = self.timer.clock().seconds();
+                let next = now.saturating_add_signed(steps.saturating_mul(60));
+                // The last step down ends at a minute, or stays at a shorter time.
+                self.timer
+                    .set_seconds(if next == 0 { now.min(60) } else { next });
             }
             TimerControl::Toggle => self.timer.toggle(unix_ms()),
             TimerControl::Reset => self.timer.reset(),
             TimerControl::Skip => self.timer.skip(unix_ms()),
             TimerControl::Mode(mode) => self.timer.set_mode(mode),
+            TimerControl::Type => return,
         }
         if !matches!(control, TimerControl::Set(_) | TimerControl::Step(_)) {
             // An older alarm no longer matches what comes next.
             self.queue.retain(|n| !matches!(n, Notice::Timer(_)));
             self.send(Command::SaveTimer(self.timer));
+        }
+    }
+    /// Takes over the time that was typed, or forgets it.
+    pub fn end_entry(&mut self, keep: bool) {
+        let seconds = self.entry.take().map_or(0, |typed| typed.seconds());
+        if !keep || seconds == 0 {
+            return;
+        }
+        if self.timer.mode() == Mode::Focus {
+            // The same limits as in Settings.
+            self.timer_control(TimerControl::Set((seconds / 60).clamp(5, 120)));
+        } else {
+            self.timer.set_seconds(seconds);
         }
     }
     /// Whether the Weather page can only go on with a visit to Settings.
@@ -2973,10 +2995,16 @@ impl Dashboard {
         if y < 47.0 && x >= 478.0 && self.page_enabled(Page::Music) && !self.audio.app.is_empty() {
             return Some(Action::Page(Page::Music));
         }
+        // A page behind the Control Center leads back from its title.
+        if page != page.home() && x < 142.0 && (8.0..44.0).contains(&y) {
+            return Some(Action::Page(page.home()));
+        }
+        // The panel can be taller than its page, so its shape does not tell.
+        let empty = self.panel(page) == NotchMode::ExpandedEmpty;
         if page == Page::Agents
             && (8.0..44.0).contains(&y)
             && (LIMITS_BUTTON[0]..LIMITS_BUTTON[1]).contains(&x)
-            && mode != NotchMode::ExpandedEmpty
+            && !empty
         {
             return self.limits_button();
         }
@@ -2997,7 +3025,7 @@ impl Dashboard {
         if (46.0..78.0).contains(&y) && self.banner() {
             return Some(Action::Banner(self.banner_id));
         }
-        if mode == NotchMode::ExpandedEmpty {
+        if empty {
             return (!self.links.any() && (60.0..165.0).contains(&y)).then_some(Action::Settings);
         }
         let y = y - self.top();
@@ -3847,7 +3875,7 @@ mod tests {
             false,
             true,
         );
-        let alarm = zenlid_core::timer::Alarm::Countdown(5);
+        let alarm = zenlid_core::timer::Alarm::Countdown(300);
         assert!(d.banner() && d.notice == Some(Notice::Timer(alarm)));
         d.update(
             now + Duration::from_secs(70),
@@ -3868,6 +3896,7 @@ mod tests {
     #[test]
     fn timer_buttons_follow_its_state_and_tabs_go_around() {
         let mut d = Dashboard::default();
+        d.config.control.enabled = false;
         d.config.weather.enabled = true;
         let at = |d: &Dashboard, x, y| d.target(d.panel(Page::Timer), Page::Timer, x, y);
         let control = |d: &Dashboard, x, y| match at(d, x, y) {
@@ -3923,6 +3952,42 @@ mod tests {
         d.config.shelf.enabled = false;
         d.config.system.enabled = false;
         assert_eq!(d.neighbor(Page::Timer, 1), None);
+    }
+
+    #[test]
+    fn a_time_can_be_typed_for_the_timer_and_for_focus() {
+        let mut d = Dashboard::default();
+        let dial = |d: &Dashboard| d.target(d.panel(Page::Timer), Page::Timer, 270.0, 125.0);
+        let typed = |keys: &str| {
+            let mut typed = Typed::new(keys == "31");
+            keys.chars().for_each(|c| typed.push(c));
+            Some(typed)
+        };
+        let change = Some(Action::Timer(TimerControl::Type));
+        assert!(d.timer.mode() == Mode::Focus && dial(&d) == change);
+        d.entry = typed("31");
+        d.end_entry(true);
+        assert_eq!((d.config.timer.focus_min, d.entry.is_none()), (31, true));
+
+        d.timer_control(TimerControl::Mode(Mode::Countdown));
+        assert!(dial(&d) == change);
+        d.entry = typed("130");
+        d.end_entry(true);
+        assert_eq!(d.timer.clock().seconds(), 90);
+        for (keys, keep) in [("500", false), ("", true)] {
+            d.entry = typed(keys);
+            d.end_entry(keep);
+            assert_eq!(d.timer.clock().seconds(), 90, "{keys}");
+        }
+        for (step, seconds) in [(1, 150), (-1, 90), (-1, 30), (-1, 30)] {
+            d.timer_control(TimerControl::Step(step));
+            assert_eq!(d.timer.clock().seconds(), seconds);
+        }
+        d.timer_control(TimerControl::Toggle);
+        assert!(dial(&d).is_none(), "a running timer keeps its time");
+        d.timer_control(TimerControl::Reset);
+        d.timer_control(TimerControl::Mode(Mode::Stopwatch));
+        assert!(dial(&d).is_none(), "a stopwatch has no length");
     }
 
     #[test]
@@ -4133,7 +4198,6 @@ mod tests {
     #[test]
     fn the_sound_page_sets_what_is_under_the_pointer() {
         let mut d = Dashboard::default();
-        d.config.sound.enabled = true;
         assert!(
             d.target(d.panel(Page::Sound), Page::Sound, 100.0, 90.0)
                 .is_none()
@@ -4172,7 +4236,6 @@ mod tests {
     #[test]
     fn the_wheel_turns_a_row_or_scrolls_over_the_names() {
         let mut d = Dashboard::default();
-        d.config.sound.enabled = true;
         let apps: Vec<_> = (10..17).map(|key| (key, 0.5)).collect();
         d.mix = Some(mixed(&apps));
         let row = mix_row(0)[1] + 10.0;
@@ -4197,7 +4260,6 @@ mod tests {
     #[test]
     fn one_screenshot_is_taken_at_a_time_and_only_a_saved_one_can_be_shown() {
         let (mut d, now) = (Dashboard::default(), Instant::now());
-        d.config.capture.enabled = true;
         let at = |d: &Dashboard, x, y| d.target(d.panel(Page::Capture), Page::Capture, x, y);
         assert!(at(&d, 100.0, 100.0) == Some(Action::Shot(What::Screen)));
         assert!(at(&d, 270.0, 100.0) == Some(Action::Shot(What::Area)));
@@ -4314,6 +4376,7 @@ mod tests {
     #[test]
     fn no_invisible_controls_when_pages_or_transport_are_disabled() {
         let mut d = Dashboard::default();
+        d.config.control.enabled = false;
         d.config.shelf.enabled = true;
         d.config.weather.enabled = true;
         assert!(
@@ -4502,7 +4565,7 @@ mod tests {
             assert!(!matches!(at(&d, d.lyric_rows()), Some(Action::Line(..))));
         }
 
-        d.notice = Some(Notice::Timer(zenlid_core::timer::Alarm::Countdown(1)));
+        d.notice = Some(Notice::Timer(zenlid_core::timer::Alarm::Countdown(60)));
         let panel = d.panel(Page::Music);
         assert_eq!(panel, NotchMode::Panel(zenlid_core::MAX_PANEL_HEIGHT));
         assert!(

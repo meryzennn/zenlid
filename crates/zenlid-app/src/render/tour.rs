@@ -1,6 +1,7 @@
 //! The tour for people who have just installed Zenlid. It takes the place of the pages.
 
 use super::{
+    control::CONTROL,
     icons::Icon,
     live::agent,
     shelf::SHELF,
@@ -19,7 +20,7 @@ pub(crate) struct Stop {
     pub link: Option<(&'static str, &'static str)>,
 }
 
-pub(crate) const STOPS: [Stop; 6] = [
+pub(crate) const STOPS: [Stop; 7] = [
     Stop {
         title: "Hi, I'm Zenlid",
         lines: [
@@ -34,18 +35,27 @@ pub(crate) const STOPS: [Stop; 6] = [
         lines: [
             "Move the mouse to the top center and I open.",
             "Move it away and I close again. I only use",
-            "your keyboard when you type a task.",
+            "your keyboard when you click to type.",
         ],
         link: None,
     },
     Stop {
         title: "Turn the pages",
         lines: [
-            "Scroll here, or click the dots at the bottom.",
+            "Scroll here, or click the icons at the bottom.",
             "More pages wait in Settings: weather, prayer",
             "and fasting times, a to-do list, and a shelf.",
         ],
         link: Some(("Choose the pages", "tabs")),
+    },
+    Stop {
+        title: "All at hand",
+        lines: [
+            "The Control Center has Wi-Fi, Bluetooth, dark",
+            "mode, brightness and screenshots. Click Sound",
+            "in it for the volume of each app.",
+        ],
+        link: None,
     },
     Stop {
         title: "Connect your agents",
@@ -92,7 +102,9 @@ fn sway(t: f32, length: f32) -> f32 {
 }
 
 /// The light behind each stop.
-const HUES: [u32; 6] = [0xff8a3c, 0x5a8bff, 0xff5f93, 0x9b7bff, 0x3ecf8e, 0x4b56d6];
+const HUES: [u32; 7] = [
+    0xff8a3c, 0x5a8bff, 0xff5f93, 0x3f8cff, 0x9b7bff, 0x3ecf8e, 0x4b56d6,
+];
 /// How long one stop takes to push the other out of the way.
 const PUSH: f32 = 0.55;
 
@@ -150,7 +162,7 @@ impl Renderer {
             }
         }
         // The light of the current stop runs to the next dot.
-        let place = |stop: usize| 270.0 + 16.0 * (stop as f32 - 2.5);
+        let place = |stop: usize| 270.0 + 16.0 * (stop as f32 - (STOPS.len() - 1) as f32 / 2.0);
         for stop in 0..STOPS.len() {
             let x = place(stop);
             self.fill_card(
@@ -373,6 +385,7 @@ impl Renderer {
                     (Icon::Agents, ACCENT),
                     (Icon::Music, MUSIC),
                     (Icon::Timer, 0x9b7bff),
+                    (Icon::Sliders, CONTROL),
                     (Icon::System, 0x4fd1c5),
                     (Icon::CloudSun, 0x5ab8ff),
                     (Icon::Moon, 0x8ea2ff),
@@ -415,6 +428,31 @@ impl Renderer {
                 }
             }
             3 => {
+                // Switches turn on, and two thick sliders move.
+                let on = [0.5, 1.1, 1.7].map(|at| ease((t % 5.2 - at) / 0.25));
+                for (i, icon) in [Icon::Wifi, Icon::Bluetooth, Icon::Moon]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let at = [x - 46.0 + 46.0 * i as f32, 48.0];
+                    let half = 16.0 + 2.0 * (PI * on[i]).sin();
+                    let mark = [at[0] - half, at[1] - half, at[0] + half, at[1] + half];
+                    self.card(mark, half, SURFACE);
+                    self.faded(on[i], |s| s.fill_card(mark, half, s.ink(CONTROL), 1.0));
+                    self.icon(icon, at, 17.0, self.ink(WHITE), 0.6 + 0.4 * on[i]);
+                }
+                for (i, icon) in [Icon::Sun, Icon::Speaker].into_iter().enumerate() {
+                    let y = 84.0 + 25.0 * i as f32;
+                    let level = 0.3 + 0.55 * sway(t + 1.4 * i as f32, 4.4);
+                    let bar = [x - 46.0, y - 8.0, x + 62.0, y + 8.0];
+                    self.icon(icon, [x - 58.0, y], 13.0, self.ink(MUTED), 1.0);
+                    self.card(bar, 8.0, SURFACE);
+                    let end = bar[0] + 16.0 + (bar[2] - bar[0] - 16.0) * level;
+                    self.card([bar[0], bar[1], end, bar[3]], 8.0, WHITE);
+                }
+                self.buddy([x, 153.0], 21.0, Mood::Happy, t);
+            }
+            4 => {
                 let hosts = [Host::Claude, Host::Codex, Host::Antigravity, Host::Omp];
                 for (i, host) in hosts.into_iter().enumerate() {
                     let shown = ease((t - 0.15 - 0.12 * i as f32) / 0.4);
@@ -463,7 +501,7 @@ impl Renderer {
                 }
                 self.buddy([x, 142.0], 25.0, Mood::Working, t);
             }
-            4 => {
+            5 => {
                 let themes = [
                     Theme::Black,
                     Theme::Midnight,

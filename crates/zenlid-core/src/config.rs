@@ -6,9 +6,8 @@ use serde_json::{Map, Value};
 use std::io;
 
 pub const VERSION: u64 = 2;
-pub const TABS: [&str; 11] = [
-    "agents", "music", "timer", "shelf", "tasks", "system", "weather", "prayer", "sound",
-    "capture", "control",
+pub const TABS: [&str; 9] = [
+    "agents", "music", "timer", "control", "shelf", "tasks", "system", "weather", "prayer",
 ];
 /// Choices for hiding an idle notch, in minutes. Zero keeps it visible.
 pub const IDLE_MINUTES: [u32; 4] = [0, 1, 5, 10];
@@ -245,7 +244,6 @@ section!(Tasks {
 });
 
 section!(Sound {
-    enabled: bool = false,
     /// Writes a volume as `64%` rather than `64`.
     percent_sign: bool = true,
 });
@@ -260,7 +258,6 @@ impl Sound {
 }
 
 section!(Capture {
-    enabled: bool = false,
     /// Where screenshots go. Without one, a folder of Zenlid inside of Pictures.
     folder: Option<String> = None,
     /// Puts every screenshot on the clipboard as well.
@@ -270,7 +267,7 @@ section!(Capture {
 });
 
 section!(ControlCenter {
-    enabled: bool = false,
+    enabled: bool = true,
 });
 
 // Shelf, Weather, Prayer times and To-do wait until someone turns them on, so that a new
@@ -440,8 +437,6 @@ impl Config {
             config.system.enabled = false;
             config.weather.enabled = false;
             config.prayer.enabled = false;
-            config.sound.enabled = false;
-            config.capture.enabled = false;
             config.control.enabled = false;
             config.claude.enabled = false;
             return Ok(config);
@@ -474,7 +469,29 @@ impl Config {
                 general.insert("alert_sound".into(), "file".into());
             }
         }
+        // Sound and Screenshots were pages of their own. They are a part of the Control Center
+        // now, which is on until someone turns it off there.
+        let mut moved = false;
+        let hidden = doc
+            .get("tabs")
+            .and_then(|tabs| tabs.get("hidden")?.as_array())
+            .is_some_and(|hidden| hidden.iter().any(|id| id == "capture"));
+        for name in ["sound", "capture"] {
+            let Some(page) = doc.get_mut(name).and_then(Value::as_object_mut) else {
+                continue;
+            };
+            let on = page.remove("enabled");
+            moved |= on.is_some();
+            // Its keys were not in use, so they stay with the programs that have them.
+            if name == "capture" && (hidden || on == Some(Value::Bool(false))) {
+                page.remove("shortcut");
+            }
+        }
         let mut config: Self = serde_json::from_value(value)?;
+        if moved {
+            config.control.enabled = true;
+            config.tabs.hidden.retain(|id| id != "control");
+        }
         config.version = VERSION;
         config.display.monitor = "primary".into();
         for list in [&mut config.tabs.order, &mut config.tabs.hidden] {
@@ -736,17 +753,33 @@ mod tests {
         assert_eq!(
             complete,
             [
-                "timer", "tasks", "agents", "music", "shelf", "system", "weather", "prayer",
-                "sound", "capture", "control"
+                "timer", "tasks", "agents", "music", "shelf", "control", "system", "weather",
+                "prayer"
             ]
         );
         assert_eq!(Tabs::default().complete(), TABS);
     }
 
     #[test]
-    fn sound_and_screenshots_wait_until_someone_turns_them_on() {
+    fn sound_and_screenshots_moved_into_the_control_center() {
+        let old = br#"{"version":2,"sound":{"enabled":true,"percent_sign":false},
+            "capture":{"enabled":false,"copy":false,"shortcut":"Ctrl+Shift+S"},"control":{"enabled":false},
+            "tabs":{"order":["sound","control","timer"],"hidden":["capture","control"]}}"#;
+        let mut config = Config::from_json(old).unwrap();
+        assert!(config.control.enabled && !config.sound.percent_sign && !config.capture.copy);
+        assert!(config.capture.shortcut.is_none(), "it was not in use");
+        assert_eq!(config.tabs.order, ["control", "timer"]);
+        assert!(config.tabs.hidden.is_empty());
+        let used = br#"{"version":2,"capture":{"enabled":true,"shortcut":"Ctrl+Shift+S"}}"#;
+        let used = Config::from_json(used).unwrap();
+        assert_eq!(used.capture.shortcut.as_deref(), Some("Ctrl+Shift+S"));
+        // Turned off after that, it stays off.
+        config.control.enabled = false;
+        let saved = serde_json::to_vec(&config).unwrap();
+        assert!(!Config::from_json(&saved).unwrap().control.enabled);
+
         let mut config = Config::from_json(br#"{"version":2,"audio":{"enabled":true}}"#).unwrap();
-        assert!(!config.sound.enabled && !config.capture.enabled && !config.control.enabled);
+        assert!(config.control.enabled);
         assert_eq!(config.sound.number(0.637), "64%");
         config.sound.percent_sign = false;
         assert_eq!(config.sound.number(1.0), "100");

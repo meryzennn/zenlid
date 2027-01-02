@@ -14,7 +14,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey, ReleaseCapture, SetCapture,
     UnregisterHotKey,
 };
-use zenlid_core::{battery::Battery, icons::Icon, timer::Mode};
+use zenlid_core::{
+    battery::Battery,
+    icons::Icon,
+    timer::{Mode, Typed},
+};
 
 const BENCHMARK: PCWSTR = w!("Zenlid.Benchmark");
 /// Our number for the combination of keys that takes a screenshot.
@@ -121,7 +125,7 @@ impl Notch {
         self.watch_system();
         let mode = self.mode.get();
         if self.typing()
-            && (self.hidden.get() || !mode.is_panel() || self.page.get() != Page::Tasks)
+            && (self.hidden.get() || !mode.is_panel() || self.page.get() != self.typed_page())
         {
             self.stop_typing(hwnd);
         }
@@ -338,6 +342,10 @@ impl Notch {
         let Some(cell) = &self.dashboard else {
             return Ok(());
         };
+        // Whatever comes next takes the typed time as it is.
+        if action != Action::Timer(TimerControl::Type) && cell.borrow().entry.is_some() {
+            self.stop_typing(hwnd);
+        }
         match action {
             Action::Page(page) | Action::Turn(page) => return self.navigate(hwnd, page),
             Action::Detail(detail) => cell.borrow_mut().show_detail(detail, Instant::now()),
@@ -365,6 +373,14 @@ impl Notch {
             }
             Action::Todo(TodoAction::Write) => self.start_typing(hwnd),
             Action::Todo(action) => cell.borrow_mut().todo_control(action, Instant::now()),
+            Action::Timer(TimerControl::Type) => {
+                self.start_typing(hwnd);
+                let mut d = cell.borrow_mut();
+                if d.typing.is_some() {
+                    let minutes = d.timer.mode() == Mode::Focus;
+                    d.entry.get_or_insert_with(|| Typed::new(minutes));
+                }
+            }
             Action::Timer(control) => cell.borrow_mut().timer_control(control),
             Action::Span(span) => cell.borrow_mut().show_span(span, Instant::now()),
             Action::Gauge(part) => cell.borrow_mut().system.switch(part),
@@ -492,6 +508,7 @@ impl Notch {
             return Ok(());
         };
         let (x, y) = self.content_point(l.0 as i16 as i32, (l.0 >> 16) as i16 as i32);
+        self.pointer_y.set(y);
         let mut d = cell.borrow_mut();
         let hover = (self.mode.get().is_panel()
             && self.page.get() == Page::Agents
@@ -534,6 +551,8 @@ impl Notch {
             repaint = true;
         }
         drop(d);
+        // Back over the content, the panel takes the height of its page.
+        repaint |= mode.is_panel() && self.panel_mode() != mode;
         if repaint {
             self.update_live(hwnd, false)?;
         }
@@ -616,6 +635,7 @@ impl Notch {
                 cell.borrow_mut().mix_wheel(self.page.get(), x, y, steps);
             }
             WheelTarget::ClaudePages => cell.borrow_mut().list_step(steps),
+            WheelTarget::Timer if self.typing() => {}
             WheelTarget::Timer => cell.borrow_mut().timer_control(TimerControl::Step(-steps)),
             WheelTarget::Words => cell.borrow_mut().words_scroll(steps.saturating_neg(), now),
             WheelTarget::Shelf => cell.borrow_mut().shelf_wheel(steps, now),

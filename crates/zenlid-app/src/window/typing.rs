@@ -1,19 +1,32 @@
-//! The keyboard for the line on the To-do page. The notch only has it after a click there, and
+//! The keyboard for the line on the To-do page and the time on the Timer page. The notch only has it after a click there, and
 //! gives it back to the program that had it before.
 
 use super::*;
-use crate::{clipboard::Open, dashboard::TodoAction};
+use crate::{
+    clipboard::Open,
+    dashboard::{TimerControl, TodoAction},
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, SetFocus, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_END, VK_ESCAPE, VK_HOME,
     VK_LEFT, VK_RETURN, VK_RIGHT, VK_V,
 };
-use zenlid_core::clips::MAX_TEXT;
+use zenlid_core::{clips::MAX_TEXT, timer::Typed};
 
 impl Notch {
     pub(super) fn typing(&self) -> bool {
         self.dashboard
             .as_ref()
             .is_some_and(|cell| cell.borrow().typing.is_some())
+    }
+
+    /// The page that has the keyboard. Another one takes it away.
+    pub(super) fn typed_page(&self) -> Page {
+        let cell = self.dashboard.as_ref();
+        if cell.is_some_and(|cell| cell.borrow().entry.is_some()) {
+            Page::Timer
+        } else {
+            Page::Tasks
+        }
     }
 
     pub(super) fn start_typing(&self, hwnd: HWND) {
@@ -36,8 +49,12 @@ impl Notch {
     /// Ends the typing. The text stays for later.
     pub(super) fn stop_typing(&self, hwnd: HWND) {
         let Some(cell) = &self.dashboard else { return };
-        if cell.borrow_mut().typing.take().is_none() {
-            return;
+        {
+            let mut d = cell.borrow_mut();
+            if d.typing.take().is_none() {
+                return;
+            }
+            d.end_entry(true);
         }
         let before = self.typed_from.replace(HWND::default());
         // SAFETY: Windows checks both handles. Another program that already came forward keeps
@@ -70,7 +87,11 @@ impl Notch {
         };
         {
             let mut d = cell.borrow_mut();
-            d.draft.insert(&text);
+            if let Some(typed) = &mut d.entry {
+                text.chars().for_each(|c| typed.push(c));
+            } else {
+                d.draft.insert(&text);
+            }
             d.typing = Some(Instant::now());
         }
         self.update_live(hwnd, false)
@@ -83,7 +104,27 @@ impl Notch {
         // SAFETY: Reads the key state that belongs to the current message.
         let control = unsafe { GetKeyState(VK_CONTROL.0.into()) } < 0;
         if key == VK_ESCAPE {
+            cell.borrow_mut().end_entry(false);
             self.stop_typing(hwnd);
+            return self.update_live(hwnd, false);
+        }
+        if cell.borrow().entry.is_some() {
+            match key {
+                VK_RETURN => {
+                    let typed = cell.borrow().entry.as_ref().map(Typed::seconds);
+                    self.stop_typing(hwnd);
+                    // Without a new time, nobody asked for the old one to start.
+                    if typed.is_some_and(|seconds| seconds > 0) {
+                        cell.borrow_mut().timer_control(TimerControl::Toggle);
+                    }
+                }
+                VK_BACK => {
+                    if let Some(typed) = &mut cell.borrow_mut().entry {
+                        typed.backspace();
+                    }
+                }
+                _ => return Ok(()),
+            }
             return self.update_live(hwnd, false);
         }
         let pasted = if key == VK_V && control {

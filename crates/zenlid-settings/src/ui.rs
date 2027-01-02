@@ -1006,7 +1006,7 @@ pub fn run() -> Result<()> {
                 "tabs" => Some(form::TABS),
                 "setup" => Some(form::MORE),
                 "look" => Some(form::LOOK),
-                "capture" => Some(form::CAPTURE),
+                "control" => Some(form::CONTROL),
                 _ => None,
             });
         if let Ok(existing) = FindWindowW(CLASS, TITLE) {

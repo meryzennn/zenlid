@@ -8,12 +8,12 @@ use super::{
 };
 use crate::{
     clock,
-    dashboard::{Action, Dashboard, MODES, TimerControl},
+    dashboard::{Action, DIAL as TYPED, Dashboard, MODES, TimerControl},
     runtime::unix_ms,
 };
 use zenlid_core::{
     pomodoro::{Phase, duration},
-    timer::{Countdown, Mode},
+    timer::{Countdown, Mode, length},
 };
 
 pub(super) const TIMER: u32 = 0x9b7bff;
@@ -73,6 +73,22 @@ impl Renderer {
             self.write(center, r - l, label, (12.0, 600, ink), Middle);
         }
         match t.mode() {
+            _ if d.entry.is_some() => {
+                self.write(
+                    [24.0, 117.0],
+                    116.0,
+                    "Type a time",
+                    (13.0, 600, SOFT),
+                    Start,
+                );
+                self.write(
+                    [24.0, 136.0],
+                    116.0,
+                    "Enter starts it",
+                    (11.0, 500, MUTED),
+                    Start,
+                );
+            }
             Mode::Focus => self.focus(d, now),
             Mode::Stopwatch => {
                 let state = match (active, t.running()) {
@@ -83,17 +99,31 @@ impl Renderer {
                 self.write([24.0, 126.0], 110.0, state, (13.0, 600, SOFT), Start);
             }
             Mode::Countdown => {
-                let length = format!("{} min timer", t.clock().minutes());
+                let length = length(t.clock().seconds());
                 self.write([24.0, 117.0], 116.0, &length, (13.0, 600, SOFT), Start);
                 let detail = match (active, ends(t.clock())) {
                     (_, Some(end)) => end,
                     (true, None) => "Paused".into(),
-                    (false, None) => "Ready".into(),
+                    (false, None) => "Click the time to type".into(),
                 };
                 self.write([24.0, 136.0], 116.0, &detail, (11.0, 500, MUTED), Start);
             }
         }
-        self.dial(Face::of(d), [270.0, 122.0], &t.label(now), DIAL);
+        let label = match &d.entry {
+            Some(typed) => {
+                self.card(TYPED, 14.0, CARD);
+                let [l, _, r, b] = TYPED;
+                self.fill_card(
+                    [l + 20.0, b - 6.0, r - 20.0, b - 4.0],
+                    1.0,
+                    self.ink(TIMER),
+                    1.0,
+                );
+                typed.label()
+            }
+            None => t.label(now),
+        };
+        self.dial(Face::of(d), [270.0, 122.0], &label, DIAL);
         for (control, bounds) in d.timer_buttons() {
             let action = Action::Timer(control);
             let hot = d.fx.hover(action, v.now);
@@ -112,9 +142,15 @@ impl Renderer {
                     continue;
                 }
                 TimerControl::Mode(_) => continue,
+                TimerControl::Type => {
+                    if d.entry.is_none() {
+                        self.glow(bounds, hot);
+                    }
+                    continue;
+                }
                 TimerControl::Set(m) => (
                     format!("{m} min"),
-                    if m == t.clock().minutes() {
+                    if m * 60 == t.clock().seconds() {
                         Look::Selected
                     } else {
                         Look::Plain

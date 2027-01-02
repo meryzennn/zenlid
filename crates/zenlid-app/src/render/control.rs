@@ -70,7 +70,7 @@ impl Renderer {
             (_, Some(Power::On)) => "On",
             (_, Some(Power::Off)) => "Off",
             (_, Some(Power::Blocked)) => "Unavailable",
-            (Tile::Shot, None) => "Pick an area",
+            (Tile::Shot, None) => "Screen or area",
             (_, None) => "Win+L",
         };
         let x = left + 27.0;
@@ -94,7 +94,8 @@ impl Renderer {
         self.write([x, y + 14.0], room, detail, (11.5, 500, MUTED), Start);
     }
 
-    /// A name, and below it a bar that fills up, with its icon inside.
+    /// An icon and a name, and below them a bar that fills up. Inside the bar, the knob would cross
+    /// the icon at a low level.
     fn thick_slider(&self, v: &View<'_>, d: &Dashboard, slider: Slider, card: [f32; 4]) {
         let volume = d.device().map(|device| Channel::Device(device.key));
         let (name, icon, state) = match slider {
@@ -117,13 +118,17 @@ impl Renderer {
             }
         };
         self.card(card, 14.0, CARD);
-        self.write(
-            [card[0] + 13.0, card[1] + 19.5],
-            90.0,
-            name,
-            (12.5, 600, WHITE),
-            Start,
-        );
+        let head = [card[0] + 20.0, card[1] + 15.5];
+        self.icon(icon, head, 14.0, self.ink(SOFT), 1.0);
+        let style = (12.5, 600, WHITE);
+        self.write([card[0] + 32.0, card[1] + 19.5], 76.0, name, style, Start);
+        if slider == Slider::Volume {
+            // The name opens the volumes of the apps.
+            let hot = d.fx.hover(Action::Page(Page::Sound), v.now);
+            let x = card[0] + 39.0 + self.fonts.measure(name, 12.5, 600);
+            let ink = self.ink(live::mix(MUTED, WHITE, hot));
+            self.icon(Icon::Right, [x + 2.0 * hot, card[1] + 15.5], 11.0, ink, 1.0);
+        }
         let bar = slider_bar(slider, card);
         let y = (bar[1] + bar[3]) / 2.0;
         // High contrast needs an outlined track to set it apart from the fill.
@@ -156,8 +161,6 @@ impl Renderer {
                 0.16 + 0.1 * hot,
             );
             self.card([x - 11.0, y - 11.0, x + 11.0, y + 11.0], 11.0, fill);
-            let ink = self.contrast.map_or(0, |c| c.background);
-            self.icon(icon, [bar[0] + 11.5, y], 13.5, ink, 0.62);
         }
         if slider == Slider::Volume
             && let Some(channel) = volume

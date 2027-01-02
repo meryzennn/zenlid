@@ -170,6 +170,8 @@ impl Notch {
                 (at.x, at.y) = (i32::from(place as i16), i32::from((place >> 16) as i16));
             }
         }
+        // The menu takes the keyboard, and has to give it back to the same program.
+        self.stop_typing(hwnd);
         self.menu_open.set(true);
         let plain = crate::render::high_contrast() || screen_reader();
         let choice = if plain {

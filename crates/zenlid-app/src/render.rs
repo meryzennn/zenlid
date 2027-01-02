@@ -175,6 +175,14 @@ pub enum Page {
 }
 
 impl Page {
+    /// The tab that a page belongs to. The Control Center has two pages behind it.
+    pub fn home(self) -> Self {
+        match self {
+            Self::Sound | Self::Capture => Self::Control,
+            page => page,
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Agents => "Agents",

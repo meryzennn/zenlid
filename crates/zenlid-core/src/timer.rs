@@ -8,7 +8,9 @@ use std::time::Duration;
 /// Lengths offered as buttons, in minutes.
 pub const PRESETS: [u32; 4] = [1, 5, 10, 30];
 pub const FOCUS_PRESETS: [u32; 4] = [15, 25, 45, 60];
-const MAX_MINUTES: u32 = 180;
+const MAX_MINUTES: u32 = 24 * 60;
+/// Hours, minutes and seconds with two digits each.
+const MOST_DIGITS: usize = 6;
 /// A phase that ended longer ago, in milliseconds, went by while nobody was looking.
 const ON_TIME: i64 = 10_000;
 
@@ -24,7 +26,7 @@ pub enum Mode {
 /// What has just ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Alarm {
-    /// A countdown and its length in minutes.
+    /// A countdown and its length in seconds.
     Countdown(u32),
     /// A focus session, followed by a break of this many minutes.
     Focus { rest: u32, long: bool },
@@ -145,6 +147,13 @@ impl Timer {
         }
     }
 
+    /// Like `set_minutes`, to the second.
+    pub fn set_seconds(&mut self, seconds: u32) {
+        if self.mode == Mode::Countdown {
+            self.countdown.set_seconds(seconds);
+        }
+    }
+
     /// Starts, pauses or resumes.
     pub fn toggle(&mut self, now: i64) {
         if self.mode == Mode::Stopwatch {
@@ -196,7 +205,7 @@ impl Timer {
             return None;
         }
         if self.mode == Mode::Countdown {
-            return Some(Alarm::Countdown(self.countdown.minutes));
+            return Some(Alarm::Countdown(self.countdown.seconds()));
         }
         let alarm = self.pomodoro.complete(day(ended));
         if allow_auto_next && self.pomodoro.plan().auto_next && now.saturating_sub(ended) < ON_TIME
@@ -266,6 +275,9 @@ enum Phase {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Countdown {
     minutes: u32,
+    /// On top of the minutes. Earlier versions had none.
+    #[serde(default)]
+    seconds: u32,
     phase: Phase,
 }
 
@@ -279,6 +291,7 @@ impl Countdown {
     pub(crate) fn ready(minutes: u32) -> Self {
         Self {
             minutes,
+            seconds: 0,
             phase: Phase::Ready,
         }
     }
@@ -288,7 +301,9 @@ impl Countdown {
     }
 
     pub(crate) fn valid(&self) -> bool {
-        (1..=MAX_MINUTES).contains(&self.minutes)
+        self.minutes <= MAX_MINUTES
+            && self.seconds < 60
+            && (1..=MAX_MINUTES * 60).contains(&self.seconds())
             && match self.phase {
                 Phase::Ready => true,
                 Phase::Running { ends_at } => ends_at > 0,
@@ -296,13 +311,20 @@ impl Countdown {
             }
     }
 
+    /// The whole minutes of its length.
     #[must_use]
     pub fn minutes(&self) -> u32 {
         self.minutes
     }
 
+    /// Its whole length.
+    #[must_use]
+    pub fn seconds(&self) -> u32 {
+        self.minutes * 60 + self.seconds
+    }
+
     fn total(&self) -> i64 {
-        i64::from(self.minutes) * 60_000
+        i64::from(self.seconds()) * 1000
     }
 
     /// Whether a countdown was started, even if it is paused.
@@ -342,7 +364,12 @@ impl Countdown {
     #[must_use]
     pub fn label(&self, now: i64) -> String {
         let seconds = (self.left(now) + 999) / 1000;
-        format!("{}:{:02}", seconds / 60, seconds % 60)
+        let (minutes, rest) = (seconds / 60, seconds % 60);
+        if minutes < 100 {
+            format!("{minutes}:{rest:02}")
+        } else {
+            format!("{}:{:02}:{rest:02}", minutes / 60, minutes % 60)
+        }
     }
 
     /// How long the current label stays correct.
@@ -358,6 +385,14 @@ impl Countdown {
     pub fn set_minutes(&mut self, minutes: u32) {
         if !self.active() {
             self.minutes = minutes.clamp(1, MAX_MINUTES);
+            self.seconds = 0;
+        }
+    }
+
+    fn set_seconds(&mut self, seconds: u32) {
+        if !self.active() {
+            let seconds = seconds.clamp(1, MAX_MINUTES * 60);
+            (self.minutes, self.seconds) = (seconds / 60, seconds % 60);
         }
     }
 
@@ -396,6 +431,75 @@ impl Countdown {
     }
 }
 
+/// A time that is being typed. Digits come in from the right, like on a microwave oven, so
+/// `130` is one minute and a half. Focus sessions only count minutes, so `25` is 25 minutes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Typed {
+    digits: String,
+    minutes: bool,
+}
+
+impl Typed {
+    #[must_use]
+    pub fn new(minutes: bool) -> Self {
+        Self {
+            digits: String::new(),
+            minutes,
+        }
+    }
+
+    pub fn push(&mut self, c: char) {
+        let leading = c == '0' && self.digits.is_empty();
+        let most = if self.minutes { 3 } else { MOST_DIGITS };
+        if c.is_ascii_digit() && !leading && self.digits.len() < most {
+            self.digits.push(c);
+        }
+    }
+
+    pub fn backspace(&mut self) {
+        self.digits.pop();
+    }
+
+    /// Hours, minutes and seconds as they were typed, such as 90 seconds.
+    fn parts(&self) -> [u32; 3] {
+        let all: u32 = self.digits.parse().unwrap_or(0);
+        if self.minutes {
+            [0, all, 0]
+        } else {
+            [all / 10_000, all / 100 % 100, all % 100]
+        }
+    }
+
+    #[must_use]
+    pub fn seconds(&self) -> u32 {
+        let [hours, minutes, seconds] = self.parts();
+        hours * 3600 + minutes * 60 + seconds
+    }
+
+    #[must_use]
+    pub fn label(&self) -> String {
+        match self.parts() {
+            [0, minutes, seconds] => format!("{minutes}:{seconds:02}"),
+            [hours, minutes, seconds] => format!("{hours}:{minutes:02}:{seconds:02}"),
+        }
+    }
+}
+
+/// Such as `5 min` or `1 h 30 min`.
+#[must_use]
+pub fn length(seconds: u32) -> String {
+    let parts = [
+        (seconds / 3600, "h"),
+        (seconds / 60 % 60, "min"),
+        (seconds % 60, "s"),
+    ];
+    let parts = parts.into_iter().filter(|(count, _)| *count > 0);
+    let parts: Vec<_> = parts
+        .map(|(count, unit)| format!("{count} {unit}"))
+        .collect();
+    parts.join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -425,7 +529,51 @@ mod tests {
                 "{elapsed}"
             );
         }
-        assert_eq!(started(180).label(NOW), "180:00");
+        assert_eq!(started(90).label(NOW), "90:00");
+        assert_eq!(started(180).label(NOW), "3:00:00");
+    }
+
+    #[test]
+    fn a_typed_time_fills_up_from_the_right_and_counts_to_the_second() {
+        let mut typed = Typed::default();
+        assert_eq!((typed.label().as_str(), typed.seconds()), ("0:00", 0));
+        for (key, label) in [('0', "0:00"), ('x', "0:00"), ('9', "0:09"), ('0', "0:90")] {
+            typed.push(key);
+            assert_eq!(typed.label(), label);
+        }
+        assert_eq!(typed.seconds(), 90);
+        "1234567".chars().for_each(|c| typed.push(c));
+        assert_eq!(typed.label(), "90:12:34");
+        typed.backspace();
+        assert_eq!(typed.label(), "9:01:23");
+
+        let mut typed = Typed::new(true);
+        "2501".chars().for_each(|c| typed.push(c));
+        assert_eq!(
+            (typed.label().as_str(), typed.seconds()),
+            ("250:00", 15_000)
+        );
+
+        let mut t = Timer::default();
+        t.set_mode(Mode::Countdown);
+        t.set_seconds(90);
+        assert_eq!(t.label(NOW), "1:30");
+        t.toggle(NOW);
+        assert_eq!(t.fraction(NOW + 45_000), 0.5);
+        let mut t = Timer::from_json(&serde_json::to_vec(&t).unwrap()).unwrap();
+        assert_eq!(t.finish(NOW + 90_000, |_| 1), Some(Alarm::Countdown(90)));
+        t.set_seconds(0);
+        assert_eq!(t.label(NOW), "0:01");
+        t.set_seconds(u32::MAX);
+        assert_eq!(t.label(NOW), "24:00:00");
+        t.set_minutes(7);
+        assert_eq!(t.label(NOW), "7:00", "a button sets whole minutes");
+        assert_eq!(length(45), "45 s");
+        assert_eq!(length(3_690), "1 h 1 min 30 s");
+        // A file from before the seconds still opens.
+        let old = br#"{"minutes":10,"phase":"ready"}"#;
+        assert_eq!(Countdown::from_json(old).unwrap().seconds(), 600);
+        assert!(Countdown::from_json(br#"{"minutes":0,"phase":"ready"}"#).is_none());
     }
 
     #[test]
@@ -497,7 +645,7 @@ mod tests {
             "",
             "{}",
             r#"{"minutes":0,"phase":"ready"}"#,
-            r#"{"minutes":999,"phase":"ready"}"#,
+            r#"{"minutes":9999,"phase":"ready"}"#,
             r#"{"minutes":1,"phase":{"paused":{"left":60001}}}"#,
             r#"{"minutes":1,"phase":{"paused":{"left":0}}}"#,
             r#"{"minutes":1,"phase":{"running":{"ends_at":-1}}}"#,

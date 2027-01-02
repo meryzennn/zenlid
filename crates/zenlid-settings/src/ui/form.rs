@@ -28,9 +28,8 @@ use zenlid_core::{
 use zenlid_hook::links::{SetupState, SetupStates};
 
 /// IDs of pages have no gaps.
-pub const FIRST_PAGE: i32 = CAPTURE;
-pub const CAPTURE: i32 = 3;
-pub const MIXER: i32 = 4;
+pub const FIRST_PAGE: i32 = CONTROL;
+pub const CONTROL: i32 = 4;
 pub const FASTING: i32 = 5;
 pub const PRAYER: i32 = 6;
 pub const LOOK: i32 = 7;
@@ -113,9 +112,7 @@ pub const LAST_RESULT: i32 = 85;
 pub const TAB: i32 = 360;
 /// To-do has nothing else to set, so its row is the switch itself.
 const TODO: i32 = TAB + 7;
-/// The Control Center has nothing else to set either.
-const CONTROL: i32 = TAB + 10;
-pub const LAST_TAB: i32 = CONTROL;
+pub const LAST_TAB: i32 = TAB + 8;
 const SOUND_NAME: i32 = 92;
 pub const SOUND_PLAY: i32 = 93;
 pub const SOUND_CHOOSE: i32 = 94;
@@ -180,10 +177,9 @@ pub const UPDATE: i32 = 232;
 const MINIMAL: i32 = 112;
 const CLOCK: i32 = 113;
 const OUTLINE: i32 = 114;
-const SHOW_SOUND: i32 = 340;
+const SHOW_CONTROL: i32 = 340;
 /// With a percent sign, and without.
 const NUMBER: i32 = 341;
-const SHOW_CAPTURE: i32 = 345;
 const SHOTS_NAME: i32 = 346;
 pub const SHOTS_CHOOSE: i32 = 347;
 pub const SHOTS_RESET: i32 = 348;
@@ -194,9 +190,8 @@ pub const KEYS_CLEAR: i32 = 351;
 const EXPANDED_LYRICS: i32 = 115;
 const LYRICS_OFFSET: i32 = 116;
 
-/// Tabs of the notch, the switch that turns each feature on, and its page here. To-do and
-/// Control Center have none.
-const PAGES: [(&str, &str, i32, Option<i32>); 11] = [
+/// Tabs of the notch, the switch that turns each feature on, and its page here. To-do has none.
+const PAGES: [(&str, &str, i32, Option<i32>); 9] = [
     ("agents", "Agents", SHOW_AGENTS, Some(AGENTS)),
     ("music", "Music", AUDIO, Some(MUSIC)),
     ("timer", "Timer", COUNTDOWN, Some(TIMER)),
@@ -205,9 +200,7 @@ const PAGES: [(&str, &str, i32, Option<i32>); 11] = [
     ("weather", "Weather", SHOW_WEATHER, Some(WEATHER)),
     ("prayer", "Prayer times", SHOW_PRAYER, Some(PRAYER)),
     ("tasks", "To-do", TODO, None),
-    ("sound", "Sound", SHOW_SOUND, Some(MIXER)),
-    ("capture", "Screenshots", SHOW_CAPTURE, Some(CAPTURE)),
-    ("control", "Control Center", CONTROL, None),
+    ("control", "Control Center", SHOW_CONTROL, Some(CONTROL)),
 ];
 
 /// The page that leads to this one, unless the sidebar does.
@@ -215,7 +208,7 @@ pub fn parent(page: i32) -> Option<i32> {
     match page {
         CLAUDE | MORE => Some(AGENTS),
         FASTING => Some(PRAYER),
-        MUSIC | TIMER | SHELF | SYSTEM | WEATHER | PRAYER | MIXER | CAPTURE => Some(TABS),
+        MUSIC | TIMER | SHELF | SYSTEM | WEATHER | PRAYER | CONTROL => Some(TABS),
         _ => None,
     }
 }
@@ -312,7 +305,7 @@ const fn row(y: i32, height: i32) -> [i32; 4] {
     [PANE[0] + 6, y + 3, PANE[1] - 12, height - 6]
 }
 
-const TAB_PITCH: i32 = 40;
+const TAB_PITCH: i32 = 44;
 
 const fn tab(index: i32) -> [i32; 4] {
     row(82 + TAB_PITCH * index, TAB_PITCH)
@@ -408,11 +401,9 @@ const CONTROLS: &[Spec] = &[
     (TABS, TAB + 5, Toggle, tab(5), "Weather"),
     (TABS, TAB + 6, Toggle, tab(6), "Prayer times"),
     (TABS, TODO, Toggle, tab(7), "To-do"),
-    (TABS, TAB + 8, Toggle, tab(8), "Sound"),
-    (TABS, TAB + 9, Toggle, tab(9), "Screenshots"),
-    (TABS, CONTROL, Toggle, tab(10), "Control Center"),
-    (TABS, SECTION, Label, section(532), "With more than six on, the first five are in the bar."),
-    (TABS, SECTION, Label, section(552), "Click for settings. Drag or Alt+Up/Down to move. Off stops alerts too."),
+    (TABS, LAST_TAB, Toggle, tab(8), "Control Center"),
+    (TABS, SECTION, Label, section(488), "With more than six on, the first five are in the bar."),
+    (TABS, SECTION, Label, section(508), "Click for settings. Drag or Alt+Up/Down to move. Off stops alerts too."),
 
     (AGENTS, CLAUDE, Button, [404, 19, 112, 28], "Claude Code"),
     (AGENTS, MORE, Button, [522, 19, 110, 28], "Agent setup"),
@@ -644,27 +635,23 @@ const CONTROLS: &[Spec] = &[
     (FASTING, HIJRI + 2, Segment, [540, 439, 75, 26], "+1 day"),
     (FASTING, HINT, Label, [228, 482, 390, 52], "Auto follows the moon by the rule of your place: MABIMS for Indonesia, Malaysia, Singapore and Brunei, Umm al-Qura elsewhere. An official sighting can still differ by a day."),
 
-    (MIXER, SECTION, Label, section(64), "Volume mixer"),
-    (MIXER, SHOW_SOUND, Toggle, row(82, 48), "Show Sound\nThe volume of Windows and of each app, in the notch"),
-    (MIXER, SECTION, Label, section(144), "Numbers"),
-    (MIXER, 0, Label, [228, 173, 150, 20], "Show a volume as"),
-    (MIXER, NUMBER, Segment, [391, 169, 112, 26], "64%"),
-    (MIXER, NUMBER + 1, Segment, [504, 169, 111, 26], "64"),
-    (MIXER, SECTION, Label, section(216), "Alerts has the volume of Zenlid’s own sounds."),
-
-    (CAPTURE, SECTION, Label, section(64), "Screenshots"),
-    (CAPTURE, SHOW_CAPTURE, Toggle, row(82, 48), "Show Screenshots\nOne screen, a part of it, or all screens"),
-    (CAPTURE, COPY_SHOTS, Toggle, row(130, 48), "Copy each one\nPaste it with Ctrl+V right after"),
-    (CAPTURE, SECTION, Label, section(190), "From anywhere"),
-    (CAPTURE, 0, Label, [228, 217, 180, 18], "Shortcut for an area"),
-    (CAPTURE, HINT, Label, [228, 235, 180, 18], "Click the field, press the keys"),
-    (CAPTURE, KEYS, Keys, [414, 219, 142, 30], "None"),
-    (CAPTURE, KEYS_CLEAR, Button, [560, 220, 58, 28], "Clear"),
-    (CAPTURE, SECTION, Label, section(272), "Save in"),
-    (CAPTURE, SHOTS_NAME, Value, [228, 302, 242, 20], ""),
-    (CAPTURE, SHOTS_CHOOSE, Button, [480, 298, 76, 28], "Choose…"),
-    (CAPTURE, SHOTS_RESET, Button, [560, 298, 58, 28], "Reset"),
-    (CAPTURE, SECTION, Label, section(348), "Pictures are saved as PNG in this folder. The notch is not in them."),
+    (CONTROL, SECTION, Label, section(64), "Control Center"),
+    (CONTROL, SHOW_CONTROL, Toggle, row(82, 48), "Show the Control Center\nSwitches, brightness, the volume of each app, screenshots"),
+    (CONTROL, SECTION, Label, section(144), "Volume"),
+    (CONTROL, 0, Label, [228, 173, 150, 20], "Show a volume as"),
+    (CONTROL, NUMBER, Segment, [391, 169, 112, 26], "64%"),
+    (CONTROL, NUMBER + 1, Segment, [504, 169, 111, 26], "64"),
+    (CONTROL, SECTION, Label, section(216), "Screenshots"),
+    (CONTROL, COPY_SHOTS, Toggle, row(234, 48), "Copy each one\nPaste it with Ctrl+V right after"),
+    (CONTROL, 0, Label, [228, 291, 180, 18], "Shortcut for an area"),
+    (CONTROL, HINT, Label, [228, 309, 180, 18], "Click the field, press the keys"),
+    (CONTROL, KEYS, Keys, [414, 293, 142, 30], "None"),
+    (CONTROL, KEYS_CLEAR, Button, [560, 294, 58, 28], "Clear"),
+    (CONTROL, 0, Label, [228, 346, 58, 20], "Save in"),
+    (CONTROL, SHOTS_NAME, Value, [290, 346, 180, 20], ""),
+    (CONTROL, SHOTS_CHOOSE, Button, [480, 342, 76, 28], "Choose…"),
+    (CONTROL, SHOTS_RESET, Button, [560, 342, 58, 28], "Reset"),
+    (CONTROL, SECTION, Label, section(392), "Pictures are saved as PNG in this folder. The notch is not in them."),
 
     (ABOUT, SECTION, Label, section(64), "Application"),
     (ABOUT, 0, Label, [290, 95, 170, 20], "Zenlid for Windows"),
@@ -697,17 +684,10 @@ const GROUPS: &[Group] = &[
     (LOOK, 82, 208, &[164]),
     (LOOK, 240, 406, &[364]),
     (LOOK, 438, 564, &[482, 524]),
-    (
-        TABS,
-        82,
-        522,
-        &[122, 162, 202, 242, 282, 322, 362, 402, 442, 482],
-    ),
-    (MIXER, 82, 130, &[]),
-    (MIXER, 162, 202, &[]),
-    (CAPTURE, 82, 178, &[130]),
-    (CAPTURE, 208, 260, &[]),
-    (CAPTURE, 290, 334, &[]),
+    (TABS, 82, 478, &[126, 170, 214, 258, 302, 346, 390, 434]),
+    (CONTROL, 82, 130, &[]),
+    (CONTROL, 162, 202, &[]),
+    (CONTROL, 234, 378, &[282, 334]),
     (AGENTS, 82, 234, &[120, 158, 196]),
     (AGENTS, 264, 382, &[302, 342]),
     (AGENTS, 412, 476, &[]),
@@ -754,7 +734,7 @@ const SEGMENTS: [(i32, [i32; 4]); 13] = [
     (LOOK, [388, 170, 230, 32]),
     (LOOK, [388, 487, 230, 32]),
     (LOOK, [388, 528, 230, 32]),
-    (MIXER, [388, 166, 230, 32]),
+    (CONTROL, [388, 166, 230, 32]),
     (WEATHER, [388, 134, 230, 32]),
     (ALERTS, [388, 436, 230, 32]),
     (GENERAL, [388, 210, 230, 32]),
@@ -1386,11 +1366,9 @@ impl Form {
             (PART + 6, cfg.system.temperature),
             (SHOW_PRAYER, cfg.prayer.enabled && shown("prayer")),
             (TODO, cfg.tasks.enabled && shown("tasks")),
-            (SHOW_SOUND, cfg.sound.enabled && shown("sound")),
+            (SHOW_CONTROL, cfg.control.enabled && shown("control")),
             (NUMBER, cfg.sound.percent_sign),
             (NUMBER + 1, !cfg.sound.percent_sign),
-            (SHOW_CAPTURE, cfg.capture.enabled && shown("capture")),
-            (CONTROL, cfg.control.enabled && shown("control")),
             (COPY_SHOTS, cfg.capture.copy),
             (FROM_WEATHER, cfg.prayer.use_weather_location),
             (HANAFI, cfg.prayer.hanafi),
@@ -1609,8 +1587,8 @@ impl Form {
 
     /// A shortcut is of no use without the page.
     pub fn turn_on_capture(&self) {
-        self.check(SHOW_CAPTURE, true);
-        self.mirror(SHOW_CAPTURE);
+        self.check(SHOW_CONTROL, true);
+        self.mirror(SHOW_CONTROL);
     }
 
     pub fn show_shortcut(&self, keys: Option<Shortcut>) {
@@ -1849,10 +1827,8 @@ impl Form {
         }
         cfg.prayer.enabled = on("prayer", SHOW_PRAYER, original.prayer.enabled);
         cfg.tasks.enabled = on("tasks", TODO, original.tasks.enabled);
-        cfg.sound.enabled = on("sound", SHOW_SOUND, original.sound.enabled);
+        cfg.control.enabled = on("control", SHOW_CONTROL, original.control.enabled);
         cfg.sound.percent_sign = self.checked(NUMBER);
-        cfg.capture.enabled = on("capture", SHOW_CAPTURE, original.capture.enabled);
-        cfg.control.enabled = on("control", CONTROL, original.control.enabled);
         cfg.capture.folder.clone_from(&self.shots.borrow());
         cfg.capture.copy = self.checked(COPY_SHOTS);
         cfg.capture.shortcut = self.shortcut.get().map(|keys| keys.to_string());

@@ -24,7 +24,7 @@ pub enum Tile {
     Wifi,
     Bluetooth,
     Dark,
-    /// Pick an area for a screenshot.
+    /// Opens the page with the screenshots.
     Shot,
     Lock,
 }
@@ -32,7 +32,7 @@ pub enum Tile {
 impl Tile {
     pub fn action(self) -> Action {
         match self {
-            Self::Shot => Action::Shot(What::Area),
+            Self::Shot => Action::Page(Page::Capture),
             tile => Action::Tile(tile),
         }
     }
@@ -151,13 +151,15 @@ impl Dashboard {
         if let Some((tile, _)) = self.tiles().find(|(_, at)| holds(*at, x, y)) {
             let busy = match tile {
                 Tile::Wifi | Tile::Bluetooth => self.power(tile) == Some(Power::Blocked),
-                Tile::Shot => self.capturing,
-                Tile::Dark | Tile::Lock => false,
+                Tile::Dark | Tile::Shot | Tile::Lock => false,
             };
             return (!busy).then(|| tile.action());
         }
         if let Some((slider, card)) = self.slider_at(x, y) {
             let [_, top, right, bottom] = slider_bar(slider, card);
+            if y < top - 5.0 && slider == Slider::Volume {
+                return Some(Action::Page(Page::Sound));
+            }
             if !(top - 5.0..bottom + 5.0).contains(&y) {
                 return None;
             }
@@ -313,9 +315,6 @@ mod tests {
         d.config.weather.enabled = true;
         d.config.prayer.enabled = true;
         d.config.tasks.enabled = true;
-        d.config.sound.enabled = true;
-        d.config.capture.enabled = true;
-        d.config.control.enabled = true;
         d
     }
     fn laptop() -> Controls {
@@ -336,13 +335,13 @@ mod tests {
     #[test]
     fn many_tabs_fold_behind_one_button_and_all_of_them_can_be_opened() {
         let mut d = all_on();
-        assert_eq!(d.tabs().count(), 11);
+        assert_eq!(d.tabs().count(), 9);
         let bar: Vec<_> = d.bar().collect();
         assert_eq!(bar.len(), 6);
         assert!(bar[..5].iter().copied().eq(d.tabs().take(5)) && bar[5] == Page::All);
 
         let mode = d.panel(Page::All);
-        let open: Vec<_> = (0..11)
+        let open: Vec<_> = (0..9)
             .map(|i| center(page_card(i)))
             .map(|[x, y]| d.target(mode, Page::All, x, y))
             .collect();
@@ -350,7 +349,7 @@ mod tests {
             open.into_iter()
                 .eq(d.tabs().map(|page| Some(Action::Page(page))))
         );
-        let [x, y] = center(page_card(11));
+        let [x, y] = center(page_card(9));
         assert!(d.target(mode, Page::All, x, y).is_none());
 
         // The wheel still goes through every page. Between all pages it has nowhere to go.
@@ -359,7 +358,7 @@ mod tests {
         assert!(d.neighbor(Page::All, 1).is_none());
 
         // Six tabs fit, so nothing is hidden, and the page that led to them closes.
-        for id in ["system", "sound", "capture", "control", "prayer"] {
+        for id in ["system", "control", "prayer"] {
             d.config.tabs.hidden.push(id.into());
         }
         assert!(d.bar().eq(d.tabs()) && d.tabs().count() == 6);
@@ -401,10 +400,16 @@ mod tests {
         let pc = Channel::Device(9);
         assert!(at(&d, [x, y]) == Some(Action::Mix(MixAction::Level(pc))));
         assert!(at(&d, [card[2] - 24.0, y]) == Some(Action::Mix(MixAction::Mute(pc))));
+        // The name leads to the volume of each app, and the title of that page leads back.
+        assert!(at(&d, [x, card[1] + 10.0]) == Some(Action::Page(Page::Sound)));
+        let sound = d.panel(Page::Sound);
+        let back = d.target(sound, Page::Sound, 40.0, 26.0);
+        assert!(back == Some(Action::Page(Page::Control)));
         assert!(
-            at(&d, [x, card[1] + 10.0]).is_none(),
-            "the name is no slider"
+            d.target(d.panel(Page::Control), Page::Control, 40.0, 26.0)
+                .is_none()
         );
+        assert_eq!(d.neighbor(Page::Sound, 1), d.neighbor(Page::Control, 1));
         let (slider, card) = d.sliders().next().unwrap();
         let light = at(&d, center(slider_bar(slider, card)));
         assert!(light == Some(Action::Light(0)));
