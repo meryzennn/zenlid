@@ -38,7 +38,7 @@ It is written in Rust straight on Win32, Direct2D and DirectComposition. There i
 | **To-do** | Type a task, tick it off, and watch it go |
 | **Shelf** | Drop files on the notch and drag them out somewhere else, and keep the last 20 things you copied |
 | **Sound** | The volume of Windows and of every app that plays, each with its own slider |
-| **Screenshots** | One screen, a part of it, or all screens, saved where you want |
+| **Screenshots** | One screen, a part of it, or all screens, saved where you want and ready to paste |
 
 Agents, Music, Timer and System are on from the start. Turn the others on in **Settings › Tabs**.
 
@@ -54,7 +54,13 @@ Click the line, type, press Enter. A finished task is crossed out with a little 
 
 Turn a game down and leave your call alone, without looking for the mixer of Windows. Drag a slider, scroll over it, or click a speaker to mute. Zenlid sets the volume in Windows itself, so both always show the same.
 
-**Screenshots** sits beside it: one screen, an area that you draw, or all screens at once. The notch is never in the picture.
+**Screenshots** sits beside it: one screen, an area that you draw, or all screens at once. The notch is never in the picture. It is copied as well, so **Ctrl+V** puts it into your chat right away, or you drag the small picture there.
+
+### It warns you before the battery is empty
+
+<img src="docs/images/battery.png" alt="The notch tells that the charger is plugged in, that the battery is low, and that it is almost empty" width="100%">
+
+On a laptop, the notch tells when the charger comes or goes. At 20% it warns you, and again at 10% and 5%, with a sound if your alerts have one.
 
 ### The sky is alive
 
@@ -72,7 +78,7 @@ Rain falls, snow drifts, stars twinkle and lightning flashes behind the forecast
 
 The sun travels past the prayers of the day, and the moon takes over at night. A mosque stands below them, with waves from its minarets when it is time.
 
-**Do you fast?** The page shows imsak, fills up until iftar, and tells you when your next fast is. Choose yours in **Settings › Fasting**: Ramadan, Mondays and Thursdays, the white days, Arafah and Ashura.
+**Do you fast?** The page shows imsak, fills up until iftar, and tells you when your next fast is. Choose yours in **Settings › Tabs › Prayer times › Fasting**: Ramadan, Mondays and Thursdays, the white days, Arafah and Ashura.
 
 ### Zenlid has moods
 
@@ -116,7 +122,7 @@ Every change saves by itself.
 
 You need **Windows 11** on a 64-bit PC (x64) and about 5 MB of space. There is nothing else to install and no account to make. Zenlid was tested on version 23H2 so far. It was not made for Windows 10, and nobody has tried it on a PC with an ARM processor.
 
-1. Download **[Zenlid-Setup.exe](https://github.com/meryzennn/zenlid/releases/download/v0.1.0-beta.13/Zenlid-Setup.exe)**, or pick a version from [Releases](https://github.com/meryzennn/zenlid/releases). `Zenlid-Portable.zip` runs without installing.
+1. Download **[Zenlid-Setup.exe](https://github.com/meryzennn/zenlid/releases/download/v0.1.0-beta.14/Zenlid-Setup.exe)**, or pick a version from [Releases](https://github.com/meryzennn/zenlid/releases). `Zenlid-Portable.zip` runs without installing.
 2. Run it and choose **Install Zenlid**, or **Choose another folder** first. It installs for your user only and needs no administrator.
 3. Look at the top center of your screen. The tray icon opens **Settings**.
 
@@ -151,8 +157,8 @@ Zenlid shows you around when it starts for the first time. In short:
 
 1. **Open it.** Move the mouse to the top center of the screen. Move away and it closes.
 2. **Turn the pages.** Scroll over the open notch, or click the dots at the bottom.
-3. **Connect your agents.** Open **Settings › Agent setup**, select **Enable auto setup**, and restart the agents that were open. In Codex, trust the hooks with `/hooks`.
-4. **Pick your pages.** Weather, prayer times, to-do, the shelf, sound and screenshots are in **Settings › Tabs**. Weather and prayer times need your city, which you type in **Settings › Weather**.
+3. **Connect your agents.** Open **Settings › Agents › Agent setup**, select **Enable auto setup**, and restart the agents that were open. In Codex, trust the hooks with `/hooks`.
+4. **Pick your pages.** Weather, prayer times, to-do, the shelf, sound and screenshots are in **Settings › Tabs**. Weather and prayer times need your city, which you type in **Settings › Tabs › Weather**.
 5. **Make it yours.** Theme, clock and accent color are in **Settings › Appearance**, size and position in **Settings › Display**.
 
 Did you skip the tour? Right-click the tray icon and choose **Show the tour**, or use **Take tour** in **Settings › About**. If you cannot see the notch, a maximized window or a full-screen app covers it: touch the top center of the screen, or turn **Hide when maximized or full-screen** off in **Settings › General**.
@@ -164,7 +170,7 @@ Hover over the notch to open it. Click the left side for music and the right sid
 <details>
 <summary><b>Connect your agents</b></summary>
 
-In **Settings › Agent setup**, select **Enable auto setup** once. Zenlid installs passive hooks for detected Claude Code, Codex, Antigravity, Oh My Pi, OpenCode (1 and 2), Cursor and Pi profiles, and checks again at startup. **Scan again** finds newly initialized profiles without restarting Zenlid. Restart agents that were open during setup. In Codex, use `/hooks` to review and trust Zenlid; the app does not grant trust for you.
+In **Settings › Agents › Agent setup**, select **Enable auto setup** once. Zenlid installs passive hooks for detected Claude Code, Codex, Antigravity, Oh My Pi, OpenCode (1 and 2), Cursor and Pi profiles, and checks again at startup. **Scan again** finds newly initialized profiles without restarting Zenlid. Restart agents that were open during setup. In Codex, use `/hooks` to review and trust Zenlid; the app does not grant trust for you.
 
 **Remove Zenlid hooks** turns off automatic setup and removes matching Zenlid handlers. Foreign hooks and third-party status lines are preserved. `zenlid-hook.exe connect` and `disconnect` remain available for isolated testing with `CLAUDE_CONFIG_DIR`. Usage refreshes through each agent’s own command; token totals come from Claude Code, Codex and Antigravity, and the API cost from Claude Code only.
 
@@ -177,7 +183,7 @@ Answer requests in the agent itself. **Limits** in the header of Agents lists th
 
 Click the app name to switch players and drag the timeline to seek. Click the speaker to mute, or drag its slider for the volume. If the player shows its own volume slider to Windows accessibility, as Rustify does, the two move together. That also works while the player is minimized. Zenlid then wakes its window for a tenth of a second, without showing it. In a browser and in other players the slider sets the volume of that app in Windows, which covers every tab and leaves the slider inside the app where it is. Unsupported controls are hidden or dimmed.
 
-Turn on **Show lyrics** in **Settings › Music** to follow the words below the player, or click the speech bubble on the Music page. This sends the title, artist, album and length of each song to [LRCLIB](https://lrclib.net). Click a line to jump to it. Choose 3 or 7 lines, and use **Lyrics timing** if the words run early or late. Lyrics without timestamps can be scrolled, but do not follow playback.
+Most pages have their settings behind their name in **Settings › Tabs**. Turn on **Show lyrics** under **Music** there to follow the words below the player, or click the speech bubble on the Music page. This sends the title, artist, album and length of each song to [LRCLIB](https://lrclib.net). Click a line to jump to it. Choose 3 or 7 lines, and use **Lyrics timing** if the words run early or late. Lyrics without timestamps can be scrolled, but do not follow playback.
 
 </details>
 
@@ -193,11 +199,11 @@ Pick 15, 25, 45 or 60 minutes for **Focus**, or any length in Settings. The arro
 
 Drag an item out of the shelf to copy it, or hold Shift to move it. Double-click opens it and right-click shows more actions. The shelf only remembers where files are, so removing an item never deletes the file.
 
-**Clipboard** in the header of the Shelf shows your last 20 copied texts and file lists. Click one to copy it again. It is off until you select **Turn on**, because people copy secrets. The list is encrypted for your Windows account and stays on your PC. Copies that an app marks as private, as many password managers do, are never kept. Pictures and texts over 100,000 characters are left out. Turning it off in **Settings › Shelf** deletes the list, and so does turning off the Shelf.
+**Clipboard** in the header of the Shelf shows your last 20 copied texts and file lists. Click one to copy it again. It is off until you select **Turn on**, because people copy secrets. The list is encrypted for your Windows account and stays on your PC. Copies that an app marks as private, as many password managers do, are never kept. Pictures and texts over 100,000 characters are left out. Turning it off in **Settings › Tabs › Shelf** deletes the list, and so does turning off the Shelf.
 
-The notch shows the volume of your PC and Caps Lock for a moment when they change. Windows still shows its own volume bar as well. Turn this off in **Settings › Alerts**.
+The notch shows the volume of your PC and Caps Lock for a moment when they change. Windows still shows its own volume bar as well. On a laptop it also shows when you plug in or unplug the charger, and warns at 20, 10 and 5%. Above a full-screen app you only hear the warning. Turn all of this off in **Settings › Alerts**.
 
-System shows CPU, memory, GPU, disk, network and how long the PC has been on. It measures only while its page is open. **Settings › System** decides which parts you see. The GPU tells its temperature. Most processors need a driver for that, so theirs only appears if the PC or a running HWiNFO shares it. Click a card with the switch icon to see another GPU or drive.
+System shows CPU, memory, GPU, disk, network and how long the PC has been on. It measures only while its page is open. **Settings › Tabs › System** decides which parts you see. The GPU tells its temperature. Most processors need a driver for that, so theirs only appears if the PC or a running HWiNFO shares it. Click a card with the switch icon to see another GPU or drive.
 
 Weather needs a city, coordinates or Windows location from Settings. It then asks [Open-Meteo.com](https://open-meteo.com/) for the forecast twice an hour, with the position rounded to about 1 km. The city search uses the same service. Weather data is licensed under CC BY 4.0, and the free service is for non-commercial use.
 
@@ -206,20 +212,20 @@ Weather needs a city, coordinates or Windows location from Settings. It then ask
 <details>
 <summary><b>Sound and screenshots</b></summary>
 
-Turn both on in **Settings › Tabs**. **Sound** has the default output of Windows at the top and a row for each app that plays, also on another output. An app appears once it has opened a sound, just like in the mixer of Windows. Drag a slider, or scroll over it for steps of 2%. Scroll over the names when there are more apps than fit. **Settings › Sound** shows the volume as 64% or as 64. Zenlid only reads the volumes while the page is open.
+Turn both on in **Settings › Tabs**. **Sound** has the default output of Windows at the top and a row for each app that plays, also on another output. An app appears once it has opened a sound, just like in the mixer of Windows. Drag a slider, or scroll over it for steps of 2%. Scroll over the names when there are more apps than fit. **Settings › Tabs › Sound** shows the volume as 64% or as 64. Zenlid only reads the volumes while the page is open.
 
-**Screenshots** has three buttons. With more than one display, **Screen** lets you click the one you want. **Area** lets you drag a box. **Esc** or a right click cancels both. Pictures are PNG files in `Pictures\Zenlid`, or in another folder from **Settings › Screenshots**, and **Show in folder** takes you to the last one. Zenlid sends them nowhere, but a folder that OneDrive backs up is copied to your OneDrive. Videos with copy protection come out black, and HDR colors can look different.
+**Screenshots** has three buttons. With more than one display, **Screen** lets you click the one you want. **Area** lets you drag a box. **Esc** or a right click cancels both. Pictures are PNG files in `Pictures\Zenlid`, or in another folder from **Settings › Tabs › Screenshots**. Each one is also copied, unless you turn that off there. The last one stays on the page: drag it into an app, click it to open it, or choose **Show in folder**. You can set a shortcut for **Area** there too, like **Ctrl+Shift+S**. Zenlid then hears only that combination and no other key. It sends the pictures nowhere, but a folder that OneDrive backs up is copied to your OneDrive. Videos with copy protection come out black, and HDR colors can look different.
 
 </details>
 
 <details>
 <summary><b>Prayer times</b></summary>
 
-Turn them on in **Settings › Prayer times**. Zenlid calculates them on your PC. The place comes from Weather, or from another city that you type, and decides the rules: Kemenag in Indonesia, JAKIM in Malaysia, MUIS in Singapore, Umm al-Qura in Arabia, and so on. The bottom of the page says which. A reminder can come 5, 10 or 15 minutes before. At the time itself you hear a soft tone or your own adhan file, also in a full-screen game. Click the banner to stop the sound.
+Turn them on in **Settings › Tabs › Prayer times**. Zenlid calculates them on your PC. The place comes from Weather, or from another city that you type, and decides the rules: Kemenag in Indonesia, JAKIM in Malaysia, MUIS in Singapore, Umm al-Qura in Arabia, and so on. The bottom of the page says which. A reminder can come 5, 10 or 15 minutes before. At the time itself you hear a soft tone or your own adhan file, also in a full-screen game. Click the banner to stop the sound.
 
 The times match the published tables within two minutes. Check them against your local mosque, especially in the mountains.
 
-**Fasting.** People start Ramadan on different days in different places. Zenlid calculates the Hijri date from the moon by the rule of your place: MABIMS for Indonesia, Malaysia, Singapore and Brunei, and the Umm al-Qura calendar elsewhere. It was checked against the official dates of Indonesia from 2022 to 2027 and the calendar of Malaysia for 2026 and 2027. If your authority or community decides otherwise, move the date by a day in **Settings › Fasting**. Imsak is 10 minutes before Fajr in those four countries and off elsewhere, and you can change that too. It only shows when you fast. On a day that you fast, you hear when imsak and iftar begin.
+**Fasting.** People start Ramadan on different days in different places. Zenlid calculates the Hijri date from the moon by the rule of your place: MABIMS for Indonesia, Malaysia, Singapore and Brunei, and the Umm al-Qura calendar elsewhere. It was checked against the official dates of Indonesia from 2022 to 2027 and the calendar of Malaysia for 2026 and 2027. If your authority or community decides otherwise, move the date by a day in **Settings › Tabs › Prayer times › Fasting**. Imsak is 10 minutes before Fajr in those four countries and off elsewhere, and you can change that too. It only shows when you fast. On a day that you fast, you hear when imsak and iftar begin.
 
 </details>
 
@@ -232,7 +238,7 @@ The times match the published tables within two minutes. Check them against your
 
 ## Privacy
 
-Zenlid has no account, no server and no telemetry. Prompts and answers are never stored or sent, login files are never opened, and Zenlid cannot answer an agent for you. It only takes a picture of your screen when you click for one, and saves it in your folder and nowhere else.
+Zenlid has no account, no server and no telemetry. Prompts and answers are never stored or sent, login files are never opened, and Zenlid cannot answer an agent for you. It only takes a picture of your screen when you ask for one. That goes into your folder and onto your clipboard, and nowhere else.
 
 | It contacts | When | What it sends |
 | --- | --- | --- |
