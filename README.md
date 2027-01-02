@@ -120,7 +120,7 @@ Every change saves by itself.
 
 ## Install
 
-You need **Windows 11** on a 64-bit PC (x64) and about 5 MB of space. There is nothing else to install and no account to make. Zenlid was tested on version 23H2 so far. It was not made for Windows 10, and nobody has tried it on a PC with an ARM processor.
+You need **Windows 11** on a 64-bit PC (x64) and about 5 MB of space. There is nothing else to install and no account to make. Zenlid was tested on versions 23H2 and 24H2 so far. It was not made for Windows 10, and nobody has tried it on a PC with an ARM processor.
 
 1. Download **[Zenlid-Setup.exe](https://github.com/meryzennn/zenlid/releases/download/v0.1.0-beta.14/Zenlid-Setup.exe)**, or pick a version from [Releases](https://github.com/meryzennn/zenlid/releases). `Zenlid-Portable.zip` runs without installing.
 2. Run it and choose **Install Zenlid**, or **Choose another folder** first. It installs for your user only and needs no administrator.
@@ -262,7 +262,7 @@ The installer is then in `target\dist`. The [developer guide](docs/DEVELOPMENT.m
 
 ## Status
 
-This is a **beta**. It is developed and used on one PC so far, so expect rough edges on others. Known gaps: macOS and Linux are out of scope, exclusive full-screen games may hide the notch entirely, and OpenCode, Cursor and Pi do not report account limits. The pictures above use sample data.
+This is a **beta**. So far it was tried on one PC and one laptop, so expect rough edges on others. Known gaps: macOS and Linux are out of scope, exclusive full-screen games may hide the notch entirely, and OpenCode, Cursor and Pi do not report account limits. The pictures above use sample data.
 
 ## License
 
